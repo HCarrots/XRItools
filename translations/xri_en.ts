@@ -190,9 +190,23 @@
             <source>当前切片没有覆盖完整拟合能区的有效体素。</source>
             <translation>No valid voxels in this slice cover the full fitting range.</translation>
         </message>
+        <message><source>四维体素数据或灵敏度维度不匹配。</source><translation>4D volume or sensitivity dimensions do not match.</translation></message>
+        <message><source>请选择两个不同且有效的能量通道。</source><translation>Select two distinct, valid energy channels.</translation></message>
+        <message><source>所选通道未收敛，无法计算浓度比。</source><translation>A selected channel did not converge.</translation></message>
+        <message><source>分母下限须为正且有限。</source><translation>The denominator floor must be positive and finite.</translation></message>
+        <message><source>浓度比通道索引须为非负整数。</source><translation>Concentration channel indices must be nonnegative integers.</translation></message>
     </context>
     <context>
         <name>BondWorkspace</name>
+        <message><source>边前归一化浓度</source><translation>Pre-edge-normalized concentration</translation></message>
+        <message><source>用两个已经重建的原始通道计算差值与边前强度的比值。论文式 (15) 另拟合晶体增益。</source><translation>Divide the difference of two reconstructed channels by the pre-edge intensity. Equation (15) fits separate crystal gains.</translation></message>
+        <message><source>边前通道</source><translation>Pre-edge channel</translation></message>
+        <message><source>边上通道</source><translation>On-edge channel</translation></message>
+        <message><source>分母下限</source><translation>Denominator floor</translation></message>
+        <message><source>相对浓度（无量纲）</source><translation>Relative concentration (dimensionless)</translation></message>
+        <message><source>正在计算浓度比…</source><translation>Calculating concentration ratio…</translation></message>
+        <message><source>边前 %1 keV · 边上 %2 keV · 分母下限 %3</source><translation>Pre-edge %1 keV · On-edge %2 keV · Floor %3</translation></message>
+        <message><source>%1 · 有效体素 %2 / %3</source><translation>%1 · Valid voxels %2 / %3</translation></message>
         <message><source>谱图设置</source><translation>Plot Settings</translation></message>
         <message><source>图像设置</source><translation>Image Settings</translation></message>
         <message><source>显示方式</source><translation>Display Mode</translation></message>

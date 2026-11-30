@@ -1,4 +1,5 @@
 #include "BondWorkspace.h"
+#include <QElapsedTimer>
 #include "BondFigures.h"
 #include "ComptonProcessing.h"
 #include "ImagingIO.h"
@@ -19,7 +20,31 @@ using WorkspacePaths::Kind;
 using WorkspacePaths::Workflow;
 
 const QString volumes = QStringLiteral("XRI HDF5 (*.h5 *.hdf5)");
-enum MapMode { SingleEnergy, EnergyDifference, IntervalIntegral };
+enum MapMode { SingleEnergy, EnergyDifference, IntervalIntegral, Concentration };
+
+class OptionalFloor : public QDoubleSpinBox {
+  public:
+    OptionalFloor() {
+        setDecimals(323);
+        setRange(0., std::numeric_limits<double>::max());
+    }
+
+  protected:
+    QValidator::State validate(QString &text, int &position) const override {
+        if (text.trimmed().isEmpty())
+            return QValidator::Acceptable;
+        QDoubleValidator validator(0., maximum(), std::numeric_limits<double>::max_digits10);
+        validator.setLocale(locale());
+        validator.setNotation(QDoubleValidator::ScientificNotation);
+        return validator.validate(text, position);
+    }
+    double valueFromText(const QString &text) const override {
+        return locale().toDouble(text.trimmed());
+    }
+    QString textFromValue(double value) const override {
+        return locale().toString(value, 'g', std::numeric_limits<double>::max_digits10);
+    }
+};
 
 QLabel *hint(const QString &text = {}) {
     auto label = new QLabel(text);
@@ -416,6 +441,9 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     m_mode = new QComboBox;
     m_mode->setObjectName("BondContrastMode");
     m_mode->addItems({tr("单能量强度"), tr("四维体素的双能量差值 S(Eb) − S(Ea)"), tr("区间积分强度")});
+    m_mode->addItem(tr("边前归一化浓度"));
+    m_mode->setItemData(Concentration, tr("用两个已经重建的原始通道计算差值与边前强度的比值。论文式 (15) 另拟合晶体增益。"),
+                        Qt::ToolTipRole);
     m_mode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_mode->setMinimumContentsLength(17);
     auto mapMode = controlForm();
@@ -439,6 +467,18 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     boundsFields->addRow(tr("积分下限"), m_integralLo);
     boundsFields->addRow(tr("积分上限"), m_integralHi);
     m_resultControlsLayout->addWidget(m_integralBounds);
+    m_concentrationControls = new QWidget;
+    auto concentrationFields = controlForm(m_concentrationControls);
+    m_offChannel = index("BondConcentrationOff");
+    m_onChannel = index("BondConcentrationOn");
+    m_concentrationFloor = new OptionalFloor;
+    m_concentrationFloor->setObjectName("BondConcentrationFloor");
+    m_concentrationFloor->setKeyboardTracking(false);
+    m_concentrationFloor->setSpecialValueText(tr("自动"));
+    concentrationFields->addRow(tr("边前通道"), m_offChannel);
+    concentrationFields->addRow(tr("边上通道"), m_onChannel);
+    concentrationFields->addRow(tr("分母下限"), m_concentrationFloor);
+    m_resultControlsLayout->addWidget(m_concentrationControls);
     m_mapInfo = hint();
     m_mapInfo->setObjectName("BondMapInfo");
     m_resultControlsLayout->addWidget(m_mapInfo);
@@ -595,6 +635,12 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     });
     for (auto e : {m_ea, m_eb, m_integralLo, m_integralHi})
         connect(e, &QDoubleSpinBox::valueChanged, this, [this] { refreshMap(); });
+    for (auto *channel : {m_offChannel, m_onChannel})
+        connect(channel, &QSpinBox::valueChanged, this, &BondWorkspace::refreshMap);
+    connect(m_concentrationFloor, &QDoubleSpinBox::valueChanged, this, &BondWorkspace::refreshMap);
+    m_concentrationTimer.setSingleShot(true);
+    m_concentrationTimer.setInterval(80);
+    connect(&m_concentrationTimer, &QTimer::timeout, this, &BondWorkspace::calculateConcentration);
     for (auto z : {m_firstZ, m_countZ, m_strideZ})
         connect(z, &QSpinBox::valueChanged, this, [this] { refreshMontage(); });
     connect(m_buildSurface, &QPushButton::clicked, this, &BondWorkspace::buildSurfaces);
@@ -606,6 +652,12 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         m_cancel->hide();
         m_progress->hide();
         const auto pending = std::exchange(m_pendingRoi, {});
+        if (result.concentrationJob && m_mode->currentIndex() == Concentration) {
+            if (result.concentration)
+                showConcentration(std::move(*result.concentration), result.concentrationMs);
+            else
+                m_mapInfo->setText(result.error);
+        }
         if (!result.error.isEmpty()) {
             if (!pending.second.isEmpty())
                 useRoiDraft(pending.first, pending.second);
@@ -822,7 +874,7 @@ BondWorkspace::~BondWorkspace() {
 }
 
 bool BondWorkspace::isBusy() const {
-    return m_busy;
+    return m_busy || m_concentrationTimer.isActive();
 }
 
 QString BondWorkspace::statusText() const {
@@ -865,7 +917,9 @@ void BondWorkspace::refreshWorkflow() {
     m_prepareChannels->setEnabled(reconstructionReady);
     m_run->setEnabled(bool(m_channels));
     m_applyProcessing->setEnabled(hasVolume());
-    m_buildSurface->setEnabled(hasVolume());
+    m_buildSurface->setEnabled(hasVolume() && (m_mode->currentIndex() != Concentration ||
+                                               (!m_field.isEmpty() && m_volume.diagnostics.value("concentration")
+                                                       .toObject().value("valid_voxels").toInteger() > 0)));
     m_fitReference->setEnabled(hasVolume());
 
     QString hint;
@@ -896,6 +950,7 @@ void BondWorkspace::syncViewControls() {
     m_viewBar->setVisible(showViewTools);
     m_dualEnergy->setVisible(mode == EnergyDifference);
     m_integralBounds->setVisible(mode == IntervalIntegral);
+    m_concentrationControls->setVisible(mode == Concentration);
     m_xControl->setVisible(voxel);
     m_voxelInfo->setVisible(voxel);
     m_spectralStyleControl->setVisible(!voxel);
@@ -1045,6 +1100,10 @@ void BondWorkspace::applyConfiguration(const QJsonObject &config) {
 
 QJsonObject BondWorkspace::configuration(bool spatial) const {
     auto c = m_base;
+    if (hasVolume() && m_mode->currentIndex() == Concentration)
+        c["concentration"] = QJsonObject{{"off_channel", m_offChannel->value()}, {"on_channel", m_onChannel->value()},
+                                          {"floor", m_concentrationFloor->value() > 0.
+                                                      ? QJsonValue(m_concentrationFloor->value()) : QJsonValue{}}};
     for (auto it = m_inputs.cbegin(); it != m_inputs.cend(); ++it) {
         const auto keys = it.key().split('.');
         auto group = c.value(keys[0]).toObject();
@@ -1356,6 +1415,12 @@ void BondWorkspace::installVolume(BondVolume volume) {
     }
     m_ea->setValue(e[a]);
     m_eb->setValue(e[b]);
+    auto ratio = m_volume.diagnostics.value("concentration").toObject();
+    if (ratio.isEmpty())
+        ratio = m_base["concentration"].toObject();
+    setIndex(m_offChannel, e.size(), ratio["off_channel"].toInt(a));
+    setIndex(m_onChannel, e.size(), ratio["on_channel"].toInt(b));
+    m_concentrationFloor->setValue(ratio["automatic_floor"].toBool() ? 0. : ratio["floor"].toDouble());
     int start = 0, lo = 0, hi = 1;
     double widest = 0.;
     for (int i = 0; i < e.size(); ++i) {
@@ -1424,6 +1489,8 @@ QString BondWorkspace::intensityLabel() const {
 }
 
 QString BondWorkspace::mapIntensityLabel() const {
+    if (m_mode->currentIndex() == Concentration)
+        return tr("相对浓度（无量纲）");
     if (m_mode->currentIndex() != IntervalIntegral)
         return intensityLabel();
     return showingProcessed() && m_normalized ? tr("积分面积（无量纲）") : tr("积分强度（相对单位 × keV）");
@@ -1550,9 +1617,18 @@ void BondWorkspace::refreshMap() {
     if (m_refreshing || !hasVolume())
         return;
     const int mode = m_mode->currentIndex();
+    m_concentrationTimer.stop();
     const bool dual = mode == EnergyDifference;
     m_field.clear();
     m_surface->setMesh({}, {}, {}, tr("生成等值面后，按住左键拖动旋转。"));
+    if (mode == Concentration) {
+        m_mapInfo->clear();
+        refreshWorkflow();
+        refreshMontage();
+        if (!m_busy)
+            m_concentrationTimer.start();
+        return;
+    }
     try {
         const auto e = energy();
         const auto &samples = values();
@@ -1612,6 +1688,48 @@ void BondWorkspace::refreshMap() {
         m_strideZ->setMaximum(std::max(1, nz - 1));
     }
     refreshMontage();
+    refreshWorkflow();
+}
+
+void BondWorkspace::calculateConcentration() {
+    if (m_busy || !hasVolume() || m_mode->currentIndex() != Concentration)
+        return;
+    const int off = m_offChannel->value(), on = m_onChannel->value();
+    const double floor = m_concentrationFloor->value() > 0. ? m_concentrationFloor->value() : NAN;
+    const auto volume = m_volume;
+    launch(tr("正在计算浓度比…"), [this, volume, off, on, floor] {
+        Work work;
+        work.concentrationJob = true;
+        try {
+            QElapsedTimer timer;
+            timer.start();
+            work.concentration = BondImaging::concentration(volume, off, on, floor, m_stop);
+            work.concentrationMs = double(timer.nsecsElapsed()) / 1e6;
+        } catch (const std::exception &error) {
+            work.error = QString::fromUtf8(error.what());
+        }
+        return work;
+    });
+}
+
+void BondWorkspace::showConcentration(BondConcentration ratio, double milliseconds) {
+    const auto &incident = m_volume.axes[0];
+    m_volume.diagnostics["concentration"] = QJsonObject{
+        {"method", "reconstructed-channel-ratio"}, {"off_channel", ratio.offChannel}, {"on_channel", ratio.onChannel},
+        {"off_incident_kev", incident[ratio.offChannel]}, {"on_incident_kev", incident[ratio.onChannel]},
+        {"automatic_floor", m_concentrationFloor->value() == 0.}, {"floor", ratio.floor},
+        {"valid_voxels", ratio.valid}, {"compute_ms", milliseconds}};
+    m_field = std::move(ratio.fraction);
+    m_fieldLabel = tr("边前 %1 keV · 边上 %2 keV · 分母下限 %3")
+        .arg(compact(incident[ratio.offChannel]), compact(incident[ratio.onChannel]), compact(ratio.floor));
+    m_lo = -std::max(1e-12, ratio.maxAbsolute);
+    m_hi = -m_lo;
+    m_level->setValue(.3 * m_hi);
+    m_level2->setValue(-.3 * m_hi);
+    m_mapInfo->setText(tr("%1 · 有效体素 %2 / %3").arg(m_fieldLabel).arg(ratio.valid).arg(m_field.size()) +
+                       (ratio.valid < m_field.size() ? tr("    灰色为无效") : QString{}));
+    refreshMontage();
+    refreshWorkflow();
 }
 
 void BondWorkspace::refreshMontage() {

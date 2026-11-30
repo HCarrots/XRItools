@@ -4,6 +4,7 @@
 #include "ImagingFixture.h"
 #include "ImagingFit.h"
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <iostream>
@@ -88,6 +89,40 @@ int main(int argc, char **argv) {
                 std::cout << QJsonDocument(result.summary).toJson().constData();
                 return 0;
             }
+        }
+        {
+            BondVolume volume;
+            volume.axes = {{9.7, 9.8}, {0., 1.}, {0., 1.}, {0., 1.}};
+            volume.converged = {true, true};
+            volume.sensitivity = {1., .01};
+            volume.diagnostics["x_sensitivity_floor"] = .1;
+            volume.intensity = {2., 0., -1., NAN, 2., 2., 2., 2., 3., 4., 5., 6., 3., 3., 3., 3.};
+            const auto ratio = BondImaging::concentration(volume, 0, 1, NAN, stop);
+            expect(ratio.valid == 1 && std::abs(ratio.fraction.first() - .5) < 1e-12 &&
+                       std::abs(ratio.floor - .02) < 1e-12 &&
+                       std::all_of(ratio.fraction.cbegin() + 1, ratio.fraction.cend(),
+                                   [](double value) { return std::isnan(value); }),
+                   "recover an analytic concentration ratio and mask invalid and unsupported voxels");
+            expect(BondImaging::concentration(volume, 0, 1, 2., stop).valid == 0,
+                   "a denominator equal to the floor is invalid");
+            expect(throws([&] { BondImaging::concentration(volume, 0, 1, 0., stop); }),
+                   "reject an explicit nonpositive denominator floor");
+            volume.converged[1] = false;
+            expect(throws([&] { BondImaging::concentration(volume, 0, 1, NAN, stop); }),
+                   "concentration rejects an unconverged channel");
+            volume.converged[1] = true;
+            std::atomic_bool canceled{true};
+            expect(throws([&] { BondImaging::concentration(volume, 0, 1, NAN, canceled); }),
+                   "concentration calculation supports cancellation");
+            volume.axes = {{9.7, 9.8}, QVector<double>(157, 0.), QVector<double>(21, 0.), QVector<double>(21, 0.)};
+            volume.sensitivity.fill(1., 157);
+            volume.intensity.fill(1., 2 * volume.voxelCount());
+            QElapsedTimer timing;
+            timing.start();
+            const auto representative = BondImaging::concentration(volume, 0, 1, NAN, stop);
+            std::cout << "C1 benchmark (157x21x21, automatic floor): " << double(timing.nsecsElapsed()) / 1e6
+                      << " ms, " << representative.fraction.size() * sizeof(double) << " value bytes" << std::endl;
+            expect(representative.valid == volume.voxelCount(), "concentration covers the representative grid");
         }
         {
             auto settings = Imaging::defaults()["psf"].toObject();

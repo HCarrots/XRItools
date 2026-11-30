@@ -2,6 +2,7 @@
 #include "BondVolume.h"
 #include <QColor>
 #include <QFutureWatcher>
+#include <QTimer>
 #include <QWidget>
 #include <memory>
 
@@ -56,11 +57,13 @@ class BondWorkspace : public QWidget {
         std::shared_ptr<const BondChannelProjections> channels;
         std::optional<BondVolume> volume;
         std::optional<BondReferenceSlice> referenceSlice;
+        std::optional<BondConcentration> concentration;
         std::optional<QVector<double>> processed;
         std::optional<std::array<QVector<BondTriangle>, 2>> surfaces;
         std::array<QColor, 2> surfaceColors;
         QString message, error, meshCaption, processingMethod, resultPath;
-        bool savedVolume = false, normalized = false, subtracted = false;
+        bool savedVolume = false, normalized = false, subtracted = false, concentrationJob = false;
+        double concentrationMs = 0.;
     };
     void launch(const QString &, std::function<Work()>);
     void setBusy(bool busy);
@@ -99,6 +102,8 @@ class BondWorkspace : public QWidget {
     void invalidateInputs();
     void refreshVoxel(bool refreshSection = true, bool refreshSlice = true);
     void refreshMap();
+    void calculateConcentration();
+    void showConcentration(BondConcentration, double milliseconds);
     void refreshMontage();
     void createComptonOptions();
     void applySpectralProcessing();
@@ -113,6 +118,7 @@ class BondWorkspace : public QWidget {
     bool m_busy = false, m_refreshing = false;
     std::atomic_bool m_stop{false};
     QFutureWatcher<Work> m_watcher;
+    QTimer m_concentrationTimer;
     BondVolume m_volume;
     std::shared_ptr<const BondInputs> m_checkedInputs;
     std::shared_ptr<const BondSpatialModel> m_spatial;
@@ -133,10 +139,12 @@ class BondWorkspace : public QWidget {
     QCheckBox *m_fitGains = nullptr, *m_loss = nullptr, *m_secondSurface = nullptr;
     QDoubleSpinBox *m_analyzer = nullptr, *m_ea = nullptr, *m_eb = nullptr, *m_integralLo = nullptr,
                    *m_integralHi = nullptr, *m_level = nullptr, *m_level2 = nullptr, *m_tolerance = nullptr;
+    QDoubleSpinBox *m_concentrationFloor = nullptr;
     QComboBox *m_mode = nullptr, *m_dataSource = nullptr, *m_spectralStyle = nullptr,
               *m_backgroundMode = nullptr;
     QSpinBox *m_channel = nullptr, *m_x = nullptr, *m_y = nullptr, *m_z = nullptr, *m_firstZ = nullptr,
              *m_countZ = nullptr, *m_strideZ = nullptr, *m_iterations = nullptr;
+    QSpinBox *m_offChannel = nullptr, *m_onChannel = nullptr;
     QLabel *m_status = nullptr, *m_mapInfo = nullptr, *m_voxelInfo = nullptr, *m_quality = nullptr;
     QLabel *m_selectedEnergy = nullptr, *m_volumeQuality = nullptr;
     QLabel *m_spatialStatus = nullptr, *m_channelStatus = nullptr;
@@ -154,6 +162,7 @@ class BondWorkspace : public QWidget {
     QVBoxLayout *m_voxelControlsLayout = nullptr, *m_resultControlsLayout = nullptr;
     QTabWidget *m_plots = nullptr;
     QWidget *m_referencePage = nullptr, *m_mapControls = nullptr;
+    QWidget *m_concentrationControls = nullptr;
     std::array<QLineEdit *, 2> m_referenceFiles{};
     QLineEdit *m_referenceWindow = nullptr;
     QDoubleSpinBox *m_referenceAnalyzer = nullptr, *m_referenceThreshold = nullptr;

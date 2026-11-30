@@ -1101,7 +1101,7 @@ class GuiTests : public QObject {
         QCOMPARE(resultSplit->orientation(), Qt::Horizontal);
         QVERIFY(resultSplit->widget(0)->isAncestorOf(mode) && resultSplit->widget(0)->isAncestorOf(channel));
         QVERIFY(resultSplit->widget(1)->isAncestorOf(montage));
-        QCOMPARE(mode->count(), 3);
+        QCOMPARE(mode->count(), 4);
         QVERIFY(channel->isVisible() && !ea->isVisible() && !integralLo->isVisible());
         const int previousChannel = channel->value();
         channel->setValue(0);
@@ -1146,6 +1146,29 @@ class GuiTests : public QObject {
         QVERIFY(status->text().contains(QStringLiteral("三角形")));
         if (!dir.isEmpty())
             QVERIFY(window.grab().save(QDir(dir).filePath("integral-isosurface.png")));
+        auto *off = work->findChild<QSpinBox *>("BondConcentrationOff");
+        auto *on = work->findChild<QSpinBox *>("BondConcentrationOn");
+        auto *floor = work->findChild<QDoubleSpinBox *>("BondConcentrationFloor");
+        QVERIFY(off && on && floor);
+        mode->setCurrentIndex(3);
+        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
+        QVERIFY(off->isVisible() && on->isVisible() && floor->isVisible());
+        QVERIFY2(map->text().contains(QStringLiteral("分母下限")), qPrintable(map->text()));
+        const int oldOff = off->value(), oldOn = on->value();
+        off->setValue(oldOn);
+        on->setValue(oldOff);
+        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
+        QVERIFY2(map->text().contains(QStringLiteral("有效体素")), qPrintable(map->text()));
+        if (build->isEnabled()) {
+            build->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
+        }
+        floor->setValue(1e12);
+        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
+        QVERIFY(map->text().contains(QStringLiteral("有效体素 0 /")) && !build->isEnabled());
+        figureTabs->setCurrentWidget(montage);
+        QVERIFY(!montage->grab().isNull());
+        mode->setCurrentIndex(0);
         work->selectStage(BondWorkspace::Volume);
         plotTabs->setCurrentIndex(0);
         QVERIFY(voxelSplit->widget(0)->isAncestorOf(channel) && channel->isVisible());

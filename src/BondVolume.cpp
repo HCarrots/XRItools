@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace ImageUtil;
 namespace {
@@ -106,6 +107,58 @@ qsizetype BondVolume::voxelCount() const {
 
 qsizetype BondVolume::voxel(int x, int y, int z) const {
     return (qsizetype(x) * axes[2].size() + y) * axes[3].size() + z;
+}
+
+BondConcentration BondImaging::concentration(const BondVolume &volume, int offChannel, int onChannel,
+                                              double floor, const std::atomic_bool &stop) {
+    cancel(stop);
+    const auto voxels = volume.voxelCount();
+    const auto energies = volume.axes.value(0).size();
+    if (!voxels || volume.sensitivity.size() != volume.axes[1].size() ||
+        volume.intensity.size() % voxels != 0 || volume.intensity.size() / voxels != energies ||
+        volume.converged.size() != energies)
+        fail(QCoreApplication::translate("BondVolume", "四维体素数据或灵敏度维度不匹配。"));
+    if (offChannel < 0 || offChannel >= energies || onChannel < 0 || onChannel >= energies ||
+        offChannel == onChannel)
+        fail(QCoreApplication::translate("BondVolume", "请选择两个不同且有效的能量通道。"));
+    if (!volume.converged[offChannel] || !volume.converged[onChannel])
+        fail(QCoreApplication::translate("BondVolume", "所选通道未收敛，无法计算浓度比。"));
+    if (!std::isnan(floor) && !(std::isfinite(floor) && floor > 0.))
+        fail(QCoreApplication::translate("BondVolume", "分母下限须为正且有限。"));
+    const auto *off = volume.intensity.constData() + qsizetype(offChannel) * voxels;
+    const auto *on = volume.intensity.constData() + qsizetype(onChannel) * voxels;
+    const auto yz = volume.axes[2].size() * volume.axes[3].size();
+    const auto supportFloor = volume.diagnostics.value("x_sensitivity_floor").toDouble();
+    if (std::isnan(floor)) {
+        double mean = 0.;
+        qsizetype count = 0;
+        for (qsizetype voxel = 0; voxel < voxels; ++voxel) {
+            if (voxel % 128 == 0)
+                cancel(stop);
+            if (volume.sensitivity[voxel / yz] > supportFloor && std::isfinite(off[voxel]) && off[voxel] > 0.)
+                mean += (off[voxel] - mean) / ++count;
+        }
+        floor = std::max(std::numeric_limits<double>::denorm_min(), .01 * mean);
+    }
+    BondConcentration result;
+    result.offChannel = offChannel;
+    result.onChannel = onChannel;
+    result.floor = floor;
+    result.fraction.fill(std::numeric_limits<double>::quiet_NaN(), voxels);
+    for (qsizetype voxel = 0; voxel < voxels; ++voxel) {
+        if (voxel % 128 == 0)
+            cancel(stop);
+        if (!(volume.sensitivity[voxel / yz] > supportFloor) || !std::isfinite(off[voxel]) ||
+            off[voxel] <= floor || !std::isfinite(on[voxel]))
+            continue;
+        const double value = on[voxel] / off[voxel] - 1.;
+        if (std::isfinite(value)) {
+            result.fraction[voxel] = value;
+            result.maxAbsolute = std::max(result.maxAbsolute, std::abs(value));
+            ++result.valid;
+        }
+    }
+    return result;
 }
 
 QString BondImaging::diagnosticPngPath(const QString &path) {

@@ -54,6 +54,13 @@ struct BondReferenceSlice {
     double threshold = 0.;
 };
 
+struct BondConcentration {
+    QVector<double> fraction;
+    qsizetype valid = 0;
+    int offChannel = 0, onChannel = 0;
+    double floor = 0., maxAbsolute = 0.;
+};
+
 using BondTriangle = SurfaceTriangle;
 
 namespace BondImaging {
@@ -73,6 +80,8 @@ BondReferenceSlice fitReferenceSlice(const BondVolume &, int z, double analyzerK
                                      const BondReferenceSpectrum &matrix, const BondReferenceSpectrum &target,
                                      std::optional<QPair<double, double>> window, double threshold,
                                      const std::atomic_bool &);
+BondConcentration concentration(const BondVolume &, int offChannel, int onChannel, double floor,
+                                 const std::atomic_bool &);
 void save(const QString &, const BondVolume &, const std::atomic_bool &);
 QString diagnosticPngPath(const QString &);
 BondVolume load(const QString &);

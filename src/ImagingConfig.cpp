@@ -694,6 +694,8 @@ QVector<ImagingRoi> roiTable(const QString &file, const QString &detector, const
 } // namespace
 QJsonObject Imaging::defaults() {
     return QJsonObject{
+        {"concentration", QJsonObject{{"off_channel", QJsonValue()}, {"on_channel", QJsonValue()},
+                                      {"floor", QJsonValue()}}},
         {"input", QJsonObject{{"calibration_nxs", QJsonValue()},
                               {"sample_nxs", QJsonValue()},
                               {"roi_table", QJsonValue()}}},
@@ -896,6 +898,16 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
         if (!v.isString() || v.toString().isEmpty() || v.toString().contains('/'))
             fail("Invalid ROI label override");
     c["roi"] = roi;
+    const auto concentration = c["concentration"].toObject();
+    for (const auto &key : {"off_channel", "on_channel"}) {
+        const auto value = concentration[key];
+        if (!value.isNull() && (!value.isDouble() || value.toInteger(-1) < 0 ||
+                                value.toInteger() > std::numeric_limits<int>::max()))
+            fail(QCoreApplication::translate("BondVolume", "浓度比通道索引须为非负整数。"));
+    }
+    const auto floor = concentration["floor"];
+    if (!floor.isNull() && !(floor.toDouble() > 0. && std::isfinite(floor.toDouble())))
+        fail(QCoreApplication::translate("BondVolume", "分母下限须为正且有限。"));
     return c;
 }
 QJsonObject Imaging::loadConfig(const QString &file, QString *bondOutputFile) {
