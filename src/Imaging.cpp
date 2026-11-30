@@ -1,4 +1,5 @@
 #include "BondVolume.h"
+#include "Absorption.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
 #include "ImagingFit.h"
@@ -40,6 +41,11 @@ QJsonObject bondSourceRevision(const QJsonObject &config) {
         if (!source.isFile())
             fail(QCoreApplication::translate("Imaging", "找不到输入文件：%1").arg(source.filePath()));
         revision[key] = QJsonArray{source.size(), source.lastModified().toMSecsSinceEpoch()};
+    }
+    const auto absorption = config["absorption"].toObject();
+    if (absorption["enabled"].toBool() && absorption["model"] == "table") {
+        const QFileInfo table(absorption["mu_table"].toString());
+        revision["mu_table"] = QJsonArray{table.size(), table.lastModified().toMSecsSinceEpoch()};
     }
     return revision;
 }
@@ -745,15 +751,46 @@ struct SpatialSolution {
     double dx;
     ImageMatrix weightedH;
     QVector<double> varianceFloors;
+    AbsorptionModel absorption;
     const ImageMatrix &normal() const { return weightedH.size() ? weightedH : h; }
 };
+
+AbsorptionModel absorptionModel(const QJsonObject &config, const ImagingValidation &validation,
+                                const QVector<double> &x, const QVector<RoiData> &accepted,
+                                const std::atomic_bool &stop, bool channelwise) {
+    const auto settings = config["absorption"].toObject();
+    if (!settings["enabled"].toBool())
+        return {};
+    QVector<ImagingRoi> rois;
+    QMap<QString, double> angles;
+    const auto configured = settings["crystal_angles_deg"].toObject();
+    for (const auto &item : accepted) {
+        cancel(stop);
+        rois.append(item.roi);
+        angles[item.roi.key] = configured[item.roi.key].toDouble(NAN);
+    }
+    const auto &sampleEnergy = validation.sample.axes[2];
+    QVector<double> energy, weights;
+    for (qsizetype j = 0; j < sampleEnergy.size(); ++j) {
+        if (j % 128 == 0)
+            cancel(stop);
+        const double weight = channelwise ? 1. : validation.energyBand.sampleWeights[j];
+        if (weight > 0.) {
+            energy.append(sampleEnergy[j]);
+            weights.append(weight);
+        }
+    }
+    return Absorption::build(settings, x, rois, angles, Absorption::analyzerEnergy(config),
+                             config["acquisition"].toObject()["foil_thickness_mm"].toDouble(),
+                             energy, weights, stop, channelwise);
+}
 
 SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &validation,
                              QVector<RoiData> &selected, ImagingResult &result, const std::atomic_bool &stop,
                              const Imaging::Progress &log,
                              const QVector<double> &trainingX = {},
                              QVector<QHash<double, ImagingSpotFit>> *spotCaches = nullptr,
-                             const FoilModels *prepared = nullptr) {
+                             const FoilModels *prepared = nullptr, bool applyAbsorption = true) {
     QVector<RoiData> accepted;
     QVector<ImagingPsf> models;
     auto acq = c["acquisition"].toObject(), rec = c["reconstruction"].toObject();
@@ -810,9 +847,16 @@ SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &vali
         60);
     double scale = dx / acq["foil_thickness_mm"].toDouble();
     QVector<ImageMatrix> response, operators;
+    auto absorption = applyAbsorption ? absorptionModel(c, validation, x, accepted, stop, false) : AbsorptionModel{};
     for (int i = 0; i < accepted.size(); ++i) {
         response.append(Imaging::evaluatePsf(models[i], accepted[i].roi.pixels, x));
         operators.append(response.last() * scale);
+        if (!absorption.tRel.isEmpty())
+            for (qsizetype j = 0; j < x.size(); ++j) {
+                if (j % 128 == 0)
+                    cancel(stop);
+                operators.last().col(j) *= absorption.tRel[i][j];
+            }
     }
     QVector<FitObservation> observations;
     for (int i=0; i<accepted.size(); ++i)
@@ -836,7 +880,8 @@ SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &vali
             iterations,
             dx,
             std::move(fit.weightedH),
-            std::move(fit.varianceFloors)};
+            std::move(fit.varianceFloors),
+            std::move(absorption)};
 }
 void exportVolume(const QString &path, const ImageMatrix &rho, const QVector<QVector<double>> &axes,
                   const QString &directory, const QString &method, const QJsonObject &metadata,
@@ -1356,6 +1401,7 @@ struct BondSpatialModel {
     QVector<double> gains;
     ImageMatrix h, integratedSolution;
     double integratedRhsNorm = 0.;
+    AbsorptionModel absorption;
 };
 
 struct BondChannelProjections {
@@ -1423,9 +1469,10 @@ std::shared_ptr<const BondSpatialModel> BondImaging::prepareSpatial(
     sample(c, validation, selected, {}, stop, log);
     ImagingResult spatial;
     const auto *preparedModels = prepared.cache["status"] == "uncached" ? nullptr : &prepared.models;
-    auto fit = solveSpatial(c, validation, selected, spatial, stop, log, {}, nullptr, preparedModels);
+    auto fit = solveSpatial(c, validation, selected, spatial, stop, log, {}, nullptr, preparedModels, false);
 
     auto model = std::make_shared<BondSpatialModel>();
+    model->absorption = absorptionModel(c, validation, spatial.axes[0], fit.accepted, stop, true);
     model->config = c;
     model->axes = std::move(spatial.axes);
     model->keys = std::move(fit.keys);
@@ -1454,6 +1501,11 @@ std::shared_ptr<const BondSpatialModel> BondImaging::prepareSpatial(
                           {"integrated_nnls_converged", fit.nnlsInfo.converged},
                           {"grid_xyz", QJsonArray{model->axes[0].size(), model->axes[1].size(), model->axes[2].size()}},
                           {"x_step_mm", fit.dx}};
+    if (!model->absorption.channels.isEmpty()) {
+        model->diagnostics["absorption"] = model->absorption.json();
+        if (model->absorption.json()["warning"].toBool())
+            log(QCoreApplication::translate("Imaging", "吸收修正：相对吸收因子超过告警阈值。"), 98);
+    }
     checkBondSources(*inputs);
     model->inputs = std::move(inputs);
     log(QCoreApplication::translate("Imaging", "空间标定完成"), 100);
@@ -1598,6 +1650,17 @@ BondVolume BondImaging::reconstructVolume(const BondChannelProjections &prepared
                         {"relative_l2_residual",
                          normSquared > 0 ? QJsonValue(std::sqrt(std::max(0., error) / normSquared)) : QJsonValue()}});
         out.converged.append(info.converged);
+        if (!spatial.absorption.channels.isEmpty()) {
+            const auto &factor = spatial.absorption.channels[e];
+            for (Eigen::Index j = 0; j < rho.rows(); ++j)
+                for (Eigen::Index k = 0; k < rho.cols(); ++k) {
+                    if (k % 128 == 0)
+                        cancel(stop);
+                    rho(j, k) /= factor[j];
+                    if (!std::isfinite(rho(j, k)))
+                        fail(QCoreApplication::translate("Imaging", "四维吸收修正后强度超出数值范围。"));
+                }
+        }
         std::copy_n(rho.data(), rho.size(), out.intensity.data() + qsizetype(e) * rho.size());
     }
     out.diagnostics = spatial.diagnostics;
@@ -1671,6 +1734,9 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
         auto input = c["input"].toObject();
         const auto blankPath=c["statistics"].toObject()["blank_nxs"].toString();
         if(!blankPath.isEmpty()) input["blank_nxs"]=blankPath;
+        const auto absorptionSettings = c["absorption"].toObject();
+        if (absorptionSettings["enabled"].toBool() && absorptionSettings["model"] == "table")
+            input["mu_table"] = absorptionSettings["mu_table"];
         if (!validation.verification.file.isEmpty())
             input["spatial_verification_nxs"] = validation.verification.file;
         for (auto it = input.begin(); it != input.end(); ++it) {
@@ -1717,7 +1783,9 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
         const auto *preparedModels = prepared.cache["status"] == "uncached" ? nullptr : &prepared.models;
         auto solution = solveSpatial(c, validation, selected, result, stop, log, {}, nullptr, preparedModels);
         const auto &[accepted, keys, response, operators, gains, history, h, b, rho, nnlsInfo, gainConverged,
-                     gainIteration, dx, weightedH, varianceFloors] = solution;
+                     gainIteration, dx, weightedH, varianceFloors, absorption] = solution;
+        if (!absorption.tRel.isEmpty() && absorption.json()["warning"].toBool())
+            log(QCoreApplication::translate("Imaging", "吸收修正：相对吸收因子超过告警阈值。"), 73);
         verification["reconstruction_roi_keys"] = json(keys);
         saveJson(directory + "/spatial_response_verification.json", verification);
         int nx = int(result.axes[0].size()), ny = int(result.axes[1].size()), nz = int(result.axes[2].size());
@@ -1859,6 +1927,13 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
                  "Relative scattering contrast on the Kapton spatial response scale; no absorption or composition correction.",
                  "Marginal counting variances include independent background counting variance when used. "
                  "Shared-background covariance and monitor, gain and model uncertainty are excluded."}}};
+        if (!absorption.tRel.isEmpty()) {
+            result.summary["absorption"] = absorption.json();
+            auto limitations = result.summary["limitations"].toArray();
+            limitations[limitations.size() - 2] =
+                "Relative scattering contrast with a fixed slab transmission prior on the Kapton response scale.";
+            result.summary["limitations"] = limitations;
+        }
         if (!gainConverged)
             log("Gain/NNLS fit not converged: outputs remain provisional", 96);
         log("6/6 Saving volumes, XYZ axes, sensitivity, responses and residuals", 96);
@@ -1897,6 +1972,13 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
             writeVector(diagnosticsFile, "gram_eigenvalues", result.eigenvalues);
             diagnosticsFile.writeStrings("roi_keys", keys);
             writeVector(diagnosticsFile, "gains", gains);
+            if (!absorption.tRel.isEmpty()) {
+                writeVector(diagnosticsFile, "absorption/x_mm", absorption.x);
+                for (qsizetype i = 0; i < keys.size(); ++i) {
+                    cancel(stop);
+                    writeVector(diagnosticsFile, "absorption/t_rel/" + keys[i], absorption.tRel[i]);
+                }
+            }
             if (c["output"].toObject()["save_diagnostics"].toBool())
                 for (int i = 0; i < accepted.size(); ++i) {
                     cancel(stop);

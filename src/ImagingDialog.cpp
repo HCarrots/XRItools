@@ -423,6 +423,7 @@ void ImagingDialog::buildUi() {
     bgHint->setWordWrap(true);
     sf->addRow(bgHint);
     nbl->addWidget(statistics);
+    nbl->addWidget(ImagingInputUi::absorptionControls(m_fields, [this] { invalidate(); }));
     nbl->addStretch();
     pl->addWidget(scrollBody(nb));
     auto tv = new QGroupBox(tr("固定增益的非负 TV 反演"));
@@ -853,6 +854,7 @@ void ImagingDialog::applyConfiguration(const QJsonObject &config) {
         }
     }
     m_updating = false;
+    ImagingInputUi::syncAbsorptionFields(m_fields);
     invalidate();
 }
 bool ImagingDialog::importConfiguration(const QString &path) {

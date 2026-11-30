@@ -240,6 +240,8 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         });
     m_sample = static_cast<QLineEdit *>(m_inputs["input.sample_nxs"]);
     m_roi = static_cast<QLineEdit *>(m_inputs["input.roi_table"]);
+    right->addWidget(WorkflowUi::disclosure(tr("吸收修正"),
+        ImagingInputUi::absorptionControls(m_inputs, [this] { invalidateInputs(); })));
     left->addStretch();
 
     right->addStretch();
@@ -1027,6 +1029,7 @@ void BondWorkspace::applyConfiguration(const QJsonObject &config) {
         const QSignalBlocker block(it.value());
         ImagingInputUi::write(it.value(), config.value(keys[0]).toObject().value(keys[1]));
     }
+    ImagingInputUi::syncAbsorptionFields(m_inputs);
     const auto xStep = config.value("grid").toObject().value("x_step_mm");
     m_xStep->setText(xStep.isDouble() ? QString::number(xStep.toDouble(), 'g', 15) : QString{});
     const auto rec = config.value("reconstruction").toObject();

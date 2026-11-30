@@ -92,6 +92,8 @@ inline QJsonObject defaultConfiguration() {
 }
 
 inline QJsonValue read(QWidget *widget, const QString &key) {
+    if (key.startsWith("absorption.") && !widget->isEnabled())
+        return Imaging::defaults()["absorption"].toObject().value(key.section('.', 1));
     if (auto box = qobject_cast<QCheckBox *>(widget))
         return box->isChecked();
     else if (auto combo = qobject_cast<QComboBox *>(widget))
@@ -103,7 +105,9 @@ inline QJsonValue read(QWidget *widget, const QString &key) {
     } else if (auto edit = qobject_cast<QLineEdit *>(widget)) {
         auto text = edit->text().trimmed();
         int kind = edit->property("fieldKind").toInt();
-        if (kind == 1) {
+        if (kind == 1 || kind == 5) {
+            if (kind == 5 && text.isEmpty())
+                return {};
             bool ok;
             double v = text.toDouble(&ok);
             if (!ok || !std::isfinite(v))
@@ -129,7 +133,11 @@ inline QJsonValue read(QWidget *widget, const QString &key) {
     return {};
 }
 
-inline void write(QWidget *widget, const QJsonValue &value) {
+inline void write(QWidget *widget, const QJsonValue &configured) {
+    const auto key = widget->objectName();
+    const auto value = configured.isUndefined() && key.startsWith("absorption.")
+                           ? Imaging::defaults()["absorption"].toObject().value(key.section('.', 1))
+                           : configured;
     if (auto box = qobject_cast<QCheckBox *>(widget))
         box->setChecked(value.toBool());
     else if (auto combo = qobject_cast<QComboBox *>(widget))
@@ -138,7 +146,9 @@ inline void write(QWidget *widget, const QJsonValue &value) {
         spin->setValue(value.toInt(spin->minimum()));
     else if (auto edit = qobject_cast<QLineEdit *>(widget)) {
         int kind = edit->property("fieldKind").toInt();
-        if (kind == 1)
+        if (kind == 5)
+            edit->setText(value.isDouble() ? QString::number(value.toDouble(), 'g', 15) : QString{});
+        else if (kind == 1)
             edit->setText(value.isNull() ? "0" : QString::number(value.toDouble(), 'g', 15));
         else if (kind == 2) {
             QStringList ids;
@@ -152,6 +162,66 @@ inline void write(QWidget *widget, const QJsonValue &value) {
         else
             edit->setText(value.toString());
     }
+}
+
+inline void syncAbsorptionFields(const QMap<QString, QWidget *> &fields) {
+    const auto *enabled = qobject_cast<QCheckBox *>(fields.value("absorption.enabled"));
+    if (!enabled)
+        return;
+    const bool on = enabled->isChecked();
+    const auto *model = qobject_cast<QComboBox *>(fields.value("absorption.model"));
+    const bool table = model->currentData().toString() == "table";
+    for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+        if (!it.key().startsWith("absorption.") || it.key() == "absorption.enabled")
+            continue;
+        const bool requiresTable = it.key() == "absorption.mu_table";
+        const bool requiresConstant = it.key() == "absorption.mu_in_per_mm" || it.key() == "absorption.mu_out_per_mm";
+        it.value()->setEnabled(on && (!requiresTable || table) && (!requiresConstant || !table));
+    }
+}
+
+inline QWidget *absorptionControls(QMap<QString, QWidget *> &fields, const std::function<void()> &changed) {
+    auto group = new QGroupBox(QCoreApplication::translate("Imaging", "吸收修正"));
+    auto form = new QFormLayout(group);
+    auto flag = new QCheckBox(QCoreApplication::translate("Imaging", "启用吸收修正"));
+    flag->setObjectName("absorption.enabled");
+    fields[flag->objectName()] = flag;
+    form->addRow(flag);
+    auto model = new QComboBox;
+    model->setObjectName("absorption.model");
+    model->addItem(QCoreApplication::translate("Imaging", "常数"), "constant");
+    model->addItem(QCoreApplication::translate("Imaging", "能量表"), "table");
+    fields[model->objectName()] = model;
+    form->addRow(QCoreApplication::translate("Imaging", "吸收模型"), model);
+    auto field = [&](const QString &key, const QString &label, int kind = 5) {
+        auto edit = new QLineEdit;
+        edit->setObjectName("absorption." + key);
+        edit->setProperty("fieldKind", kind);
+        fields[edit->objectName()] = edit;
+        form->addRow(label, edit);
+        QObject::connect(edit, &QLineEdit::textChanged, group, changed);
+        return edit;
+    };
+    field("sample_thickness_mm", QCoreApplication::translate("Imaging", "样品厚度 / mm"));
+    field("entry_x_mm", QCoreApplication::translate("Imaging", "入口 X / mm"));
+    field("incidence_deg", QCoreApplication::translate("Imaging", "入射角 / °"));
+    field("mu_in_per_mm", QCoreApplication::translate("Imaging", "入射吸收系数 / mm⁻¹"));
+    field("mu_out_per_mm", QCoreApplication::translate("Imaging", "出射吸收系数 / mm⁻¹"));
+    field("mu_table", QCoreApplication::translate("Imaging", "吸收系数表"), 0);
+    field("analyzer_kev", QCoreApplication::translate("Imaging", "分析器能量 / keV"));
+    field("foil_mu_in_per_mm", QCoreApplication::translate("Imaging", "薄膜入射系数 / mm⁻¹"));
+    field("foil_mu_out_per_mm", QCoreApplication::translate("Imaging", "薄膜出射系数 / mm⁻¹"));
+    field("crystal_angles_deg", QCoreApplication::translate("Imaging", "晶体散射角 / °"), 3)
+        ->setPlaceholderText(QStringLiteral("{\"36_VU-C1\": 45}"));
+    field("warn_factor", QCoreApplication::translate("Imaging", "相对因子告警阈值"));
+    const auto sync = [&fields, changed] {
+        syncAbsorptionFields(fields);
+        changed();
+    };
+    QObject::connect(flag, &QCheckBox::toggled, group, sync);
+    QObject::connect(model, &QComboBox::currentIndexChanged, group, sync);
+    syncAbsorptionFields(fields);
+    return group;
 }
 
 template <class AddText, class AddNumber>

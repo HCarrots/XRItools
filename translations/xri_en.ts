@@ -1213,6 +1213,7 @@
             <source>当前阈值没有等值面，请调整阈值。</source>
             <translation>No isosurface at this threshold. Adjust the threshold.</translation>
         </message>
+        <message><source>吸收修正</source><translation>Absorption correction</translation></message>
     </context>
     <context>
         <name>ComptonProcessing</name>
@@ -1661,6 +1662,43 @@
             <source>空间响应对照已保存。可比较的 ROI 数为 %1。</source>
             <translation>Spatial response comparison saved. %1 ROIs could be compared.</translation>
         </message>
+        <message><source>无法打开吸收系数表：%1</source><translation>Cannot open attenuation table: %1</translation></message>
+        <message><source>吸收系数表第 %1 行无效，能量须严格递增且系数须为正。</source><translation>Invalid attenuation table line %1. Energies must increase and coefficients must be positive.</translation></message>
+        <message><source>吸收系数表至少需要两个能量点。</source><translation>The attenuation table requires at least two energy points.</translation></message>
+        <message><source>能量 %1 keV 超出吸收系数表的范围。</source><translation>Energy %1 keV is outside the attenuation table.</translation></message>
+        <message><source>吸收表或默认 Kapton 修正需要正且有限的分析器能量。</source><translation>The table or default Kapton correction requires a positive, finite analyzer energy.</translation></message>
+        <message><source>吸收修正的启用值须为布尔值。</source><translation>The absorption enabled flag must be a boolean.</translation></message>
+        <message><source>吸收修正只支持法入射，入射角须为 0°。</source><translation>Absorption correction requires normal incidence (0°).</translation></message>
+        <message><source>样品厚度和告警阈值须为正且有限，入口坐标须为有限值。</source><translation>Use a positive finite thickness and warning threshold and a finite entry coordinate.</translation></message>
+        <message><source>分析器能量须为正且有限。</source><translation>Analyzer energy must be positive and finite.</translation></message>
+        <message><source>两项薄膜吸收系数须同时填写，并为正且有限。</source><translation>Enter both foil coefficients as positive finite values.</translation></message>
+        <message><source>入射和出射吸收系数须为正且有限。</source><translation>Incident and exit attenuation coefficients must be positive and finite.</translation></message>
+        <message><source>请选择有效的吸收系数表。</source><translation>Select a valid attenuation table.</translation></message>
+        <message><source>吸收模型须为常数或能量表。</source><translation>Select a constant or tabulated absorption model.</translation></message>
+        <message><source>晶体散射角须为以晶体键索引的 JSON 对象。</source><translation>Crystal angles must be a JSON object indexed by crystal key.</translation></message>
+        <message><source>吸收修正需要非空网格、晶体、加权能量点及有效箔厚。</source><translation>Absorption correction requires a grid, crystals, weighted energies and a valid foil thickness.</translation></message>
+        <message><source>晶体 %1 缺少有效的前向散射角（0° ≤ θ &lt; 90°）。</source><translation>Crystal %1 needs a forward scattering angle (0° ≤ θ &lt; 90°).</translation></message>
+        <message><source>相对吸收因子超出数值范围，无法修正。</source><translation>Relative transmission is outside the numerical range.</translation></message>
+        <message><source>四维吸收修正需要逐通道重建 H，当前版本请只保留单晶体或关闭吸收。</source><translation>4D absorption would require reconstructing H per channel. Select a single crystal or disable absorption.</translation></message>
+        <message><source>吸收修正需要正的总能量权重。</source><translation>Absorption correction requires positive total energy weight.</translation></message>
+        <message><source>吸收修正：相对吸收因子超过告警阈值。</source><translation>Absorption correction: relative transmission exceeds the warning threshold.</translation></message>
+        <message><source>四维吸收修正后强度超出数值范围。</source><translation>4D intensity after absorption correction is outside the numerical range.</translation></message>
+        <message><source>吸收修正</source><translation>Absorption correction</translation></message>
+        <message><source>启用吸收修正</source><translation>Apply absorption correction</translation></message>
+        <message><source>常数</source><translation>Constant</translation></message>
+        <message><source>能量表</source><translation>Energy table</translation></message>
+        <message><source>吸收模型</source><translation>Absorption model</translation></message>
+        <message><source>样品厚度 / mm</source><translation>Sample thickness / mm</translation></message>
+        <message><source>入口 X / mm</source><translation>Entry X / mm</translation></message>
+        <message><source>入射角 / °</source><translation>Incidence angle / °</translation></message>
+        <message><source>入射吸收系数 / mm⁻¹</source><translation>Incident attenuation / mm⁻¹</translation></message>
+        <message><source>出射吸收系数 / mm⁻¹</source><translation>Exit attenuation / mm⁻¹</translation></message>
+        <message><source>吸收系数表</source><translation>Attenuation table</translation></message>
+        <message><source>分析器能量 / keV</source><translation>Analyzer energy / keV</translation></message>
+        <message><source>薄膜入射系数 / mm⁻¹</source><translation>Foil incident attenuation / mm⁻¹</translation></message>
+        <message><source>薄膜出射系数 / mm⁻¹</source><translation>Foil exit attenuation / mm⁻¹</translation></message>
+        <message><source>晶体散射角 / °</source><translation>Crystal scattering angles / °</translation></message>
+        <message><source>相对因子告警阈值</source><translation>Relative factor warning threshold</translation></message>
     </context>
     <context>
         <name>ImagingConfig</name>

@@ -1,4 +1,5 @@
 #include "CrystalRoi.h"
+#include "Absorption.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
 #include <QDir>
@@ -736,6 +737,12 @@ QJsonObject Imaging::defaults() {
                                        {"gain_tolerance", 1e-5},
                                        {"nnls_max_iterations", 20000},
                                        {"nnls_tolerance", 1e-7}}},
+        {"absorption", QJsonObject{{"enabled", false}, {"model", "constant"}, {"mu_in_per_mm", QJsonValue()},
+                                   {"mu_out_per_mm", QJsonValue()}, {"mu_table", ""},
+                                   {"sample_thickness_mm", QJsonValue()}, {"entry_x_mm", QJsonValue()},
+                                   {"incidence_deg", 0.}, {"warn_factor", 100.}, {"analyzer_kev", QJsonValue()},
+                                   {"foil_mu_in_per_mm", QJsonValue()}, {"foil_mu_out_per_mm", QJsonValue()},
+                                   {"crystal_angles_deg", QJsonObject()}}},
         {"tv", QJsonObject{{"enabled", true},
                            {"lambda", QJsonValue()},
                            {"relative_fraction", .005},
@@ -746,6 +753,7 @@ QJsonObject Imaging::defaults() {
 }
 QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) {
     auto c = merge(defaults(), input);
+    c["absorption"] = Absorption::configure(c["absorption"].toObject(), directory);
     auto spatial = c["spatial_calibration"].toObject();
     if (!spatial["match_sample_band"].isBool() || !spatial["verification_nxs"].isString() ||
         !spatial["cache_directory"].isString())
@@ -1048,6 +1056,12 @@ ImagingValidation Imaging::validate(const QJsonObject &c, const std::atomic_bool
                                    integration, stop);
     }
     validateRois(out, validated);
+    const auto absorption = validated["absorption"].toObject();
+    if (absorption["enabled"].toBool()) {
+        Absorption::validateEnergies(absorption, selectIntegrationBand ? out.energyBand.energies : out.sample.axes[2],
+                                    Absorption::analyzerEnergy(validated), stop);
+        out.report["absorption"] = absorption;
+    }
     return out;
 }
 void Imaging::validateRois(ImagingValidation &data, const QJsonObject &settings) {

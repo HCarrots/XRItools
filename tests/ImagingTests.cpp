@@ -1,3 +1,4 @@
+#include "Absorption.h"
 #include "BondVolume.h"
 #include "CrystalRoi.h"
 #include "ImagingFixture.h"
@@ -677,6 +678,56 @@ int main(int argc, char **argv) {
         auto alternateResult = Imaging::run(alternate, stop);
         expect((alternateResult.primary - result.primary).norm() < 1e-9,
                "manually selected loops and point counts preserve physical reconstruction");
+        {
+            auto absorptionConfig = config;
+            auto runtime = absorptionConfig["runtime"].toObject();
+            runtime["output_dir"] = temp.filePath("unit-transmission");
+            absorptionConfig["runtime"] = runtime;
+            auto absorption = Imaging::defaults()["absorption"].toObject();
+            absorption["enabled"] = true;
+            absorption["sample_thickness_mm"] = .05;
+            absorption["mu_in_per_mm"] = absorption["mu_out_per_mm"] = .2;
+            absorption["foil_mu_in_per_mm"] = absorption["foil_mu_out_per_mm"] = .2;
+            absorption["crystal_angles_deg"] = QJsonObject{{"1_test", 0.}};
+            absorptionConfig["absorption"] = absorption;
+            const auto unchanged = Imaging::run(absorptionConfig, stop);
+            expect((unchanged.primary - result.primary).norm() / result.primary.norm() < 1e-12,
+                   "unit relative transmission leaves the result unchanged");
+            const ImagingH5 diagnostics(unchanged.directory + "/solver_diagnostics.h5");
+            expect(diagnostics.read("absorption/t_rel/1_test") == QVector<double>(unchanged.axes[0].size(), 1.),
+                   "save crystal/depth transmission factors with the solver data");
+            const auto plainVolume = BondImaging::run(config, stop), correctedVolume = BondImaging::run(absorptionConfig, stop);
+            expect(plainVolume.intensity == correctedVolume.intensity && correctedVolume.diagnostics.contains("absorption"),
+                   "unit common transmission leaves 4D channels unchanged and records the correction");
+            absorption["sample_thickness_mm"] = 2.;
+            absorption["mu_out_per_mm"] = .3;
+            absorption["foil_mu_in_per_mm"] = .4;
+            absorption["foil_mu_out_per_mm"] = .5;
+            const auto rois = QVector<ImagingRoi>{{"1", "test", {}, "1_test"}, {"2", "other", {}, "2_other"}};
+            const auto model = Absorption::build(absorption, {0., 1., 2.}, rois.mid(0, 1),
+                {{"1_test", 60.}}, NAN, .5, {1.}, {1.}, stop);
+            const double expected = std::exp(-.2 - .3 / .5 + (.4 + .5 / .5) * .25);
+            expect(std::abs(model.tRel[0][1] - expected) < 1e-12, "slab and midplane foil transmission match Beer–Lambert");
+            expect(throws([&] { Absorption::build(absorption, {0., 1., 2.}, rois, {{"1_test", 0.}}, NAN,
+                           .5, {1.}, {1.}, stop); }), "require a calibrated angle for every accepted crystal");
+            expect(throws([&] { Absorption::build(absorption, {0., 1., 2.}, rois, {{"1_test", 0.}, {"2_other", 60.}},
+                           NAN, .5, {1.}, {1.}, stop, true); }), "reject non-common transmission in four dimensions");
+            absorption["incidence_deg"] = 5.;
+            expect(throws([&] { Absorption::configure(absorption, temp.path()); }), "reject oblique incidence");
+            absorption["incidence_deg"] = 0.;
+            absorption["mu_in_per_mm"] = 0.;
+            expect(throws([&] { Absorption::configure(absorption, temp.path()); }), "reject a nonpositive coefficient");
+            const auto tablePath = temp.filePath("absorption.csv");
+            QFile table(tablePath);
+            expect(table.open(QIODevice::WriteOnly) && table.write("1,0.1\n2,0.2\n") > 0,
+                   "write attenuation table fixture");
+            table.close();
+            absorption["model"] = "table";
+            absorption["mu_table"] = tablePath;
+            Absorption::validateEnergies(absorption, {1.5}, 1.2, stop);
+            expect(throws([&] { Absorption::validateEnergies(absorption, {2.1}, 1.2, stop); }),
+                   "reject attenuation table extrapolation");
+        }
         loops["sample_dcm_points"] = 3;
         alternate["scan_loops"] = loops;
         expect(throws([&] { Imaging::validate(alternate, stop); }),

@@ -1788,6 +1788,18 @@ class GuiTests : public QObject {
         QCOMPARE(loops["sample_order"].toString(), QStringLiteral("Y,Z,DCM"));
         QCOMPARE(loops["sample_dcm_points"].toInt(), 2);
         QVERIFY(loops["sample_y_points"].isNull());
+        auto *absorption = dialog->findChild<QCheckBox *>("absorption.enabled");
+        auto *absorptionModel = dialog->findChild<QComboBox *>("absorption.model");
+        auto *mu = dialog->findChild<QLineEdit *>("absorption.mu_in_per_mm");
+        auto *muTable = dialog->findChild<QLineEdit *>("absorption.mu_table");
+        QVERIFY(absorption && absorptionModel && mu && muTable);
+        QVERIFY(!absorption->isChecked() && !absorptionModel->isEnabled());
+        absorption->setChecked(true);
+        QVERIFY(absorptionModel->isEnabled() && mu->isEnabled() && !muTable->isEnabled());
+        absorptionModel->setCurrentIndex(absorptionModel->findData("table"));
+        QVERIFY(!mu->isEnabled() && muTable->isEnabled());
+        absorption->setChecked(false);
+        QVERIFY(!muTable->isEnabled());
         auto validate = dialog->findChild<QPushButton *>("ValidateImaging"),
              run = dialog->findChild<QPushButton *>("RunImaging");
         QVERIFY(validate && run);
