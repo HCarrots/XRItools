@@ -142,7 +142,7 @@ double Absorption::analyzerEnergy(const QJsonObject &config) {
 AbsorptionModel Absorption::build(const QJsonObject &settings, const QVector<double> &x,
                                   const QVector<ImagingRoi> &accepted, const QMap<QString, double> &angles,
                                   double analyzerKev, double foilThicknessMm, const QVector<double> &energy,
-                                  const QVector<double> &weights, const std::atomic_bool &stop, bool channelwise) {
+                                  const QVector<double> &weights, const std::atomic_bool &stop) {
     cancel(stop);
     QElapsedTimer timer;
     timer.start();
@@ -173,7 +173,6 @@ AbsorptionModel Absorption::build(const QJsonObject &settings, const QVector<dou
     for (qsizetype e = 0; e < energy.size(); ++e) {
         cancel(stop);
         weightSum += weights[e];
-        QVector<double> minimum(x.size(), std::numeric_limits<double>::infinity()), maximum(x.size(), 0.);
         for (qsizetype a = 0; a < accepted.size(); ++a) {
             const double secant = exitMultiplier[a];
             for (qsizetype j = 0; j < x.size(); ++j) {
@@ -188,21 +187,9 @@ AbsorptionModel Absorption::build(const QJsonObject &settings, const QVector<dou
                 if (!positive(factor))
                     fail(QCoreApplication::translate("Imaging", "相对吸收因子超出数值范围，无法修正。"));
                 result.tRel[a][j] += weights[e] * factor;
-                minimum[j] = std::min(minimum[j], factor);
-                maximum[j] = std::max(maximum[j], factor);
                 result.minimum = std::min(result.minimum, factor);
                 result.maximum = std::max(result.maximum, factor);
             }
-        }
-        if (channelwise) {
-            for (qsizetype j = 0; j < x.size(); ++j) {
-                if (j % 128 == 0)
-                    cancel(stop);
-                if (maximum[j] / minimum[j] - 1. > .01)
-                    fail(QCoreApplication::translate("Imaging", "四维吸收修正需要逐通道重建 H，当前版本请只保留单晶体或关闭吸收。"));
-                minimum[j] += (maximum[j] - minimum[j]) / 2.;
-            }
-            result.channels.append(std::move(minimum));
         }
     }
     if (!positive(weightSum))

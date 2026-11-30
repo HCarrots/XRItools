@@ -2,13 +2,9 @@
 #include "Imaging.h"
 #include "Isosurface.h"
 #include <QImage>
+#include <limits>
 #include <memory>
 #include <optional>
-
-struct BondBandDiagnostic {
-    QString crystal;
-    ImageMatrix forward, predicted, residual;
-};
 
 struct BondVolume {
     QVector<QVector<double>> axes; // incident keV, X/Y/Z mm
@@ -16,10 +12,31 @@ struct BondVolume {
     QVector<double> sensitivity;
     QVector<bool> converged;
     QJsonObject diagnostics;
-    QVector<BondBandDiagnostic> bandDiagnostics;
     QImage diagnosticImage;
     qsizetype voxelCount() const;
     qsizetype voxel(int x, int y, int z) const;
+};
+
+struct CrystalGeometry {
+    QString key, label;
+    double qInvAngstrom = std::numeric_limits<double>::quiet_NaN();
+    double analyzerKev = std::numeric_limits<double>::quiet_NaN();
+    double angleDeg = std::numeric_limits<double>::quiet_NaN();
+    double rowSlope = 0., rowIntercept = 0., columnSlope = 0., columnIntercept = 0.;
+    double mmPerPixel = 0., fwhmMm = 0., trajectoryRms = 0.;
+    QVector<QPoint> pixels;
+};
+
+struct DirectVolume {
+    QVector<QVector<double>> axes;      // E, X, Y, Z
+    QVector<CrystalGeometry> crystals;
+    QVector<QVector<float>> rate;       // Crystal, E, X, Y, Z
+    QVector<double> dwell, dose;        // E, Y, Z
+    QVector<bool> channelCovered;
+    QJsonObject diagnostics;
+    qsizetype voxelCount() const;
+    qsizetype voxel(int x, int y, int z) const;
+    BondVolume select(int crystal) const;
 };
 
 struct BondSpectralReference {
@@ -39,8 +56,8 @@ struct BondInputs {
     QJsonObject sourceRevision;
 };
 
-struct BondSpatialModel;
-struct BondChannelProjections;
+struct DirectSpatial;
+struct DirectProjections;
 
 struct BondReferenceSpectrum {
     QVector<double> energyEv, intensity;
@@ -66,25 +83,19 @@ using BondTriangle = SurfaceTriangle;
 namespace BondImaging {
 ImagingValidation validate(const QJsonObject &, const std::atomic_bool &);
 std::shared_ptr<const BondInputs> prepareInputs(const QJsonObject &, const std::atomic_bool &);
-std::shared_ptr<const BondSpatialModel> prepareSpatial(std::shared_ptr<const BondInputs>,
-                                                       const QJsonObject &spatialSettings,
+std::shared_ptr<const DirectSpatial> prepareGeometry(const BondInputs &, const QJsonObject &,
+                                                    const std::atomic_bool &, Imaging::Progress = {});
+std::shared_ptr<const DirectProjections> prepareCounts(std::shared_ptr<const DirectSpatial>,
                                                        const std::atomic_bool &, Imaging::Progress = {});
-QJsonObject spatialSummary(const BondSpatialModel &);
-std::shared_ptr<const BondChannelProjections> prepareChannels(std::shared_ptr<const BondSpatialModel>,
-                                                              const std::atomic_bool &, Imaging::Progress = {});
-QVector<double> channelNorms(const BondChannelProjections &);
-BondVolume reconstructVolume(const BondChannelProjections &, const QJsonObject &outputOptions,
-                             const std::atomic_bool &, Imaging::Progress = {});
-BondVolume run(const QJsonObject &, const std::atomic_bool &, Imaging::Progress = {});
+DirectVolume build(const DirectProjections &, const QJsonObject &, const std::atomic_bool &, Imaging::Progress = {});
+DirectVolume run(const QJsonObject &, const std::atomic_bool &, Imaging::Progress = {});
+BondVolume loadLegacyV1(const QString &);
 BondReferenceSlice fitReferenceSlice(const BondVolume &, int z, double analyzerKev,
                                      const BondReferenceSpectrum &matrix, const BondReferenceSpectrum &target,
                                      std::optional<QPair<double, double>> window, double threshold,
                                      const std::atomic_bool &);
 BondConcentration concentration(const BondVolume &, int offChannel, int onChannel, double floor,
                                  const std::atomic_bool &);
-void save(const QString &, const BondVolume &, const std::atomic_bool &);
-QString diagnosticPngPath(const QString &);
-BondVolume load(const QString &);
 QVector<double> process(const BondVolume &, const QVector<double> &energy, const BondSpectralSettings &,
                         const std::atomic_bool &);
 QVector<double> energySlice(const BondVolume &, const QVector<double> &values, const QVector<double> &energy,

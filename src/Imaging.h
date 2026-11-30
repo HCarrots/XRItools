@@ -23,7 +23,7 @@ struct ImagingGrid {
     QVector<QVector<double>> axes, coordinates;
     QVector<QVector<int>> indices;
     QVector<int> occupancy;
-    QVector<double> monitor, dose;
+    QVector<double> monitor, dose, dwell;
     QSize imageSize;
     QString plan;
     QJsonObject preparedFoil;

@@ -1,5 +1,5 @@
 #include "Absorption.h"
-#include "BondVolume.h"
+#include "BondDirect.h"
 #include "CrystalRoi.h"
 #include "ImagingFixture.h"
 #include "ImagingFit.h"
@@ -7,6 +7,8 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <QThreadPool>
+#include <cstring>
 #include <iostream>
 namespace {
 int failures = 0;
@@ -28,19 +30,6 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     std::atomic_bool stop{false};
     try {
-        if (argc == 4 && QString::fromLocal8Bit(argv[1]) == "--bond-reference") {
-            auto config = Imaging::loadConfig(QString::fromLocal8Bit(argv[2]));
-            auto result = BondImaging::run(config, stop, [](const QString &text, int progress) {
-                std::cout << progress << " " << text.toUtf8().constData() << std::endl;
-            });
-            const auto path = QString::fromLocal8Bit(argv[3]);
-            BondImaging::save(path, result, stop);
-            auto reopened = BondImaging::load(path);
-            expect(reopened.axes == result.axes && reopened.converged == result.converged,
-                   "real four-dimensional result round-trips");
-            std::cout << QJsonDocument(reopened.diagnostics).toJson().constData();
-            return failures ? 1 : 0;
-        }
         if (argc == 3) {
             auto command = QString::fromLocal8Bit(argv[1]), path = QString::fromLocal8Bit(argv[2]);
             if (command == "--validate-boundaries") {
@@ -76,10 +65,10 @@ int main(int argc, char **argv) {
             }
             if (command == "--prepare-ixs") {
                 const auto inputs = BondImaging::prepareInputs(config, stop);
-                const auto spatial = BondImaging::prepareSpatial(inputs, config, stop, [](const QString &text, int) {
+                const auto spatial = BondImaging::prepareGeometry(*inputs, inputs->config, stop, [](const QString &text, int) {
                     std::cerr << text.toUtf8().constData() << std::endl;
                 });
-                std::cout << QJsonDocument(BondImaging::spatialSummary(*spatial)).toJson().constData();
+                std::cout << QJsonDocument(spatial->diagnostics).toJson().constData();
                 return 0;
             }
             if (command == "--run") {
@@ -256,8 +245,10 @@ int main(int argc, char **argv) {
             expect(QFile::copy(input["sample_nxs"].toString(), secondSample), "prepare another sample for cached foil");
             input["sample_nxs"] = secondSample;
             config["input"] = input;
-            const auto bond = BondImaging::prepareSpatial(BondImaging::prepareInputs(config, stop), config, stop);
-            const auto reuse = BondImaging::spatialSummary(*bond)["foil_calibration_cache"].toObject();
+            config["direct"] = QJsonObject{{"analyzer_kev", 1.}};
+            const auto bond = BondImaging::prepareGeometry(*BondImaging::prepareInputs(config, stop), config, stop);
+            const auto reuse = bond->diagnostics["foil_calibration_cache"].toObject();
+            config.remove("direct");
             auto runtime = config["runtime"].toObject();
             runtime["output_dir"] = cacheTest.filePath("repeat");
             config["runtime"] = runtime;
@@ -271,8 +262,9 @@ int main(int argc, char **argv) {
             expect(QFile::copy(input["calibration_nxs"].toString(), secondFoil), "prepare a new foil source");
             input["calibration_nxs"] = secondFoil;
             config["input"] = input;
-            const auto updated = BondImaging::prepareSpatial(BondImaging::prepareInputs(config, stop), config, stop);
-            const auto rebuilt = BondImaging::spatialSummary(*updated)["foil_calibration_cache"].toObject();
+            config["direct"] = QJsonObject{{"analyzer_kev", 1.}};
+            const auto updated = BondImaging::prepareGeometry(*BondImaging::prepareInputs(config, stop), config, stop);
+            const auto rebuilt = updated->diagnostics["foil_calibration_cache"].toObject();
             expect(rebuilt["status"] == "created" && rebuilt["directory"] != initial["directory"],
                    "choosing another foil builds its own calibration");
         }
@@ -357,38 +349,81 @@ int main(int argc, char **argv) {
         }
         {
             QTemporaryDir tmp;
-            auto canonical = ImagingFixture::create(tmp.filePath("canonical"), false, false, false, true);
-            auto reordered = ImagingFixture::create(tmp.filePath("reordered"), false, true, true, true);
-            const auto v = BondImaging::run(canonical, stop);
-            const auto w = BondImaging::run(reordered, stop);
-            const auto checked = BondImaging::prepareInputs(canonical, stop);
-            const auto spatial = BondImaging::prepareSpatial(checked, canonical, stop);
-            const auto backProjection = BondImaging::prepareChannels(spatial, stop);
-            const auto channelNorms = BondImaging::channelNorms(*backProjection);
-            const auto staged = BondImaging::reconstructVolume(*backProjection, canonical["output"].toObject(), stop);
-            expect(channelNorms.size() == 2 && channelNorms[0] > 0 &&
-                       std::abs(channelNorms[1] / channelNorms[0] - 3.) < 1e-6 &&
-                       staged.intensity == v.intensity && staged.axes == v.axes,
-                   "explicit calibration, back-projection and solve reproduce the 4D result");
-            expect(v.axes == w.axes && v.converged == QVector<bool>{true, true} &&
-                       w.converged == v.converged && v.voxelCount() == 21 * 2 * 2,
-                   "4D reconstruction preserves both independent energy channels with the imaging X grid");
-            double agreement = 0;
-            for (qsizetype i = 0; i < v.intensity.size(); ++i)
-                agreement = std::max(agreement, std::abs(v.intensity[i] - w.intensity[i]));
-            const auto a = BondImaging::energySlice(v, v.intensity, v.axes[0], 1, true);
-            const auto b = BondImaging::energySlice(v, v.intensity, v.axes[0], 2, true);
-            const auto mid = BondImaging::energySlice(v, v.intensity, v.axes[0], 1.5, true);
-            const auto peak = std::max_element(b.cbegin(), b.cend()) - b.cbegin();
-            expect(agreement < 1e-8 && peak / 4 == 10 && b[peak] > 0 &&
-                       std::abs(b[peak] / a[peak] - 3.) < 1e-6 && std::abs(mid[peak] - 2 * a[peak]) < 1e-6,
-                   "reordered duplicate frames preserve a known spectral peak and energy interpolation");
-            QFile changedRoi(canonical["input"].toObject()["roi_table"].toString());
-            const bool changed = changedRoi.open(QIODevice::Append) && changedRoi.write("\n") == 1;
-            changedRoi.close();
-            expect(changed && throws([&] { BondImaging::prepareChannels(spatial, stop); }) &&
-                       throws([&] { BondImaging::reconstructVolume(*backProjection, {}, stop); }),
-                   "4D reconstruction rejects cached calibration and projections after a source changes");
+            auto canonical = ImagingFixture::create(tmp.filePath("canonical"), false, false, false, false, false,
+                                                    true, 2, {1., 2.}, true);
+            const auto tablePath = tmp.filePath("geometry.tsv");
+            QFile table(tablePath);
+            expect(table.open(QIODevice::WriteOnly) &&
+                       table.write("key\tq_inv_angstrom\tanalyzer_kev\tangle_deg\n"
+                                   "1_test\t4\t1\t30\n2_second\t6\t2\t45\n") > 0,
+                   "write two-crystal elastic geometry");
+            table.close();
+            canonical["direct"] = QJsonObject{{"q_geometry", tablePath}, {"monitor_normalized", false}};
+            const auto direct = BondImaging::run(canonical, stop);
+            const auto v = direct.select(0);
+            expect(direct.rate.size() == 2 && v.converged == QVector<bool>{true, true} &&
+                       v.voxelCount() == 21 * 2 * 2 && direct.dwell == QVector<double>(8, .5),
+                   "direct IXS keeps two crystals and records per-cell dwell");
+            const auto raw = direct.diagnostics["raw_counts_by_crystal"].toArray();
+            const auto dropped = direct.diagnostics["out_of_range_counts_by_crystal"].toArray();
+            const auto retained = direct.diagnostics["retained_counts_before_float32"].toArray();
+            bool conserved = raw.size() == 2;
+            bool aligned = true;
+            for (int i = 0; i < 2; ++i) {
+                const double inputCounts = raw[i].toDouble();
+                conserved &= inputCounts > 0. &&
+                             std::abs(retained[i].toDouble() + dropped[i].toDouble() - inputCounts) /
+                                 inputCounts < 1e-12;
+                const auto selected = direct.select(i);
+                const auto voxels = selected.voxelCount();
+                const auto a = std::accumulate(selected.intensity.cbegin(), selected.intensity.cbegin() + voxels, 0.);
+                const auto b = std::accumulate(selected.intensity.cbegin() + voxels, selected.intensity.cend(), 0.);
+                const double loss = 1000. * (selected.axes[0][b > a] - selected.diagnostics["analyzer_kev"].toDouble());
+                aligned &= std::abs(loss) <= .2 && selected.diagnostics["units"] == "Hz/analyser/voxel";
+            }
+            expect(conserved, "triangle splat conserves raw counts including the discarded share");
+            expect(aligned, "two elastic peaks align on their individual loss axes and keep Hz/analyser/voxel");
+            auto *pool = QThreadPool::globalInstance();
+            const int oldLimit = pool->maxThreadCount();
+            pool->setMaxThreadCount(1);
+            const auto one = BondImaging::run(canonical, stop);
+            pool->setMaxThreadCount(4);
+            const auto four = BondImaging::run(canonical, stop);
+            pool->setMaxThreadCount(oldLimit);
+            bool identical = one.rate.size() == four.rate.size();
+            for (qsizetype i = 0; identical && i < one.rate.size(); ++i)
+                identical = one.rate[i].size() == four.rate[i].size() &&
+                    std::memcmp(one.rate[i].constData(), four.rate[i].constData(),
+                                one.rate[i].size() * sizeof(float)) == 0;
+            expect(identical, "direct rate bits are independent of one or four available Qt threads");
+            auto normalized = canonical;
+            auto settings = normalized["direct"].toObject();
+            settings["monitor_normalized"] = true;
+            normalized["direct"] = settings;
+            const auto divided = BondImaging::run(normalized, stop);
+            expect(divided.diagnostics["I0_ref"].toDouble() == 3. &&
+                       divided.select(0).diagnostics["units"].toString().contains("I0_ref=3"),
+                   "monitor-normalized rate records the scan median and unit qualifier");
+            auto noAnalyzer = canonical;
+            noAnalyzer.remove("direct");
+            expect(throws([&] { BondImaging::run(noAnalyzer, stop); }), "missing per-crystal and global analyzer fails");
+            QFile incomplete(tmp.filePath("incomplete.tsv"));
+            expect(incomplete.open(QIODevice::WriteOnly) && incomplete.write("1_test\t4\t1\t30\n") > 0,
+                   "write a geometry table missing the second crystal");
+            incomplete.close();
+            auto missingCrystal = canonical;
+            missingCrystal["direct"] = QJsonObject{{"q_geometry", incomplete.fileName()}};
+            expect(throws([&] { BondImaging::run(missingCrystal, stop); }), "incomplete geometry requires a fallback analyzer");
+            auto smallBins = canonical;
+            smallBins["grid"] = QJsonObject{{"x_step_mm", 1e-6}};
+            expect(throws([&] { BondImaging::run(smallBins, stop); }), "more than 4096 X bins is rejected");
+            auto geometry = std::make_shared<DirectSpatial>(*BondImaging::prepareGeometry(
+                *BondImaging::prepareInputs(canonical, stop), canonical, stop));
+            geometry->inputs.validation.sample.dwell[0] = 0.;
+            expect(throws([&] { BondImaging::prepareCounts(geometry, stop); }), "zero dwell is rejected");
+            geometry->inputs.validation.sample.axes[0].resize(5000);
+            geometry->inputs.validation.sample.axes[1].resize(5000);
+            expect(throws([&] { BondDirect::setGrid(*geometry, geometry->crystals); }), "memory cap is checked before allocation");
             BondVolume integralVolume;
             integralVolume.axes = {{1., 2., 4., 6.}, {0., 1.}, {0., 1.}, {0., 1.}};
             integralVolume.converged.fill(true, 4);
@@ -418,19 +453,8 @@ int main(int argc, char **argv) {
             auto missing = ImagingFixture::create(tmp.filePath("missing"), true);
             expect(throws([&] { BondImaging::validate(missing, stop); }),
                    "4D validation rejects missing cells");
-            auto resultPath = tmp.filePath("volume.h5");
-            BondImaging::save(resultPath, v, stop);
-            auto read = BondImaging::load(resultPath);
-            expect(read.axes == v.axes && read.intensity == v.intensity && read.converged == v.converged &&
-                       read.sensitivity == v.sensitivity && read.diagnostics == v.diagnostics &&
-                       throws([&] { BondImaging::save(resultPath, v, stop); }),
-                   "4D HDF5 round-trip retains data and diagnostics without overwriting");
             std::atomic_bool cancelled{true};
-            auto cancelPath = tmp.filePath("cancelled.h5");
-            expect(throws([&] { BondImaging::run(canonical, cancelled); }) &&
-                       throws([&] { BondImaging::save(cancelPath, v, cancelled); }) &&
-                       !QFile::exists(cancelPath),
-                   "4D cancellation does not publish a partial result");
+            expect(throws([&] { BondImaging::run(canonical, cancelled); }), "direct IXS cancels before loading");
         }
         {
             BondVolume v;
@@ -731,9 +755,6 @@ int main(int argc, char **argv) {
             const ImagingH5 diagnostics(unchanged.directory + "/solver_diagnostics.h5");
             expect(diagnostics.read("absorption/t_rel/1_test") == QVector<double>(unchanged.axes[0].size(), 1.),
                    "save crystal/depth transmission factors with the solver data");
-            const auto plainVolume = BondImaging::run(config, stop), correctedVolume = BondImaging::run(absorptionConfig, stop);
-            expect(plainVolume.intensity == correctedVolume.intensity && correctedVolume.diagnostics.contains("absorption"),
-                   "unit common transmission leaves 4D channels unchanged and records the correction");
             absorption["sample_thickness_mm"] = 2.;
             absorption["mu_out_per_mm"] = .3;
             absorption["foil_mu_in_per_mm"] = .4;
@@ -745,8 +766,6 @@ int main(int argc, char **argv) {
             expect(std::abs(model.tRel[0][1] - expected) < 1e-12, "slab and midplane foil transmission match Beer–Lambert");
             expect(throws([&] { Absorption::build(absorption, {0., 1., 2.}, rois, {{"1_test", 0.}}, NAN,
                            .5, {1.}, {1.}, stop); }), "require a calibrated angle for every accepted crystal");
-            expect(throws([&] { Absorption::build(absorption, {0., 1., 2.}, rois, {{"1_test", 0.}, {"2_other", 60.}},
-                           NAN, .5, {1.}, {1.}, stop, true); }), "reject non-common transmission in four dimensions");
             absorption["incidence_deg"] = 5.;
             expect(throws([&] { Absorption::configure(absorption, temp.path()); }), "reject oblique incidence");
             absorption["incidence_deg"] = 0.;
@@ -837,11 +856,11 @@ int main(int argc, char **argv) {
             auto output = masked["output"].toObject();
             output["save_diagnostics"] = true;
             masked["output"] = output;
+            masked["direct"] = QJsonObject{{"analyzer_kev", 1.}};
             const auto maskVolume = BondImaging::run(masked, stop);
-            expect(maskVolume.bandDiagnostics.size() == 1 &&
-                       maskVolume.bandDiagnostics.first().crystal == "0_VB-A1" &&
-                       maskVolume.bandDiagnostics.first().forward.rows() == mask.size(),
-                   "4D reconstruction builds its detector operator from the saved mask pixels");
+            expect(maskVolume.crystals.size() == 1 && maskVolume.crystals.first().key == "0_VB-A1" &&
+                       maskVolume.crystals.first().pixels.size() == mask.size(),
+                   "direct IXS projects precisely the saved mask pixels");
         }
         for (bool enabled : {false, true}) {
             auto c = config;

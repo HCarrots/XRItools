@@ -35,6 +35,7 @@ foreach(preset_file IN LISTS XRI_FOIL_PRESET_FILES)
 endforeach()
 add_library(xri_imaging STATIC src/Imaging.h src/ImagingIO.h src/ImagingIO.cpp src/BondVolume.cpp src/BondVolume.h
     src/Absorption.h src/Absorption.cpp
+    src/BondDirect.cpp src/BondDirect.h
     src/ImagingConfig.cpp src/ImagingPsf.cpp src/ImagingSolver.cpp src/ImagingFit.cpp src/ImagingStability.cpp src/Imaging.cpp src/Isosurface.cpp src/Isosurface.h)
 target_include_directories(xri_imaging PUBLIC src third_party/eigen3 ${HDF5_INCLUDE_DIRS})
 target_compile_definitions(xri_imaging PUBLIC EIGEN_MPL2_ONLY)

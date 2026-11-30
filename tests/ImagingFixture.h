@@ -7,7 +7,7 @@ namespace ImagingFixture {
 inline QJsonObject create(const QString &directory, bool missing = false, bool reorderedRepeat = false,
                           bool energyOuter = false, bool spectral = false, bool spatial = false,
                           bool twoCrystals = false, int sampleEnergyPoints = 2,
-                          std::array<double, 2> foilEnergyRange = {1., 2.}) {
+                          std::array<double, 2> foilEnergyRange = {1., 2.}, bool crystalElastic = false) {
     if (!QDir().mkpath(directory))
         ImageUtil::fail("Cannot create imaging fixture directory");
     int height = 47, width = twoCrystals ? 38 : 19;
@@ -73,7 +73,9 @@ inline QJsonObject create(const QString &directory, bool missing = false, bool r
                 for (int col = 0; col < width; ++col)
                     image[(frame * height + r) * width + col] =
                         quint64(std::nearbyint(spot(0, r, col) * .1 / .05 * .2)) *
-                        (channel % 2 ? (spectral ? 6 : 2) : 1) * (spatial ? 1 + position : 1);
+                        (crystalElastic ? (channel == int(col >= 19) ? 6 : 1)
+                                        : (channel % 2 ? (spectral ? 6 : 2) : 1)) *
+                        (spatial ? 1 + position : 1);
         }
         write(f, "entry/instrument/M_Stage_Y_setpoint", y);
         write(f, "entry/instrument/M_Stage_Z_setpoint", z);

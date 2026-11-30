@@ -161,75 +161,7 @@ BondConcentration BondImaging::concentration(const BondVolume &volume, int offCh
     return result;
 }
 
-QString BondImaging::diagnosticPngPath(const QString &path) {
-    const QFileInfo result(path);
-    return result.dir().filePath(result.completeBaseName() + ".diagnostics.png");
-}
-
-void BondImaging::save(const QString &path, const BondVolume &volume, const std::atomic_bool &stop) {
-    cancel(stop);
-    QVector<quint64> shape;
-    for (const auto &axis : volume.axes) {
-        checkAxis(axis);
-        shape.append(quint64(axis.size()));
-    }
-    if (checkedSize(shape) != volume.intensity.size() || volume.sensitivity.size() != qsizetype(shape[1]) ||
-        volume.converged.size() != qsizetype(shape[0]))
-        fail(QCoreApplication::translate("BondVolume", "四维结果与坐标或诊断尺寸不一致。"));
-    const QFileInfo target(path);
-    if (target.exists())
-        fail(QCoreApplication::translate("BondVolume", "结果文件已存在，请选择新文件名。"));
-    const bool plots = !volume.diagnosticImage.isNull();
-    const auto png = diagnosticPngPath(target.absoluteFilePath());
-    if (plots && QFileInfo::exists(png))
-        fail(QCoreApplication::translate("BondVolume", "诊断 PNG 已存在，请选择新的结果文件名。"));
-    QTemporaryDir temp(QDir(target.absolutePath()).filePath(".xri-bond-XXXXXX"));
-    if (!temp.isValid())
-        fail(QCoreApplication::translate("BondVolume", "无法在输出目录建立临时文件。"));
-    const auto staged = temp.filePath("volume.h5");
-    const auto stagedPng = temp.filePath("diagnostics.png");
-    if (plots && !volume.diagnosticImage.save(stagedPng))
-        fail(QCoreApplication::translate("BondVolume", "无法写入诊断 PNG。"));
-    {
-        ImagingH5 hdf(staged, true);
-        auto axis = [&](const QString &name, const QVector<double> &data) {
-            hdf.write(name, {quint64(data.size())}, data.constData(), false);
-        };
-        hdf.write(fieldPath, shape, volume.intensity.constData());
-        for (int i = 0; i < axisPaths.size(); ++i)
-            axis(axisPaths[i], volume.axes[i]);
-        hdf.scales(fieldPath, axisPaths);
-        axis("/entry/bond/x_sensitivity", volume.sensitivity);
-        QVector<quint64> valid;
-        for (bool good : volume.converged)
-            valid.append(good ? 1 : 0);
-        hdf.writeUInt("/entry/bond/channel_converged", {quint64(valid.size())}, valid.constData(), false);
-        hdf.attributes(fieldPath, {{"axis_order", "E,X,Y,Z"},
-                                   {"units", "relative intensity"},
-                                   {"energy_kind", "incident"},
-                                   {"schema", "XRI.bond.v1"}});
-        hdf.writeText(diagnosticsPath,
-                      QString::fromUtf8(QJsonDocument(volume.diagnostics).toJson(QJsonDocument::Compact)));
-        for (const auto &item : volume.bandDiagnostics) {
-            cancel(stop);
-            const auto base = "/entry/bond/band_diagnostics/" + item.crystal;
-            const auto rows = quint64(item.forward.rows());
-            hdf.write(base + "/operator_px", {rows, shape[1]}, item.forward.data());
-            hdf.write(base + "/predicted_pyz", {rows, shape[2], shape[3]}, item.predicted.data());
-            hdf.write(base + "/residual_pyz", {rows, shape[2], shape[3]}, item.residual.data());
-        }
-    }
-    cancel(stop);
-    if (plots && !QFile::rename(stagedPng, png))
-        fail(QCoreApplication::translate("BondVolume", "无法提交诊断 PNG。"));
-    if (!QFile::rename(staged, target.absoluteFilePath())) {
-        if (plots)
-            QFile::remove(png);
-        fail(QCoreApplication::translate("BondVolume", "无法提交四维结果文件。"));
-    }
-}
-
-BondVolume BondImaging::load(const QString &path) {
+BondVolume BondImaging::loadLegacyV1(const QString &path) {
     ImagingH5 hdf(path);
     if (!hdf.contains(fieldPath) && hdf.contains("/entry/bond/contrast"))
         fail(QCoreApplication::translate("BondVolume", "此文件是旧版三维差值结果。请在数据浏览器中查看，或选择四维体素 HDF5。"));

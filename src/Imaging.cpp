@@ -1,4 +1,4 @@
-#include "BondVolume.h"
+#include "BondDirect.h"
 #include "Absorption.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
@@ -31,24 +31,6 @@ struct RoiData {
     ImagingRoi roi;
     ImageMatrix response, referenceVariance, measured, variance, background, backgroundVariance;
 };
-
-QJsonObject bondSourceRevision(const QJsonObject &config) {
-    QJsonObject revision;
-    const auto input = config["input"].toObject();
-    for (const auto &key : {QStringLiteral("sample_nxs"), QStringLiteral("calibration_nxs"),
-                            QStringLiteral("roi_table")}) {
-        const QFileInfo source(input[key].toString());
-        if (!source.isFile())
-            fail(QCoreApplication::translate("Imaging", "找不到输入文件：%1").arg(source.filePath()));
-        revision[key] = QJsonArray{source.size(), source.lastModified().toMSecsSinceEpoch()};
-    }
-    const auto absorption = config["absorption"].toObject();
-    if (absorption["enabled"].toBool() && absorption["model"] == "table") {
-        const QFileInfo table(absorption["mu_table"].toString());
-        revision["mu_table"] = QJsonArray{table.size(), table.lastModified().toMSecsSinceEpoch()};
-    }
-    return revision;
-}
 
 QJsonObject savedConfiguration(QJsonObject config) {
     const auto defaults = Imaging::defaults();
@@ -757,7 +739,7 @@ struct SpatialSolution {
 
 AbsorptionModel absorptionModel(const QJsonObject &config, const ImagingValidation &validation,
                                 const QVector<double> &x, const QVector<RoiData> &accepted,
-                                const std::atomic_bool &stop, bool channelwise) {
+                                const std::atomic_bool &stop) {
     const auto settings = config["absorption"].toObject();
     if (!settings["enabled"].toBool())
         return {};
@@ -774,7 +756,7 @@ AbsorptionModel absorptionModel(const QJsonObject &config, const ImagingValidati
     for (qsizetype j = 0; j < sampleEnergy.size(); ++j) {
         if (j % 128 == 0)
             cancel(stop);
-        const double weight = channelwise ? 1. : validation.energyBand.sampleWeights[j];
+        const double weight = validation.energyBand.sampleWeights[j];
         if (weight > 0.) {
             energy.append(sampleEnergy[j]);
             weights.append(weight);
@@ -782,7 +764,7 @@ AbsorptionModel absorptionModel(const QJsonObject &config, const ImagingValidati
     }
     return Absorption::build(settings, x, rois, angles, Absorption::analyzerEnergy(config),
                              config["acquisition"].toObject()["foil_thickness_mm"].toDouble(),
-                             energy, weights, stop, channelwise);
+                             energy, weights, stop);
 }
 
 SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &validation,
@@ -790,7 +772,7 @@ SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &vali
                              const Imaging::Progress &log,
                              const QVector<double> &trainingX = {},
                              QVector<QHash<double, ImagingSpotFit>> *spotCaches = nullptr,
-                             const FoilModels *prepared = nullptr, bool applyAbsorption = true) {
+                             const FoilModels *prepared = nullptr) {
     QVector<RoiData> accepted;
     QVector<ImagingPsf> models;
     auto acq = c["acquisition"].toObject(), rec = c["reconstruction"].toObject();
@@ -847,7 +829,7 @@ SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &vali
         60);
     double scale = dx / acq["foil_thickness_mm"].toDouble();
     QVector<ImageMatrix> response, operators;
-    auto absorption = applyAbsorption ? absorptionModel(c, validation, x, accepted, stop, false) : AbsorptionModel{};
+    auto absorption = absorptionModel(c, validation, x, accepted, stop);
     for (int i = 0; i < accepted.size(); ++i) {
         response.append(Imaging::evaluatePsf(models[i], accepted[i].roi.pixels, x));
         operators.append(response.last() * scale);
@@ -964,7 +946,7 @@ void exportAvizo(const QString &path, const ImagingResult &result, const std::at
         fail(QCoreApplication::translate("Imaging", "无法保存 Avizo 文件 %1。%2").arg(path, file.errorString()));
 }
 
-QImage diagnosticImage(const ImagingResult &result, bool bondBand = false) {
+QImage diagnosticImage(const ImagingResult &result) {
     auto color = [](double t) {
         const std::array<QColor, 5> stops{QColor("#440154"), QColor("#3b528b"), QColor("#21918c"),
                                           QColor("#5ec962"), QColor("#fde725")};
@@ -1128,11 +1110,8 @@ QImage diagnosticImage(const ImagingResult &result, bool bondBand = false) {
     p.drawText(QRectF(-125, -12, 250, 24), Qt::AlignCenter, "Detector row (pixel)");
     p.restore();
     p.drawText(QRect(40, 925, 1420, 45), Qt::AlignCenter | Qt::TextWordWrap,
-               bondBand
-                   ? "Integrated-band fit used to determine shared crystal gains. Inspect individual "
-                     "energy channels in the four-dimensional HDF5 result."
-                   : "Provisional relative Kapton-equivalent density. Inspect background settings, PSF, "
-                     "sensitivity, rank and residuals together.");
+               "Provisional relative Kapton-equivalent density. Inspect background settings, PSF, "
+               "sensitivity, rank and residuals together.");
     p.end();
     canvas.setDotsPerMeterX(11811);
     canvas.setDotsPerMeterY(11811);
@@ -1382,326 +1361,113 @@ QJsonObject Imaging::validateDepth(const QString &dir, const std::atomic_bool &s
             {"folds", folds}};
 }
 
-ImagingValidation BondImaging::validate(const QJsonObject &c, const std::atomic_bool &stop) {
-    auto out = Imaging::validate(c, stop, false);
-    const auto &foil = out.calibration.axes[1], &sample = out.sample.axes[2];
-    const bool matched = c["spatial_calibration"].toObject()["match_sample_band"].toBool() &&
-                         sample.first() >= foil.first() - 1e-10 && sample.last() <= foil.last() + 1e-10;
-    out.report["psf_energy_band"] = matched ? "sample-matched" : "foil-native";
-    return out;
+ImagingValidation BondImaging::validate(const QJsonObject &config, const std::atomic_bool &stop) {
+    auto result = Imaging::validate(BondDirect::configuration(config, QDir::currentPath()), stop, false);
+    if (!result.calibration.preparedFoil.isEmpty()) {
+        const ImagingH5 preset(result.calibration.file);
+        const auto exposure = config.value("acquisition").toObject().value("calibration_exposure_s").toDouble(.5);
+        const auto cells = result.calibration.axes[0].size() * result.calibration.axes[1].size();
+        // A complete preset with exactly one frame per cell has known dwell even
+        // when the compact file discarded its original occupancy dataset.
+        const auto repeat = preset.contains("occupancy_xe") ? preset.read("occupancy_xe")
+                          : result.calibration.preparedFoil["actual_frames"].toInteger() == cells
+                                ? QVector<double>(cells, 1.) : QVector<double>{};
+        if (repeat.size() != cells)
+            fail(QCoreApplication::translate("BondVolume", "薄膜预设缺少有效采集时间，请导入原始薄膜扫描。"));
+        result.calibration.dwell.resize(cells);
+        for (qsizetype i = 0; i < cells; ++i) {
+            if (i % 128 == 0)
+                cancel(stop);
+            if (!(repeat[i] >= 1. && std::isfinite(repeat[i]) && std::floor(repeat[i]) == repeat[i]))
+                fail(QCoreApplication::translate("BondVolume", "薄膜预设缺少有效采集时间，请导入原始薄膜扫描。"));
+            result.calibration.dwell[i] = repeat[i] * exposure;
+        }
+    }
+    return result;
 }
-
-struct BondSpatialModel {
-    std::shared_ptr<const BondInputs> inputs;
-    QJsonObject config, diagnostics;
-    QVector<QVector<double>> axes;
-    QStringList keys;
-    QVector<QVector<QPoint>> pixels;
-    QVector<ImageMatrix> operators, integratedMeasurements;
-    QVector<double> gains;
-    ImageMatrix h, integratedSolution;
-    double integratedRhsNorm = 0.;
-    AbsorptionModel absorption;
-};
-
-struct BondChannelProjections {
-    std::shared_ptr<const BondSpatialModel> spatial;
-    std::vector<ImageMatrix> rhs;
-    QVector<double> normSquared;
-};
-
-namespace {
-void checkBondSources(const BondInputs &inputs) {
-    if (bondSourceRevision(inputs.config) != inputs.sourceRevision)
-        fail(QCoreApplication::translate("Imaging", "输入文件已变化，请返回「数据与 ROI」重新校验。"));
-}
-
-Imaging::Progress bondProgress(const std::atomic_bool &stop, const Imaging::Progress &progress) {
-    return [&stop, progress](const QString &message, int percent) {
-        cancel(stop);
-        if (progress)
-            progress(message, percent);
-    };
-}
-} // namespace
 
 std::shared_ptr<const BondInputs> BondImaging::prepareInputs(const QJsonObject &supplied,
                                                             const std::atomic_bool &stop) {
     auto out = std::make_shared<BondInputs>();
-    out->config = Imaging::config(supplied, QDir::currentPath());
-    out->sourceRevision = bondSourceRevision(out->config);
-    auto inputs = out->config;
-    auto reconstruction = inputs["reconstruction"].toObject();
-    reconstruction["fit_gains"] = false;
-    inputs["reconstruction"] = reconstruction;
-    out->validation = validate(inputs, stop);
-    checkBondSources(*out);
+    out->config = BondDirect::configuration(supplied, QDir::currentPath());
+    out->sourceRevision = BondDirect::sourceRevision(out->config);
+    out->validation = validate(out->config, stop);
+    if (BondDirect::sourceRevision(out->config) != out->sourceRevision)
+        fail(QCoreApplication::translate("BondVolume", "输入文件已变化，请重新校验数据和晶体标定。"));
     return out;
 }
 
-std::shared_ptr<const BondSpatialModel> BondImaging::prepareSpatial(
-    std::shared_ptr<const BondInputs> inputs, const QJsonObject &spatialSettings, const std::atomic_bool &stop,
-    Imaging::Progress progress) {
-    const auto log = bondProgress(stop, progress);
-    log(QCoreApplication::translate("Imaging", "准备薄膜空间标定"), 0);
-    checkBondSources(*inputs);
-    auto config = inputs->config;
-    for (const auto &group : {QStringLiteral("roi"), QStringLiteral("grid"), QStringLiteral("reconstruction")})
-        config[group] = spatialSettings.value(group);
-    const auto c = Imaging::config(config, QDir::currentPath());
-    if (c.value("roi") != inputs->config.value("roi")) {
-        auto revised = std::make_shared<BondInputs>(*inputs);
-        revised->config["roi"] = c.value("roi");
-        Imaging::validateRois(revised->validation, c);
-        inputs = std::move(revised);
-    } else {
-        const auto rec = c["reconstruction"].toObject();
-        if (rec["fit_gains"].toBool() &&
-            !inputs->validation.report["roi_keys"].toArray().contains(rec["anchor_roi"]))
-            fail("Gain anchor is not included: " + rec["anchor_roi"].toString());
-    }
-    const auto &validation = inputs->validation;
-    const auto &energy = validation.sample.axes[2], &foil = validation.calibration.axes[1];
-    const bool matched = validation.report.value("psf_energy_band").toString() == "sample-matched";
-    const auto band = matched ? Imaging::matchedWeights(foil, energy).first : Imaging::energyWeights(foil);
-    auto prepared = prepareFoil(c, validation, {}, stop, log, band, !matched);
-    auto &selected = prepared.selected;
-    sample(c, validation, selected, {}, stop, log);
-    ImagingResult spatial;
-    const auto *preparedModels = prepared.cache["status"] == "uncached" ? nullptr : &prepared.models;
-    auto fit = solveSpatial(c, validation, selected, spatial, stop, log, {}, nullptr, preparedModels, false);
+std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
+    const BondInputs &inputs, const QJsonObject &settings, const std::atomic_bool &stop, Imaging::Progress progress) {
+    auto model = std::make_shared<DirectSpatial>();
+    model->inputs = inputs;
+    model->config = BondDirect::configuration(settings, QDir::currentPath());
+    const auto current = BondDirect::sourceRevision(model->config);
+    auto scan = current, previous = inputs.sourceRevision;
+    scan.remove("q_geometry");
+    previous.remove("q_geometry");
+    if (scan != previous || model->config["acquisition"] != inputs.config["acquisition"] ||
+        model->config["scan_loops"] != inputs.config["scan_loops"] || model->config["roi"] != inputs.config["roi"])
+        fail(QCoreApplication::translate("BondVolume", "扫描或 ROI 已变化，请先重新校验数据。"));
+    model->inputs.sourceRevision = current;
 
-    auto model = std::make_shared<BondSpatialModel>();
-    model->absorption = absorptionModel(c, validation, spatial.axes[0], fit.accepted, stop, true);
-    model->config = c;
-    model->axes = std::move(spatial.axes);
-    model->keys = std::move(fit.keys);
-    model->operators = std::move(fit.operators);
-    model->gains = std::move(fit.gains);
-    model->h = std::move(fit.h);
-    model->integratedSolution = std::move(fit.rho);
-    model->integratedRhsNorm = fit.b.norm();
-    QStringList labels;
-    for (auto &item : fit.accepted) {
-        labels.append(item.roi.label);
-        model->pixels.append(std::move(item.roi.pixels));
-        model->integratedMeasurements.append(std::move(item.measured));
-    }
-    model->diagnostics = {{"input_validation", validation.report},
-                          {"foil_calibration_cache", prepared.cache},
-                          {"psf_band_kev", QJsonArray{matched ? energy.first() : foil.first(),
-                                                      matched ? energy.last() : foil.last()}},
-                          {"psf_models", spatial.models},
-                          {"psf_rejected", spatial.rejected},
-                          {"crystal_keys", json(model->keys)},
-                          {"crystal_labels", json(labels)},
-                          {"relative_gains", json(model->gains)},
-                          {"gain_fit_converged", fit.gainConverged},
-                          {"gain_fit_iterations", fit.gainIteration},
-                          {"integrated_nnls_converged", fit.nnlsInfo.converged},
-                          {"grid_xyz", QJsonArray{model->axes[0].size(), model->axes[1].size(), model->axes[2].size()}},
-                          {"x_step_mm", fit.dx}};
-    if (!model->absorption.channels.isEmpty()) {
-        model->diagnostics["absorption"] = model->absorption.json();
-        if (model->absorption.json()["warning"].toBool())
-            log(QCoreApplication::translate("Imaging", "吸收修正：相对吸收因子超过告警阈值。"), 98);
-    }
-    checkBondSources(*inputs);
-    model->inputs = std::move(inputs);
-    log(QCoreApplication::translate("Imaging", "空间标定完成"), 100);
-    return model;
-}
-
-QJsonObject BondImaging::spatialSummary(const BondSpatialModel &spatial) {
-    return spatial.diagnostics;
-}
-
-std::shared_ptr<const BondChannelProjections> BondImaging::prepareChannels(
-    std::shared_ptr<const BondSpatialModel> spatial, const std::atomic_bool &stop, Imaging::Progress progress) {
-    const auto log = bondProgress(stop, progress);
-    log(QCoreApplication::translate("Imaging", "准备逐能量反投影"), 0);
-    checkBondSources(*spatial->inputs);
-    const auto &c = spatial->config;
-    const auto &g = spatial->inputs->validation.sample;
-    const auto &energy = g.axes[2];
-    const int nx = int(spatial->axes[0].size()), ny = int(g.axes[0].size()), nz = int(g.axes[1].size());
-    const int ne = int(energy.size()), nYZ = ny * nz;
-    if (qsizetype(nx) * nYZ > 16000000 / ne)
-        fail(QCoreApplication::translate("Imaging", "四维体素超过 1600 万。请增大 X 步长或减少扫描范围。"));
-
-    // Stack the calibrated detector pixels once. A small batch allows a matrix product
-    // even when consecutive frames belong to different energies or spatial cells.
-    QVector<qsizetype> offsets;
-    for (const auto &pixels : spatial->pixels)
-        for (auto pixel : pixels)
-            offsets.append(qsizetype(pixel.y()) * g.imageSize.width() + pixel.x());
-    const qsizetype nPixels = offsets.size();
-    constexpr int batchSize = 16;
-    const qsizetype repeated = g.occupancy.size() - std::count(g.occupancy.cbegin(), g.occupancy.cend(), 1);
-    if (nPixels * (qsizetype(nx) + batchSize + repeated) > 32000000)
-        fail(QCoreApplication::translate("Imaging", "四维反投影缓冲区过大，请缩小 ROI 或减少重复帧。"));
-    ImageMatrix forward(nPixels, nx);
-    qsizetype row = 0;
-    for (int i = 0; i < spatial->operators.size(); ++i) {
-        const auto &op = spatial->operators[i];
-        forward.middleRows(row, op.rows()) = spatial->gains[i] * op;
-        row += op.rows();
-    }
-    auto out = std::make_shared<BondChannelProjections>();
-    out->rhs.assign(ne, ImageMatrix::Zero(nx, nYZ));
-    out->normSquared.fill(0., ne);
-    Eigen::MatrixXd batch(nPixels, batchSize);
-    QVector<int> cells;
-    QHash<int, Eigen::VectorXd> pooled;
-    auto remaining = g.occupancy;
-    auto flush = [&] {
-        if (cells.isEmpty())
-            return;
-        Eigen::MatrixXd projected = forward.transpose() * batch.leftCols(cells.size());
-        for (int j = 0; j < cells.size(); ++j) {
-            int e = cells[j] % ne;
-            out->rhs[e].col(cells[j] / ne) = projected.col(j);
-            out->normSquared[e] += batch.col(j).squaredNorm();
-        }
-        cells.clear();
-    };
-    const auto acq = c["acquisition"].toObject();
-    {
-        ImagingH5 source(g.file);
-        source.frames(
-            "/entry/data/" + acq["detector"].toString(), c["runtime"].toObject()["chunk_frames"].toInt(),
-            stop, [&](int frame, const quint64 *pixels, int, int) {
-                int cell = (g.indices[0][frame] * nz + g.indices[1][frame]) * ne + g.indices[2][frame];
-                const double factor = 1. / g.dose[cell];
-                if (g.occupancy[cell] == 1) {
-                    auto column = batch.col(cells.size());
-                    for (qsizetype i = 0; i < nPixels; ++i)
-                        column[i] = double(pixels[offsets[i]]) * factor;
-                } else {
-                    auto &counts = pooled[cell];
-                    if (!counts.size())
-                        counts.setZero(nPixels);
-                    for (qsizetype i = 0; i < nPixels; ++i)
-                        counts[i] += double(pixels[offsets[i]]);
-                    if (--remaining[cell])
-                        return;
-                    batch.col(cells.size()) = counts * factor;
-                    pooled.remove(cell);
-                }
-                cells.append(cell);
-                if (cells.size() == batchSize)
-                    flush();
-                if (frame % 128 == 0)
-                    log(QCoreApplication::translate("Imaging", "按能量累积反投影 %1 / %2").arg(frame + 1).arg(g.monitor.size()),
-                        99 * frame / int(g.monitor.size()));
-            });
-    }
-    flush();
-    checkBondSources(*spatial->inputs);
-    out->spatial = std::move(spatial);
-    log(QCoreApplication::translate("Imaging", "逐能量反投影完成"), 100);
-    return out;
-}
-
-QVector<double> BondImaging::channelNorms(const BondChannelProjections &channels) {
-    auto out = channels.normSquared;
-    for (auto &norm : out)
-        norm = std::sqrt(norm);
-    return out;
-}
-
-BondVolume BondImaging::reconstructVolume(const BondChannelProjections &prepared, const QJsonObject &outputOptions,
-                                         const std::atomic_bool &stop, Imaging::Progress progress) {
-    const auto log = bondProgress(stop, progress);
-    log(QCoreApplication::translate("Imaging", "开始四维体素求解"), 0);
-    const auto &spatial = *prepared.spatial;
-    checkBondSources(*spatial.inputs);
-    const auto &energy = spatial.inputs->validation.sample.axes[2];
-    const auto &x = spatial.axes[0], &y = spatial.axes[1], &z = spatial.axes[2];
-    const int ne = int(energy.size());
-    auto c = spatial.config;
-    c["output"] = outputOptions;
-    BondVolume out;
-    out.axes = {energy, x, y, z};
-    out.intensity.resize(x.size() * y.size() * z.size() * ne);
-    for (qsizetype i = 0; i < x.size(); ++i)
-        out.sensitivity.append(std::sqrt(std::max(0., spatial.h(i, i))));
-    const double sensitivityFloor =
-        *std::max_element(out.sensitivity.cbegin(), out.sensitivity.cend()) * 1e-7;
-    QJsonArray channels;
-    const auto rec = c["reconstruction"].toObject();
-    const double bandNorm = spatial.integratedRhsNorm;
-    for (int e = 0; e < ne; ++e) {
-        log(QCoreApplication::translate("Imaging", "独立求解能量通道 %1 / %2").arg(e + 1).arg(ne), 98 * e / ne);
-        ImagingSolverInfo info;
-        const auto &rhs = prepared.rhs[e];
-        const double normSquared = prepared.normSquared[e];
-        ImageMatrix initial =
-            bandNorm > 0 ? ImageMatrix(spatial.integratedSolution * (rhs.norm() / bandNorm)) : ImageMatrix{};
-        auto rho = Imaging::nnls(spatial.h, rhs, rec["nnls_max_iterations"].toInt(),
-                                 rec["nnls_tolerance"].toDouble(), stop, &info, initial);
-        const double error = normSquared - 2 * (rho.array() * rhs.array()).sum() +
-                             (rho.array() * (spatial.h * rho).array()).sum();
-        channels.append(
-            QJsonObject{{"incident_kev", energy[e]},
-                        {"converged", info.converged},
-                        {"iterations", info.iterations},
-                        {"projected_kkt_relative", info.kkt},
-                        {"relative_l2_residual",
-                         normSquared > 0 ? QJsonValue(std::sqrt(std::max(0., error) / normSquared)) : QJsonValue()}});
-        out.converged.append(info.converged);
-        if (!spatial.absorption.channels.isEmpty()) {
-            const auto &factor = spatial.absorption.channels[e];
-            for (Eigen::Index j = 0; j < rho.rows(); ++j)
-                for (Eigen::Index k = 0; k < rho.cols(); ++k) {
-                    if (k % 128 == 0)
-                        cancel(stop);
-                    rho(j, k) /= factor[j];
-                    if (!std::isfinite(rho(j, k)))
-                        fail(QCoreApplication::translate("Imaging", "四维吸收修正后强度超出数值范围。"));
-                }
-        }
-        std::copy_n(rho.data(), rho.size(), out.intensity.data() + qsizetype(e) * rho.size());
-    }
-    out.diagnostics = spatial.diagnostics;
-    out.diagnostics["schema"] = "XRI.bond.v1";
-    out.diagnostics["config"] = savedConfiguration(c);
-    out.diagnostics["source_revision"] = spatial.inputs->sourceRevision;
-    out.diagnostics["x_sensitivity_floor"] = sensitivityFloor;
-    out.diagnostics["channel_diagnostics"] = channels;
-    if (outputOptions["save_diagnostics"].toBool()) {
-        for (int i = 0; i < spatial.operators.size(); ++i) {
+    const auto direct = model->config["direct"].toObject();
+    QMap<QString, std::array<double, 3>> geometry;
+    const auto table = direct["q_geometry"].toString();
+    if (!table.isEmpty()) {
+        QFile file(table);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            fail(QCoreApplication::translate("BondVolume", "无法打开晶体几何 TSV：%1。").arg(table));
+        QTextStream stream(&file);
+        while (!stream.atEnd()) {
             cancel(stop);
-            ImageMatrix op = spatial.gains[i] * spatial.operators[i];
-            ImageMatrix predicted = op * spatial.integratedSolution;
-            ImageMatrix residual = predicted - spatial.integratedMeasurements[i];
-            out.bandDiagnostics.append({spatial.keys[i], std::move(op), std::move(predicted), std::move(residual)});
+            const auto line = stream.readLine().trimmed();
+            if (line.isEmpty() || line.startsWith('#'))
+                continue;
+            const auto fields = line.split('	');
+            if (fields == QStringList{"key", "q_inv_angstrom", "analyzer_kev", "angle_deg"})
+                continue;
+            bool qOk = false, energyOk = false, angleOk = false;
+            const double q = fields.value(1).trimmed().toDouble(&qOk);
+            const double energy = fields.value(2).trimmed().toDouble(&energyOk);
+            const double angle = fields.value(3).trimmed().toDouble(&angleOk);
+            const auto key = fields.value(0).trimmed();
+            if (fields.size() != 4 || key.isEmpty() || geometry.contains(key) || !qOk || !energyOk || !angleOk ||
+                !(q >= 0. && std::isfinite(q) && energy > 0. && std::isfinite(energy) && angle >= 0. && angle <= 180.))
+                fail(QCoreApplication::translate("BondVolume", "晶体几何 TSV 行无效或编号重复：%1。").arg(line));
+            geometry.insert(key, {q, energy, angle});
         }
     }
-    if (outputOptions["plots"].toBool()) {
+    const auto &validation = model->inputs.validation;
+    auto foil = prepareFoil(model->config, validation, {}, stop, progress,
+                            Imaging::energyWeights(validation.calibration.axes[1]), true);
+    const auto fits = foil.cache["status"] == "uncached"
+                          ? fitFoilModels(model->config, foil.selected, validation.calibration.axes[0], stop, progress)
+                          : std::move(foil.models);
+    QVector<CrystalGeometry> crystals;
+    for (const auto &roi : validation.rois) {
         cancel(stop);
-        ImagingResult integrated;
-        integrated.axes = spatial.axes;
-        integrated.primary = spatial.integratedSolution;
-        integrated.sensitivity = out.sensitivity;
-        out.diagnosticImage = diagnosticImage(integrated, true);
+        if (roi.excluded || !fits.models.contains(roi.key))
+            continue;
+        const auto &fit = fits.models[roi.key];
+        if (!(fit.sampleMmPerPixel > 0. && std::isfinite(fit.sampleMmPerPixel) && fit.fwhmMm > 0. &&
+              std::isfinite(fit.fwhmMm) && fit.trajectoryRms >= 0. && std::isfinite(fit.trajectoryRms)))
+            fail(QCoreApplication::translate("BondVolume", "晶体 %1 的薄膜轨迹无效。").arg(roi.key));
+        const double missing = std::numeric_limits<double>::quiet_NaN();
+        const auto optics = geometry.value(roi.key, {missing, direct["analyzer_kev"].toDouble(missing), missing});
+        if (!(optics[1] > 0. && std::isfinite(optics[1])))
+            fail(QCoreApplication::translate("BondVolume", "晶体 %1 缺少分析器能量。请补充几何 TSV 或设置全局分析器能量。").arg(roi.key));
+        crystals.append({roi.key, roi.label, optics[0], optics[1], optics[2], fit.rowSlope, fit.rowIntercept,
+                         fit.columnSlope, fit.columnIntercept, fit.sampleMmPerPixel, fit.fwhmMm,
+                         fit.trajectoryRms, roi.pixels});
     }
-    log(QCoreApplication::translate("Imaging", "四维求解完成"), 100);
-    return out;
-}
-
-BondVolume BondImaging::run(const QJsonObject &supplied, const std::atomic_bool &stop, Imaging::Progress progress) {
-    const auto log = bondProgress(stop, progress);
-    log(QCoreApplication::translate("Imaging", "校验样品、薄膜、扫描坐标和 ROI"), 0);
-    const auto inputs = prepareInputs(supplied, stop);
-    const auto spatial = prepareSpatial(inputs, inputs->config, stop, [&](const QString &text, int percent) {
-        log(text, percent * 65 / 100);
-    });
-    const auto channels = prepareChannels(spatial, stop, [&](const QString &text, int percent) {
-        log(text, 65 + percent * 13 / 100);
-    });
-    return reconstructVolume(*channels, spatial->config.value("output").toObject(), stop,
-                             [&](const QString &text, int percent) { log(text, 78 + percent * 22 / 100); });
+    model->diagnostics = {{"input_validation", validation.report}, {"geometry_rejected", fits.rejected},
+                          {"foil_calibration_cache", foil.cache}};
+    BondDirect::setGrid(*model, crystals);
+    BondDirect::checkSources(*model);
+    if (progress)
+        progress(QCoreApplication::translate("BondVolume", "晶体几何标定完成"), 100);
+    return model;
 }
 
 ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &stop, Progress progress) {

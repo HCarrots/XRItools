@@ -531,6 +531,8 @@ ImagingGrid grid(const QString &file, const QString &role, const QStringList &mo
     }
     result.occupancy.fill(0, cells);
     result.dose.fill(0, cells);
+    if (acq.value("direct_dwell").toBool())
+        result.dwell.fill(0, cells);
     QVector<quint64> monitorShape;
     result.monitor = source.read("/entry/data/" + acq["monitor"].toString(), &monitorShape);
     if (monitorShape.size() != 1 || result.monitor.size() != frames)
@@ -544,6 +546,8 @@ ImagingGrid grid(const QString &file, const QString &role, const QStringList &mo
             index = index * result.axes[k].size() + result.indices[k][f];
         ++result.occupancy[index];
         result.dose[index] += i0 * exposure;
+        if (!result.dwell.isEmpty())
+            result.dwell[index] += exposure;
     }
     if (result.occupancy.contains(0))
         fail(QCoreApplication::translate("ImagingConfig", "%1 扫描不完整：%2 个计划网格单元缺测；不以零填充。")
@@ -751,10 +755,15 @@ QJsonObject Imaging::defaults() {
                            {"max_iterations", 40000},
                            {"tolerance", 1e-6}}},
         {"runtime", QJsonObject{{"chunk_frames", 16}, {"output_dir", QJsonValue()}}},
+        {"direct", QJsonObject{{"splat", "triangle"}, {"monitor_normalized", true},
+                               {"analyzer_kev", QJsonValue()}, {"q_geometry", ""}, {"store_crystals", "all"}}},
         {"output", QJsonObject{{"save_diagnostics", true}, {"plots", true}, {"save_avizo", false}}}};
 }
 QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) {
-    auto c = merge(defaults(), input);
+    auto settings = defaults();
+    if (!input.contains("direct"))
+        settings.remove("direct");
+    auto c = merge(settings, input);
     c["absorption"] = Absorption::configure(c["absorption"].toObject(), directory);
     auto spatial = c["spatial_calibration"].toObject();
     if (!spatial["match_sample_band"].isBool() || !spatial["verification_nxs"].isString() ||
@@ -908,6 +917,22 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
     const auto floor = concentration["floor"];
     if (!floor.isNull() && !(floor.toDouble() > 0. && std::isfinite(floor.toDouble())))
         fail(QCoreApplication::translate("BondVolume", "分母下限须为正且有限。"));
+    if (c.contains("direct")) {
+        auto direct = c["direct"].toObject();
+        const auto analyzer = direct.value("analyzer_kev");
+        if (direct["splat"] != "triangle" || direct["store_crystals"] != "all" ||
+            !direct["monitor_normalized"].isBool() || !direct["q_geometry"].isString() ||
+            (!analyzer.isNull() && !(analyzer.toDouble() > 0. && std::isfinite(analyzer.toDouble()))))
+            fail(QCoreApplication::translate("BondVolume", "直接分箱参数无效：分析器能量须为正数，分箱仅支持三角权重。"));
+        const auto geometry = direct["q_geometry"].toString().trimmed();
+        if (!geometry.isEmpty()) {
+            const auto path = QFileInfo(QDir(directory), geometry).absoluteFilePath();
+            if (!QFileInfo(path).isFile())
+                fail(QCoreApplication::translate("BondVolume", "找不到晶体几何 TSV：%1。").arg(path));
+            direct["q_geometry"] = path;
+        }
+        c["direct"] = direct;
+    }
     return c;
 }
 QJsonObject Imaging::loadConfig(const QString &file, QString *bondOutputFile) {
@@ -942,6 +967,12 @@ ImagingValidation Imaging::validate(const QJsonObject &c, const std::atomic_bool
                                     bool selectIntegrationBand) {
     auto validated = config(c, QDir::currentPath());
     auto inputs = validated["input"].toObject(), acq = validated["acquisition"].toObject();
+    if (!selectIntegrationBand && validated.contains("direct")) {
+        acq["direct_dwell"] = true;
+        auto reconstruction = validated["reconstruction"].toObject();
+        reconstruction["fit_gains"] = false;
+        validated["reconstruction"] = reconstruction;
+    }
     for (auto i = inputs.begin(); i != inputs.end(); ++i)
         if (!QFileInfo(i->toString()).isFile())
             fail("Input does not exist: " + i->toString());
