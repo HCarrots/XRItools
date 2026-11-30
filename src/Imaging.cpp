@@ -44,6 +44,14 @@ QJsonObject bondSourceRevision(const QJsonObject &config) {
     return revision;
 }
 
+QJsonObject savedConfiguration(QJsonObject config) {
+    const auto defaults = Imaging::defaults();
+    for (const auto &key : {QStringLiteral("integration"), QStringLiteral("absorption"), QStringLiteral("concentration")})
+        if (config.value(key) == defaults.value(key))
+            config.remove(key);
+    return config;
+}
+
 void writeVector(ImagingH5 &file, const QString &path, const QVector<double> &v) {
     file.write(path, {quint64(v.size())}, v.constData(), false);
 }
@@ -1594,7 +1602,7 @@ BondVolume BondImaging::reconstructVolume(const BondChannelProjections &prepared
     }
     out.diagnostics = spatial.diagnostics;
     out.diagnostics["schema"] = "XRI.bond.v1";
-    out.diagnostics["config"] = c;
+    out.diagnostics["config"] = savedConfiguration(c);
     out.diagnostics["source_revision"] = spatial.inputs->sourceRevision;
     out.diagnostics["x_sensitivity_floor"] = sensitivityFloor;
     out.diagnostics["channel_diagnostics"] = channels;
@@ -1654,7 +1662,7 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
             progress(message, percent);
     };
     try {
-        saveJson(directory + "/config.resolved.json", c);
+        saveJson(directory + "/config.resolved.json", savedConfiguration(c));
         saveJson(directory + "/input_validation.json", validation.report);
         const auto &band = validation.energyBand;
         if (!band.notice.isEmpty())
@@ -1686,9 +1694,10 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
              {"inputs", sources},
              {"started_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}});
         log(QCoreApplication::translate("Imaging", "1/6 准备薄膜空间标定"), 3);
-        const bool native = !c["spatial_calibration"].toObject()["match_sample_band"].toBool();
+        const bool native = band.mode == "full" && !c["spatial_calibration"].toObject()["match_sample_band"].toBool();
         const auto &foilEnergy = validation.calibration.axes[1];
-        const double scale = (band.energies.last() - band.energies.first()) / (foilEnergy.last() - foilEnergy.first());
+        const double span = band.energies.last() - band.energies.first();
+        const double scale = band.mode == "full" || span > 0. ? span / (foilEnergy.last() - foilEnergy.first()) : 1.;
         auto prepared = prepareFoil(c, validation, directory, stop, log, band.calibrationWeights, native, scale);
         auto &selected = prepared.selected;
         if (!validation.verification.file.isEmpty())

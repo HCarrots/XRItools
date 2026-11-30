@@ -613,6 +613,42 @@ int main(int argc, char **argv) {
         expect(result.summary["tv_converged"].toBool() && result.primary.minCoeff() >= 0,
                "nonnegative TV convergence is reported");
         expect(throws([&] { Imaging::run(config, stop); }), "existing output directory is never overwritten");
+        {
+            auto bandConfig = config;
+            auto runtime = bandConfig["runtime"].toObject();
+            runtime["output_dir"] = temp.filePath("single");
+            bandConfig["runtime"] = runtime;
+            bandConfig["integration"] = QJsonObject{{"mode", "single"}, {"energy_kev", 1.}};
+            const auto band = Imaging::validate(bandConfig, stop).energyBand;
+            expect(band.sampleWeights == QVector<double>{1., 0.} &&
+                       band.calibrationWeights == QVector<double>{1., 0., 0.},
+                   "single-energy sample and foil weights match manual one-hot weights");
+            const auto fixed = Imaging::run(bandConfig, stop);
+            // Identical normalized channels and a unit-wide full band give the same solution.
+            expect(result.primary.norm() > 0 &&
+                       (fixed.primary - result.primary).norm() / result.primary.norm() < 1e-10,
+                   "a unit-weight channel agrees with full on identical dose-normalized channels");
+            bandConfig["integration"] = QJsonObject{{"mode", "single"}, {"energy_kev", 1.2}};
+            expect(throws([&] { Imaging::validate(bandConfig, stop); }), "reject an off-grid single energy");
+            bandConfig["integration"] = QJsonObject{{"mode", "single"}, {"input", "loss"}, {"loss_ev", 100.}};
+            expect(throws([&] { Imaging::validate(bandConfig, stop); }), "require an analyzer energy for loss");
+            bandConfig["integration"] = QJsonObject{{"mode", "single"}, {"input", "loss"}, {"loss_ev", 100.},
+                                                    {"analyzer_kev", .9}};
+            expect(Imaging::validate(bandConfig, stop).energyBand.sampleWeights == band.sampleWeights,
+                   "convert a fixed energy loss to its measured incident energy");
+            bandConfig["integration"] = QJsonObject{{"mode", "window"},
+                {"windows_kev", QJsonArray{QJsonValue(QJsonArray{1., 2.})}}};
+            const auto window = Imaging::validate(bandConfig, stop).energyBand;
+            expect(window.sampleWeights == QVector<double>{.5, .5} &&
+                       window.calibrationWeights == QVector<double>{.5, 0., .5},
+                   "integrate window with a trapezoid on the retained sample points");
+            bandConfig["integration"] = QJsonObject{{"mode", "window"},
+                {"windows_kev", QJsonArray{QJsonArray{1., 1.5}, QJsonArray{1.4, 2.}}}};
+            expect(throws([&] { Imaging::validate(bandConfig, stop); }), "reject overlapping integration windows");
+            bandConfig["integration"] = QJsonObject{{"mode", "window"},
+                {"windows_kev", QJsonArray{QJsonValue(QJsonArray{1., 1.2})}}};
+            expect(throws([&] { Imaging::validate(bandConfig, stop); }), "require two measured points per window");
+        }
         QTemporaryDir repeated;
         auto repeatedConfig = ImagingFixture::create(repeated.path(), false, true);
         auto repeatedValidation = Imaging::validate(repeatedConfig, stop);

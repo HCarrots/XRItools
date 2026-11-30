@@ -28,9 +28,11 @@ QPair<qsizetype, qsizetype> coveredSamples(const QVector<double> &sample, double
 }
 
 QVector<double> interpolateWeights(const QVector<double> &source, const QVector<double> &target,
-                                   const QVector<double> &weights) {
+                                   const QVector<double> &weights, const std::atomic_bool *stop = nullptr) {
     QVector<double> result(source.size(), 0.);
     for (qsizetype k = 0; k < target.size(); ++k) {
+        if (stop && k % 128 == 0)
+            cancel(*stop);
         const double energy = std::clamp(target[k], source.first(), source.last());
         const auto it = std::upper_bound(source.cbegin(), source.cend(), energy);
         const auto j = std::clamp(it - source.cbegin() - 1, qsizetype(0), source.size() - 2);
@@ -39,6 +41,42 @@ QVector<double> interpolateWeights(const QVector<double> &source, const QVector<
         result[j + 1] += weights[k] * fraction;
     }
     return result;
+}
+
+void validateIntegration(const QJsonObject &integration) {
+    const auto mode = integration["mode"].toString(), input = integration["input"].toString();
+    if ((mode != "full" && mode != "single" && mode != "window") ||
+        (input != "incident" && input != "loss"))
+        fail(QCoreApplication::translate("Imaging", "能量带模式或能量输入方式无效。"));
+    const auto positive = [](QJsonValue value) {
+        const auto number = value.toDouble(NAN);
+        return std::isfinite(number) && number > 0.;
+    };
+    if (mode == "single") {
+        const auto energy = integration["energy_kev"], loss = integration["loss_ev"];
+        const auto analyzer = integration["analyzer_kev"];
+        if (input == "incident" && !(positive(energy) && loss.isNull() && analyzer.isNull()))
+            fail(QCoreApplication::translate("Imaging", "单能量模式需要正且有限的入射能量。"));
+        if (input == "loss" && !(energy.isNull() && positive(loss) && positive(analyzer) &&
+                                 std::isfinite(analyzer.toDouble() + loss.toDouble() / 1000.)))
+            fail(QCoreApplication::translate("Imaging", "单一能量损失需要正且有限的能量损失和分析器能量。"));
+    } else if (mode == "window") {
+        const auto windows = integration["windows_kev"].toArray();
+        if (windows.isEmpty())
+            fail(QCoreApplication::translate("Imaging", "区间模式至少需要一个能量区间。"));
+        QVector<QPair<double, double>> bounds;
+        for (const auto &window : windows) {
+            const auto endpoints = window.toArray();
+            if (endpoints.size() != 2 || !positive(endpoints[0]) || !positive(endpoints[1]) ||
+                endpoints[0].toDouble() >= endpoints[1].toDouble())
+                fail(QCoreApplication::translate("Imaging", "能量区间需要两个正且有限的端点，且下限小于上限。"));
+            bounds.append({endpoints[0].toDouble(), endpoints[1].toDouble()});
+        }
+        std::sort(bounds.begin(), bounds.end());
+        for (qsizetype i = 1; i < bounds.size(); ++i)
+            if (bounds[i].first <= bounds[i - 1].second)
+                fail(QCoreApplication::translate("Imaging", "能量区间不得重叠或共享端点。"));
+    }
 }
 
 BlankScan blankScan(const QString &path, const ImagingGrid &sample, const QJsonObject &acq,
@@ -166,6 +204,120 @@ void selectEnergyBand(ImagingValidation &validation, const BlankScan &blank, boo
         report["verification_sample_energies_kev"] = json(band.verificationEnergies);
         if (!band.verificationEnergies.isEmpty())
             band.verificationWeights = Imaging::matchedWeights(axis, band.verificationEnergies).first;
+    }
+    validation.report["energy_integration"] = report;
+}
+
+void selectCustomEnergyBand(ImagingValidation &validation, const BlankScan &blank,
+                            const QJsonObject &settings, const std::atomic_bool &stop) {
+    cancel(stop);
+    if (!validation.calibration.preparedFoil.isEmpty())
+        fail(QCoreApplication::translate("Imaging", "单能量和区间模式需要原始薄膜扫描。"));
+    const auto &sample = validation.sample.axes[2];
+    const auto &foil = validation.calibration.axes[1];
+    auto &band = validation.energyBand;
+    band.mode = settings["mode"].toString();
+    band.sampleWeights.fill(0., sample.size());
+    QJsonObject report{{"mode", band.mode}};
+    if (band.mode == "single") {
+        const bool loss = settings["input"] == "loss";
+        const double target = loss ? settings["analyzer_kev"].toDouble() + settings["loss_ev"].toDouble() / 1000.
+                                   : settings["energy_kev"].toDouble();
+        qsizetype selected = -1;
+        for (qsizetype j = 0; j < sample.size(); ++j) {
+            if (j % 128 == 0)
+                cancel(stop);
+            double tolerance = 1e-6;
+            if (j > 0)
+                tolerance = std::min(tolerance, (sample[j] - sample[j - 1]) / 2);
+            if (j + 1 < sample.size())
+                tolerance = std::min(tolerance, (sample[j + 1] - sample[j]) / 2);
+            if (std::abs(sample[j] - target) <= tolerance) {
+                if (selected >= 0)
+                    fail(QCoreApplication::translate("Imaging", "目标入射能量对应多个实测点。"));
+                selected = j;
+            }
+        }
+        if (selected < 0)
+            fail(QCoreApplication::translate("Imaging", "单一能量损失对应的入射能量不在实测样品能量点上：请检查能量校准或改选区间模式。"));
+        band.sampleWeights[selected] = 1.;
+        report["calibration_mode"] = "single-energy";
+        report["single_energy_kev"] = sample[selected];
+        if (loss)
+            report["single_loss_ev"] = settings["loss_ev"];
+    } else {
+        const auto windows = settings["windows_kev"].toArray();
+        for (const auto &window : windows) {
+            cancel(stop);
+            const auto bounds = window.toArray();
+            const auto [lo, hi] = coveredSamples(sample, bounds[0].toDouble(), bounds[1].toDouble());
+            if (hi - lo < 2)
+                fail(QCoreApplication::translate("Imaging", "每个能量区间至少需要两个不同的实测样品能量点。"));
+            for (qsizetype j = lo; j < hi; ++j) {
+                if (j % 128 == 0)
+                    cancel(stop);
+                if (band.sampleWeights[j] > 0.)
+                    fail(QCoreApplication::translate("Imaging", "能量区间不得重叠或共享端点。"));
+                band.sampleWeights[j] = ((j > lo ? sample[j] - sample[j - 1] : 0.) +
+                                         (j + 1 < hi ? sample[j + 1] - sample[j] : 0.)) / 2.;
+            }
+        }
+        report["calibration_mode"] = "window";
+        report["windows_kev"] = windows;
+    }
+    QVector<double> usedWeights, discarded;
+    for (qsizetype j = 0; j < sample.size(); ++j) {
+        if (j % 128 == 0)
+            cancel(stop);
+        if (band.sampleWeights[j] > 0.) {
+            band.energies.append(sample[j]);
+            usedWeights.append(band.sampleWeights[j]);
+        } else
+            discarded.append(sample[j]);
+    }
+    if (band.energies.first() < foil.first() - energyCoverageTolerance ||
+        band.energies.last() > foil.last() + energyCoverageTolerance)
+        fail(QCoreApplication::translate("Imaging", "所选样品能量超出薄膜实测能区，无法外推空间响应。"));
+    band.calibrationWeights = interpolateWeights(foil, band.energies, usedWeights, &stop);
+    const auto range = [](const QVector<double> &axis) { return QJsonArray{axis.first(), axis.last()}; };
+    report["original_sample_range_kev"] = range(sample);
+    report["calibration_range_kev"] = range(foil);
+    report["used_range_kev"] = range(band.energies);
+    report["used_sample_energies_kev"] = json(band.energies);
+    report["discarded_sample_energies_kev"] = json(discarded);
+    qsizetype usedFrames = 0;
+    const auto &frames = validation.sample.indices[2];
+    for (qsizetype i = 0; i < frames.size(); ++i) {
+        if (i % 128 == 0)
+            cancel(stop);
+        usedFrames += band.sampleWeights[frames[i]] > 0.;
+    }
+    report["used_sample_frames"] = usedFrames;
+    report["discarded_sample_frames"] = frames.size() - usedFrames;
+    if (!blank.axis.isEmpty()) {
+        const auto [lo, hi] = coveredSamples(band.energies, blank.axis.first(), blank.axis.last());
+        const auto covered = band.energies.mid(lo, hi - lo);
+        report["blank_corrected_sample_energies_kev"] = json(covered);
+        report["blank_range_kev"] = range(blank.axis);
+        if (!covered.isEmpty()) {
+            const auto weights = interpolateWeights(blank.axis, covered, usedWeights.mid(lo, hi - lo), &stop);
+            for (qsizetype i = 0; i < blank.frameBins.size(); ++i) {
+                if (i % 128 == 0)
+                    cancel(stop);
+                const auto bin = blank.frameBins[i];
+                band.blankFrameWeights.append(weights[bin] / blank.dose[bin]);
+            }
+        }
+    }
+    if (!validation.verification.file.isEmpty()) {
+        const auto &axis = validation.verification.axes[1];
+        const auto [lo, hi] = coveredSamples(band.energies, axis.first(), axis.last());
+        band.verificationEnergies = band.energies.mid(lo, hi - lo);
+        report["verification_foil_range_kev"] = range(axis);
+        report["verification_sample_energies_kev"] = json(band.verificationEnergies);
+        if (!band.verificationEnergies.isEmpty())
+            band.verificationWeights = interpolateWeights(axis, band.verificationEnergies,
+                                                         usedWeights.mid(lo, hi - lo), &stop);
     }
     validation.report["energy_integration"] = report;
 }
@@ -559,6 +711,9 @@ QJsonObject Imaging::defaults() {
                                    {"sample_dcm_points", QJsonValue()}}},
         {"roi", QJsonObject{{"excluded_ids", QJsonArray()}, {"label_overrides", QJsonObject()}}},
         {"grid", QJsonObject{{"x_step_mm", QJsonValue()}}},
+        {"integration", QJsonObject{{"mode", "full"}, {"input", "incident"},
+                                    {"energy_kev", QJsonValue()}, {"loss_ev", QJsonValue()},
+                                    {"analyzer_kev", QJsonValue()}, {"windows_kev", QJsonArray()}}},
         {"spatial_calibration", QJsonObject{{"match_sample_band", false}, {"verification_nxs", ""},
                                             {"cache_directory", ""}}},
         {"statistics", QJsonObject{{"variance_weighted", false},
@@ -673,6 +828,7 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
     };
     checkLoops("calibration", calibrationMotors, QCoreApplication::translate("ImagingConfig", "薄膜标定"));
     checkLoops("sample", sampleMotors, QCoreApplication::translate("ImagingConfig", "样品成像"));
+    validateIntegration(c["integration"].toObject());
     if (!c["grid"].toObject()["x_step_mm"].isNull())
         positive("grid", "x_step_mm");
     for (const auto &key :
@@ -883,8 +1039,13 @@ ImagingValidation Imaging::validate(const QJsonObject &c, const std::atomic_bool
             verificationReport.remove("exposure_s");
             out.report["spatial_verification_scan"] = verificationReport;
         }
-        selectEnergyBand(out, path.isEmpty() ? BlankScan{} : blankScan(path, out.sample, acq, exposure, stop),
-                         spatial["match_sample_band"].toBool());
+        const auto integration = validated["integration"].toObject();
+        if (integration["mode"] == "full")
+            selectEnergyBand(out, path.isEmpty() ? BlankScan{} : blankScan(path, out.sample, acq, exposure, stop),
+                             spatial["match_sample_band"].toBool());
+        else
+            selectCustomEnergyBand(out, path.isEmpty() ? BlankScan{} : blankScan(path, out.sample, acq, exposure, stop),
+                                   integration, stop);
     }
     validateRois(out, validated);
     return out;

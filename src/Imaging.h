@@ -32,6 +32,7 @@ struct ImagingEnergyBand {
     QVector<double> energies, sampleWeights, calibrationWeights, blankFrameWeights;
     QVector<double> verificationEnergies, verificationWeights;
     QString notice;
+    QString mode = QStringLiteral("full");
 };
 struct ImagingValidation {
     ImagingGrid calibration, sample;

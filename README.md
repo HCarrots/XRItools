@@ -179,6 +179,8 @@ python scripts/roi_maskrcnn.py train --synthetic 0 --resume roi-synthetic.pt --f
 
 ## 成像：薄膜标定与三维联合反演
 
+「重建参数 → 能量带」支持全能区、单个实测能量点和多个不重叠区间。单能量与区间模式使用原始薄膜扫描。
+
 三维成像和 IXS 衬度成像优先载入工作区的 `Data/kapton/target_kapton_55.nxs`，使用 0.5 s 薄膜曝光、0.05 mm 厚度、`D_LAMBDA`、`D_SiC_Current1` 和文件内的扫描循环。工作区有 `ROI/config/legacy-v4.roi.json` 时也会预填该 ROI 方案。两条流程共享 `imaging/calibration-cache` 中的薄膜光斑响应和空间模型。换样品或筛选晶体后可复用缓存，样品信号和相对增益仍按当前设置计算。导入其他薄膜，或修改 ROI 几何、采集设置与光斑拟合参数后，会为新的配置计算标定。启用能区匹配时按当前样品能区计算薄膜响应。
 
 Windows 便携目录和 Linux 安装包随附 `target_kapton_55.calibration.h5` 与配套 ROI。工作区缺少原始扫描时，两条流程直接使用随附的预计算空间响应和模型。预设约 18 MB，包含响应、计数方差、ROI 坐标和晶体光斑模型。使用不同的 ROI 几何、采集参数或能区匹配时，请导入原始薄膜 NeXus 生成标定。

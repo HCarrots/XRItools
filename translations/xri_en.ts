@@ -1522,6 +1522,17 @@
     </context>
     <context>
         <name>Imaging</name>
+        <message><source>能量带模式或能量输入方式无效。</source><translation>Invalid integration mode or energy input.</translation></message>
+        <message><source>单能量模式需要正且有限的入射能量。</source><translation>Single-energy mode requires a positive, finite incident energy.</translation></message>
+        <message><source>单一能量损失需要正且有限的能量损失和分析器能量。</source><translation>Enter a positive, finite energy loss and analyzer energy.</translation></message>
+        <message><source>区间模式至少需要一个能量区间。</source><translation>Window mode requires at least one energy window.</translation></message>
+        <message><source>能量区间需要两个正且有限的端点，且下限小于上限。</source><translation>Each window needs positive, finite, ascending endpoints.</translation></message>
+        <message><source>能量区间不得重叠或共享端点。</source><translation>Energy windows cannot overlap or share endpoints.</translation></message>
+        <message><source>单能量和区间模式需要原始薄膜扫描。</source><translation>Single-energy and window modes require the raw foil scan.</translation></message>
+        <message><source>目标入射能量对应多个实测点。</source><translation>The target incident energy matches multiple measured points.</translation></message>
+        <message><source>单一能量损失对应的入射能量不在实测样品能量点上：请检查能量校准或改选区间模式</source><translation>The target incident energy does not match a measured sample energy. Check the calibration or select window mode.</translation></message>
+        <message><source>每个能量区间至少需要两个不同的实测样品能量点。</source><translation>Each window requires two distinct measured sample energies.</translation></message>
+        <message><source>所选样品能量超出薄膜实测能区，无法外推空间响应。</source><translation>The selected sample energies exceed the measured foil range.</translation></message>
         <message>
             <source>输入文件已变化，请返回「数据与 ROI」重新校验。</source>
             <translation>An input file changed. Return to Data and ROI and validate the inputs again.</translation>
@@ -2732,6 +2743,19 @@ Settings (outer to inner): %4</translation>
             <source>已只读载入已有成像结果：%1</source>
             <translation>Loaded existing imaging result in read-only mode: %1</translation>
         </message>
+        <message><source>能量带</source><translation>Energy band</translation></message>
+        <message><source>积分模式</source><translation>Integration mode</translation></message>
+        <message><source>全能区</source><translation>Full range</translation></message>
+        <message><source>单能量</source><translation>Single energy</translation></message>
+        <message><source>能量区间</source><translation>Energy windows</translation></message>
+        <message><source>能量输入</source><translation>Energy input</translation></message>
+        <message><source>入射能量</source><translation>Incident energy</translation></message>
+        <message><source>能量损失</source><translation>Energy loss</translation></message>
+        <message><source>入射能量 / keV</source><translation>Incident energy / keV</translation></message>
+        <message><source>能量损失 / eV</source><translation>Energy loss / eV</translation></message>
+        <message><source>分析器能量 / keV</source><translation>Analyzer energy / keV</translation></message>
+        <message><source>能量区间 / keV</source><translation>Energy windows / keV</translation></message>
+        <message><source>单一能量损失要求所有采用晶体的分析器能量一致，否则请限制晶体或改用区间模式。</source><translation>Fixed energy loss requires a common analyzer energy. Restrict the crystals or select window mode.</translation></message>
     </context>
     <context>
         <name>ImagingIO</name>

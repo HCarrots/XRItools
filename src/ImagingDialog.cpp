@@ -353,6 +353,43 @@ void ImagingDialog::buildUi() {
     auto psfBody = new QWidget;
     auto pbl = new QVBoxLayout(psfBody);
     pbl->addWidget(psf);
+    auto integration = new QGroupBox(tr("能量带"));
+    auto energyForm = new QFormLayout(integration);
+    const auto addChoice = [this](QFormLayout *form, const QString &key, const QString &label,
+                                  const QStringList &labels, const QStringList &codes) {
+        auto choice = new QComboBox;
+        choice->setObjectName(key);
+        m_fields[key] = choice;
+        for (qsizetype i = 0; i < labels.size(); ++i)
+            choice->addItem(labels[i], codes[i]);
+        form->addRow(label, choice);
+        connect(choice, &QComboBox::currentIndexChanged, this, &ImagingDialog::invalidate);
+        return choice;
+    };
+    auto mode = addChoice(energyForm, "integration.mode", tr("积分模式"),
+                          {tr("全能区"), tr("单能量"), tr("能量区间")}, {"full", "single", "window"});
+    auto input = addChoice(energyForm, "integration.input", tr("能量输入"),
+                           {tr("入射能量"), tr("能量损失")}, {"incident", "loss"});
+    auto incident = addText(energyForm, "integration.energy_kev", tr("入射能量 / keV"));
+    auto loss = addText(energyForm, "integration.loss_ev", tr("能量损失 / eV"));
+    auto analyzer = addText(energyForm, "integration.analyzer_kev", tr("分析器能量 / keV"));
+    for (auto *field : {incident, loss, analyzer})
+        field->setProperty("integrationEnergy", true);
+    analyzer->setToolTip(tr("单一能量损失要求所有采用晶体的分析器能量一致，否则请限制晶体或改用区间模式。"));
+    auto windows = addText(energyForm, "integration.windows_kev", tr("能量区间 / keV"), 4);
+    windows->setPlaceholderText(QStringLiteral("[[9.65, 9.70]]"));
+    const auto syncEnergy = [=] {
+        const bool single = mode->currentData() == "single", useLoss = input->currentData() == "loss";
+        input->setEnabled(single);
+        incident->setEnabled(single && !useLoss);
+        loss->setEnabled(single && useLoss);
+        analyzer->setEnabled(single && useLoss);
+        windows->setEnabled(mode->currentData() == "window");
+    };
+    connect(mode, &QComboBox::currentIndexChanged, this, syncEnergy);
+    connect(input, &QComboBox::currentIndexChanged, this, syncEnergy);
+    syncEnergy();
+    pbl->addWidget(integration);
     pbl->addStretch();
     pl->addWidget(scrollBody(psfBody));
     auto reconstruction = new QGroupBox(tr("联合非负最小二乘与晶体增益"));
@@ -771,12 +808,24 @@ void ImagingDialog::refreshOutputDestination() {
 
 QJsonObject ImagingDialog::configuration() const {
     auto c = m_base;
+    const auto defaults = Imaging::defaults();
     for (auto i = m_fields.begin(); i != m_fields.end(); ++i) {
+        if (i.key().startsWith("integration.") && !i.value()->isEnabled()) {
+            put(c, i.key(), fieldValue(defaults, i.key()));
+            continue;
+        }
         if (m_auto.contains(i.key()) && m_auto[i.key()]->isChecked()) {
             put(c, i.key(), QJsonValue());
             continue;
         }
-        put(c, i.key(), ImagingInputUi::read(i.value(), i.key()));
+        auto value = ImagingInputUi::read(i.value(), i.key());
+        if (i.value()->property("integrationEnergy").toBool()) {
+            const auto text = value.toString();
+            bool ok = false;
+            const double energy = text.toDouble(&ok);
+            value = ok && std::isfinite(energy) ? QJsonValue(energy) : QJsonValue{};
+        }
+        put(c, i.key(), value);
     }
     const auto output = WorkspacePaths::newPath(Workflow::Imaging, Kind::Result,
                                                 fieldValue(c, "input.sample_nxs").toString(), "imaging");
@@ -790,8 +839,13 @@ void ImagingDialog::applyConfiguration(const QJsonObject &config) {
         return;
     m_updating = true;
     m_base = config;
+    const auto defaults = Imaging::defaults();
     for (auto i = m_fields.begin(); i != m_fields.end(); ++i) {
         auto value = fieldValue(config, i.key());
+        if (value.isUndefined())
+            value = fieldValue(defaults, i.key());
+        if (i.value()->property("integrationEnergy").toBool())
+            value = value.isDouble() ? QJsonValue(QString::number(value.toDouble(), 'g', 17)) : QJsonValue{};
         ImagingInputUi::write(i.value(), value);
         if (m_auto.contains(i.key())) {
             m_auto[i.key()]->setChecked(value.isNull());
