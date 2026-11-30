@@ -184,12 +184,11 @@ class GuiTests : public QObject {
             QCOMPARE(spectroscopy->tabText(1), QStringLiteral("2 Masks and Spectral Discrimination"));
             QCOMPARE(spectroscopy->tabText(3), QStringLiteral("4 XRS and I0"));
             QCOMPARE(imaging->tabText(2), QStringLiteral("3 Input and Calibration Checks"));
-            QCOMPARE(bond->tabText(1), QStringLiteral("2 ROI Calibration"));
-            QCOMPARE(bond->tabText(2), QStringLiteral("3 Crystal Selection"));
-            QCOMPARE(bond->count(), 6);
-            QCOMPARE(bond->tabText(3), QStringLiteral("4 4D Voxel Reconstruction"));
-            QCOMPARE(bond->tabText(4), QStringLiteral("5 4D Results and Voxel Spectra"));
-            QCOMPARE(bond->tabText(5), QStringLiteral("6 3D Result Analysis"));
+            QCOMPARE(bond->tabText(1), QStringLiteral("2 Calibration and Crystals"));
+            QCOMPARE(bond->tabText(2), QStringLiteral("3 Binning by Crystal"));
+            QCOMPARE(bond->count(), 5);
+            QCOMPARE(bond->tabText(3), QStringLiteral("4 4D Result and Voxel Spectra"));
+            QCOMPARE(bond->tabText(4), QStringLiteral("5 3D Results"));
             RoiDetectionDialog masks({});
             QCOMPARE(masks.windowTitle(), QStringLiteral("Automatic Spot ROI Detection"));
             CrystalRois rois;
@@ -715,7 +714,9 @@ class GuiTests : public QObject {
         auto imaging = window.openImaging();
         imaging->applyConfiguration(config);
         auto ixs = window.openBondImaging();
-        ixs->applyConfiguration(config);
+        auto directConfig = config;
+        directConfig["direct"] = QJsonObject{{"analyzer_kev", 1.}};
+        ixs->applyConfiguration(directConfig);
         auto select = window.findChild<QAction *>("SpecifyWorkspace");
         QVERIFY(select && QDir(temp.path()).mkdir("Work"));
         chooseWorkflowFile(select, temp.filePath("Work"));
@@ -780,8 +781,8 @@ class GuiTests : public QObject {
         window.openBondImaging();
         ixs->findChild<QPushButton *>("SaveBondConfig")->click();
         QCOMPARE(QDir(workspace.filePath("ixs/config")).entryList({"*.config.json"}, QDir::Files).size(), 1);
-        for (const auto *button : {"CheckBondInputs", "PrepareBondSpatial", "ContinueBondSpatial",
-                                  "ConfirmBondCrystals", "PrepareBondChannels", "RunBondVolume", "SaveBondVolume"}) {
+        for (const auto *button : {"CheckBondInputs", "CalibrateBondGeometry", "ContinueBondGeometry",
+                                  "BinBondCrystals", "SaveBondVolume"}) {
             auto control = ixs->findChild<QPushButton *>(button);
             QVERIFY(control && control->isVisible() && control->isEnabled());
             control->click();
@@ -790,390 +791,83 @@ class GuiTests : public QObject {
         const QDir volumes(workspace.filePath("ixs/results"));
         const auto files = volumes.entryList({"*.h5"}, QDir::Files);
         QCOMPARE(files.size(), 1);
-        QCOMPARE(BondImaging::load(volumes.filePath(files.first())).axes[0].size(), 2);
+        QCOMPARE(BondImaging::loadV2(volumes.filePath(files.first())).axes[0].size(), 2);
     }
 
     void bondWorkflow() {
         QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        auto config = ImagingFixture::create(temp.filePath("scan"), false, true, true, false, false,
+                                             true, 2, {1., 2.}, true);
+        QFile geometry(temp.filePath("geometry.tsv"));
+        QVERIFY(geometry.open(QIODevice::WriteOnly));
+        QVERIFY(geometry.write("key\tq_inv_angstrom\tanalyzer_kev\tangle_deg\n"
+                               "1_test\t4\t1\t30\n2_second\t6\t2\t45\n") > 0);
+        geometry.close();
+        config["direct"] = QJsonObject{{"q_geometry", geometry.fileName()}, {"monitor_normalized", false}};
+        config["reconstruction"] = QJsonObject{{"fit_gains", "legacy ignored"}, {"anchor_roi", ""},
+                                               {"nnls_tolerance", -1.}};
+        const auto plan = temp.filePath("legacy.config.json");
+        ImageUtil::saveJson(plan, config);
         MainWindow window;
-        window.resize(1200, 800);
+        window.resize(1250, 840);
         window.show();
-        auto open = window.findChild<QAction *>("OpenBondWorkspace");
-        QVERIFY(open);
-        open->trigger();
-        auto work = window.findChild<BondWorkspace *>("BondWorkspace");
-        QVERIFY(work && work->isVisible());
-        auto tabs = work->findChild<QTabWidget *>("BondSteps");
-        auto stepHint = work->findChild<QLabel *>("BondStepHint");
-        auto previous = work->findChild<QPushButton *>("PreviousBondStep");
-        auto *spatialSplit = work->findChild<QSplitter *>("BondSpatialSplitter");
-        auto *spatialToggle = work->findChild<QToolButton *>("BondSpatialSplitterToggle");
-        auto *fileStatus = work->findChild<QLabel *>("BondVolumeFileStatus");
-        QVERIFY(tabs && stepHint);
-        QVERIFY(previous && spatialSplit && spatialToggle && fileStatus);
-        for (int stage = 1; stage < tabs->count(); ++stage) {
-            QVERIFY(tabs->isTabEnabled(stage));
-            QTest::mouseClick(tabs->tabBar(), Qt::LeftButton, Qt::NoModifier,
-                              tabs->tabBar()->tabRect(stage).center());
-            QCOMPARE(tabs->currentIndex(), stage);
-            QVERIFY(stepHint->isVisible());
-        }
-        work->selectStage(BondWorkspace::Inputs);
-        auto import = tabs->cornerWidget()->findChild<QPushButton *>("ImportBondConfig");
-        auto save = tabs->cornerWidget()->findChild<QPushButton *>("SaveBondConfig");
-        QVERIFY(import && save && import->isVisible() && save->isVisible());
-        const auto dir = qEnvironmentVariable("XRI_BOND_SCREENSHOTS");
-        const auto external = qEnvironmentVariable("XRI_BOND_TEST_VOLUME");
-        if (external.isEmpty()) {
-            work->applyConfiguration(ImagingFixture::create(temp.path(), false, true, true, true));
-            auto sampleOrder = work->findChild<QComboBox *>("scan_loops.sample_order");
-            auto sampleY = work->findChild<QSpinBox *>("scan_loops.sample_y_points");
-            auto diagnosticPng = work->findChild<QCheckBox *>("output.plots");
-            auto diagnostics = work->findChild<QCheckBox *>("output.save_diagnostics");
-            auto output = work->findChild<QLineEdit *>("BondOutput");
-            QVERIFY(sampleOrder && sampleY && diagnosticPng && diagnostics && output);
-            sampleOrder->setCurrentIndex(sampleOrder->findData("DCM,Z,Y"));
-            sampleY->setValue(2);
-            diagnosticPng->setChecked(true);
-            diagnostics->setChecked(true);
-            output->setText(temp.filePath("result.h5"));
-            const auto configPath = temp.filePath("bond-config.json");
-            QVERIFY(work->saveConfiguration(configPath));
-            {
-                QFile legacy(configPath);
-                QVERIFY(legacy.open(QIODevice::ReadWrite));
-                auto object = QJsonDocument::fromJson(legacy.readAll()).object();
-                object["bond_contrast_output_file"] = "previous-result.h5";
-                const auto bytes = QJsonDocument(object).toJson();
-                QVERIFY(legacy.resize(0) && legacy.seek(0));
-                QCOMPARE(legacy.write(bytes), bytes.size());
-            }
-            sampleOrder->setCurrentIndex(0);
-            sampleY->setValue(1);
-            diagnosticPng->setChecked(false);
-            output->clear();
-            QVERIFY(work->importConfiguration(configPath));
-            QCOMPARE(sampleOrder->currentData().toString(), QStringLiteral("DCM,Z,Y"));
-            QCOMPARE(sampleY->value(), 2);
-            QCOMPARE(output->text(), temp.filePath("result.h5"));
-            QVERIFY(diagnosticPng->isChecked() && diagnostics->isChecked());
-            if (!dir.isEmpty()) {
-                QVERIFY(QDir().mkpath(dir));
-                QVERIFY(window.grab().save(QDir(dir).filePath("files-and-roi.png")));
-            }
-            auto validate = work->findChild<QPushButton *>("CheckBondInputs");
-            auto run = work->findChild<QPushButton *>("RunBondVolume");
-            auto confirm = work->findChild<QPushButton *>("ConfirmBondCrystals");
-            auto calibrate = work->findChild<QPushButton *>("PrepareBondSpatial");
-            auto next = work->findChild<QPushButton *>("ContinueBondSpatial");
-            auto channels = work->findChild<QPushButton *>("PrepareBondChannels");
-            auto channelTable = work->findChild<QTableWidget *>("BondChannelInputs");
-            auto buildSplit = work->findChild<QSplitter *>("BondVolumeBuildSplitter");
-            auto saveVolume = work->findChild<QPushButton *>("SaveBondVolume");
-            QVERIFY(validate && run && confirm && calibrate && next && channels && channelTable && buildSplit && saveVolume);
-            QCOMPARE(buildSplit->orientation(), Qt::Horizontal);
-            QVERIFY(buildSplit->widget(0)->isAncestorOf(channels) && buildSplit->widget(0)->isAncestorOf(run));
-            QVERIFY(buildSplit->widget(1)->isAncestorOf(channelTable));
-            QVERIFY(!run->isVisible());
-            QCOMPARE(validate->text(), QStringLiteral("校验数据"));
-            work->selectStage(BondWorkspace::Spatial);
-            QVERIFY(!calibrate->isEnabled());
-            work->selectStage(BondWorkspace::Inputs);
-            validate->click();
-            QVERIFY(work->isBusy() && tabs->tabBar()->isEnabled() && tabs->isTabEnabled(BondWorkspace::Results));
-            work->selectStage(BondWorkspace::Results);
-            QCOMPARE(tabs->currentIndex(), BondWorkspace::Results);
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            QCOMPARE(tabs->currentIndex(), BondWorkspace::Spatial);
-            QVERIFY(!import->isVisible() && !save->isVisible());
-            QCOMPARE(window.statusBar()->currentMessage(), work->statusText());
-            QCOMPARE(spatialSplit->orientation(), Qt::Horizontal);
-            QVERIFY(spatialSplit->widget(0)->isAncestorOf(work->findChild<QLineEdit *>("BondXStep")));
-            QVERIFY(spatialSplit->widget(1)->isAncestorOf(work->findChild<QTableWidget *>("BondSpatialCrystals")));
-            QTRY_VERIFY(spatialSplit->sizes().first() < spatialSplit->width() / 3);
-            const auto parameterWidth = spatialSplit->sizes().first();
-            auto *handle = spatialSplit->handle(1);
-            const auto center = handle->rect().center();
-            QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, center);
-            QTest::mouseMove(handle, center + QPoint(100, 0));
-            QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, center);
-            QTRY_VERIFY(spatialSplit->sizes().first() > parameterWidth + 40);
-            spatialSplit->setSizes({parameterWidth, spatialSplit->width() - parameterWidth});
-            spatialToggle->click();
-            QTRY_VERIFY(!spatialSplit->widget(0)->isVisible() && spatialToggle->isVisible());
-            spatialToggle->click();
-            QTRY_VERIFY(spatialSplit->widget(0)->isVisible());
-            QVERIFY(calibrate->isEnabled() && !confirm->isEnabled() && !channels->isEnabled());
-            QVERIFY(!next->isEnabled());
-            QCOMPARE(calibrate->parentWidget(), next->parentWidget());
-            calibrate->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            QVERIFY2(next->isEnabled(), qPrintable(work->findChild<QLabel *>("BondStatus")->text()));
-            work->selectStage(BondWorkspace::VolumeBuild);
-            QVERIFY(!channels->isEnabled() && stepHint->text().contains(QStringLiteral("第 3 步")));
-            work->selectStage(BondWorkspace::Spatial);
-            if (!dir.isEmpty())
-                QVERIFY(window.grab().save(QDir(dir).filePath("spatial-calibration.png")));
-            next->click();
-            QCOMPARE(tabs->currentIndex(), BondWorkspace::Crystals);
-            auto crystalTable = work->findChild<QTableWidget *>("BondCrystalSelection");
-            QVERIFY(crystalTable && crystalTable->rowCount());
-            auto crystal = crystalTable->item(0, 0);
-            QVERIFY(crystal && crystal->checkState() == Qt::Checked);
-            crystal->setCheckState(Qt::Unchecked);
-            QCOMPARE(tabs->currentIndex(), BondWorkspace::Crystals);
-            QVERIFY(!confirm->isEnabled() && previous->isVisible());
-            crystal->setCheckState(Qt::Checked);
-            QVERIFY(!confirm->isEnabled());
-            previous->click();
-            QCOMPARE(tabs->currentIndex(), BondWorkspace::Spatial);
-            QVERIFY(!next->isEnabled());
-            calibrate->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            next->click();
-            QCOMPARE(tabs->currentIndex(), BondWorkspace::Crystals);
-            confirm->click();
-            QCOMPARE(tabs->currentIndex(), BondWorkspace::VolumeBuild);
-            work->selectStage(BondWorkspace::Volume);
-            QVERIFY(stepHint->text().contains(QStringLiteral("第 4 步")));
-            work->selectStage(BondWorkspace::VolumeBuild);
-            QVERIFY(run->isVisible() && !run->isEnabled() && channelTable->rowCount() == 0);
-            channels->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            QCOMPARE(channelTable->rowCount(), 2);
-            if (!dir.isEmpty())
-                QVERIFY(window.grab().save(QDir(dir).filePath("channel-projections.png")));
-            QVERIFY(run->isVisible() && run->isEnabled());
-            run->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            QVERIFY(work->hasResult() && !QFile::exists(output->text()));
-            QCOMPARE(tabs->currentIndex(), BondWorkspace::Volume);
-            QVERIFY(!stepHint->isVisible());
-            QVERIFY(saveVolume->isVisible() && saveVolume->isEnabled());
-            QVERIFY(fileStatus->isVisible() && fileStatus->text().contains(QStringLiteral("尚未保存")));
-            QVERIFY(fileStatus->parentWidget() == work && fileStatus->y() > tabs->geometry().bottom());
-            QVERIFY(saveVolume->mapTo(work, QPoint{}).y() > tabs->geometry().bottom());
-            if (!dir.isEmpty())
-                QVERIFY(window.grab().save(QDir(dir).filePath("voxel-unsaved.png")));
-            saveVolume->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            QVERIFY(work->hasResult() && QFile::exists(output->text()));
-            QVERIFY(!saveVolume->isVisible());
-            QVERIFY(fileStatus->text().contains(QFileInfo(output->text()).fileName()));
-            QVERIFY(QFile::exists(BondImaging::diagnosticPngPath(output->text())));
-            QVERIFY(!HdfFile::inspect(output->text(), "/entry/bond/band_diagnostics/1_test/residual_pyz")
-                         .dims.isEmpty());
-            work->openVolume(output->text());
-        } else {
-            work->openVolume(external);
-        }
+        auto *work = window.openBondImaging();
+        QVERIFY(work->importConfiguration(plan));
+        auto *tabs = work->findChild<QTabWidget *>("BondSteps");
+        auto *choices = work->findChild<QTableWidget *>("BondSpatialCrystals");
+        auto *channels = work->findChild<QTableWidget *>("BondChannelInputs");
+        auto *selector = work->findChild<QComboBox *>("BondCrystalChoice");
+        auto *analyzer = work->findChild<QDoubleSpinBox *>("BondAnalyzerReference");
+        auto *loss = work->findChild<QCheckBox *>("BondShowEnergyTransfer");
+        auto *map = work->findChild<QLabel *>("BondMapInfo");
+        auto *mode = work->findChild<QComboBox *>("BondContrastMode");
+        QVERIFY(tabs && choices && channels && selector && analyzer && loss && map && mode);
+        QCOMPARE(tabs->count(), 5);
+        auto click = [&](const char *name) {
+            auto *button = work->findChild<QPushButton *>(name);
+            return button && button->isEnabled() ? (button->click(), true) : false;
+        };
+        QVERIFY(click("CheckBondInputs"));
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-        QVERIFY(work->hasResult());
-        QCOMPARE(tabs->currentIndex(), BondWorkspace::Volume);
-        auto spectrum = work->findChild<SpectrumPlot *>("BondVoxelSpectrum");
-        auto slice = work->findChild<ScientificPlot *>("BondVoxelSlice");
-        auto figure = work->findChild<QWidget *>("BondEnergyPosition");
-        auto style = work->findChild<QComboBox *>("BondSpectralStyle");
-        auto source = work->findChild<QComboBox *>("BondViewSource");
-        auto channel = work->findChild<QSpinBox *>("BondSpectrumChannel");
-        auto plotTabs = work->findChild<QTabWidget *>("BondSpectralPlots");
-        auto voxelSplit = work->findChild<QSplitter *>("BondVoxelSplitter");
-        QVERIFY(spectrum && slice && figure && style && source && channel && plotTabs && voxelSplit);
-        auto voxelSettings = work->findChild<QGroupBox *>("BondVoxelPlotSettings");
-        QVERIFY(voxelSettings && voxelSettings->isAncestorOf(source) && voxelSettings->isAncestorOf(style));
-        QVERIFY(!voxelSplit->isAncestorOf(fileStatus) && fileStatus->isVisible());
-        QCOMPARE(voxelSplit->orientation(), Qt::Horizontal);
-        QVERIFY(voxelSplit->widget(0)->isAncestorOf(source) && voxelSplit->widget(0)->isAncestorOf(style));
-        QVERIFY(voxelSplit->widget(1)->isAncestorOf(slice) && voxelSplit->widget(1)->isAncestorOf(spectrum));
-        QVERIFY(channel->isVisible() && !style->isVisible());
-        QVERIFY(slice->data().finiteCount > 0);
-        QVERIFY(spectrum->curves().size() == 1);
-        if (external.isEmpty()) {
-            const auto base = QRectF(slice->rect()).adjusted(82, 57, -130, -73);
-            const double scale = std::min(base.width() / 2., base.height() / 2.1);
-            const auto pick = base.center() - QPointF(.62 * scale, .8 * scale);
-            QTest::mouseClick(slice, Qt::LeftButton, Qt::NoModifier, pick.toPoint());
-            QCOMPARE(work->findChild<QSpinBox *>("BondVoxelY")->value(), 0);
-            QCOMPARE(work->findChild<QSpinBox *>("BondVoxelX")->value(), 2);
-            auto options = work->findChild<QToolButton *>("BondProcessingOptions");
-            auto background = work->findChild<QLineEdit *>("BondBackground");
-            auto apply = work->findChild<QPushButton *>("ApplyBondSpectralProcessing");
-            QVERIFY(options && background && apply && !apply->isVisible());
-            options->click();
-            if (!dir.isEmpty()) {
-                QTest::qWait(60);
-                QVERIFY(window.grab().save(QDir(dir).filePath("voxel-processing.png")));
-            }
-            background->setText("1:2");
-            apply->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            QCOMPARE(source->currentIndex(), 1);
-            source->setCurrentIndex(0);
-            QCOMPARE(spectrum->curves().size(), 1);
-            source->setCurrentIndex(1);
-            QCOMPARE(spectrum->curves().size(), 3);
-            auto mode = work->findChild<QComboBox *>("BondBackgroundMode");
-            auto widePath = work->findChild<QLineEdit *>("BondWideSpectrum");
-            auto status = work->findChild<QLabel *>("BondStatus");
-            QVERIFY(mode && widePath && status);
-            ProcessedSpectrum reference;
-            reference.energyEv = {0, 1000};
-            reference.intensityUnit = "a.u.";
-            reference.crystals = {{"test", {1, 2}}, {"other", {2, 1}}};
-            reference.geometry = {{"test", {5, 1, 60}}, {"other", {12, 1, 120}}};
-            auto referencePath = temp.filePath("wide.h5");
-            SpectrumProcessing::save(referencePath, reference);
-            mode->setCurrentIndex(1);
-            widePath->setText(referencePath);
-            apply->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            QCOMPARE(source->itemText(1), QStringLiteral("低 q 线性扣除"));
-            auto showTransfer = work->findChild<QCheckBox *>("BondShowEnergyTransfer");
-            auto analyzer = work->findChild<QDoubleSpinBox *>("BondAnalyzerReference");
-            QVERIFY(showTransfer && analyzer);
-            analyzer->setValue(1);
-            showTransfer->setChecked(true);
-            QCOMPARE(source->currentIndex(), 1);
-            QCOMPARE(background->text(), QStringLiteral("1:2"));
-            showTransfer->setChecked(false);
-
-            const auto original = work->findChild<QLineEdit *>("BondOutput")->text();
-            auto mixed = BondImaging::load(original);
-            mixed.diagnostics.remove("crystal_labels"); // Exercise the legacy file's ROI keys.
-            mixed.diagnostics["crystal_keys"] = QJsonArray{"1_test", "2_other"};
-            auto mixedPath = temp.filePath("mixed.h5");
-            std::atomic_bool stop{false};
-            BondImaging::save(mixedPath, mixed, stop);
-            work->openVolume(mixedPath);
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            apply->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            QVERIFY(status->text().contains(QStringLiteral("联合了多个晶体")));
-            QCOMPARE(source->count(), 1);
-            work->openVolume(original);
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-            mode->setCurrentIndex(0);
-            source->setCurrentIndex(0);
-            options->click();
-        }
-        if (!dir.isEmpty()) {
-            QVERIFY(QDir().mkpath(dir));
-            QTest::qWait(60);
-            QVERIFY(window.grab().save(QDir(dir).filePath("voxel.png")));
-        }
-        plotTabs->setCurrentWidget(figure);
-        QVERIFY(figure->isVisible() && style->isVisible() && !channel->isVisible());
-        for (int representation = 0; representation < style->count(); ++representation) {
-            style->setCurrentIndex(representation);
-            const QPoint origin = figure->rect().center(), end = origin + QPoint(95, 30);
-            const auto initial = figure->grab().toImage();
-            QTest::mousePress(figure, Qt::LeftButton, Qt::NoModifier, origin);
-            QMouseEvent drag(QEvent::MouseMove, end, figure->mapToGlobal(end), Qt::NoButton, Qt::LeftButton,
-                             Qt::NoModifier);
-            QApplication::sendEvent(figure, &drag);
-            QTest::mouseRelease(figure, Qt::LeftButton, Qt::NoModifier, end);
-            const auto rotated = figure->grab().toImage();
-            QVERIFY(rotated != initial);
-            if (!dir.isEmpty()) {
-                const auto filename = representation == 0 ? "energy-position.png" : "waterfall.png";
-                QVERIFY(window.grab().save(QDir(dir).filePath(filename)));
-            }
-            QWheelEvent zoom(origin, figure->mapToGlobal(origin), {}, {0, 120}, Qt::NoButton, Qt::NoModifier,
-                             Qt::NoScrollPhase, false);
-            QApplication::sendEvent(figure, &zoom);
-            QVERIFY(figure->grab().toImage() != rotated);
-            QTest::mouseDClick(figure, Qt::LeftButton, Qt::NoModifier, origin);
-            QVERIFY(figure->grab().toImage() == initial);
-        }
-        auto analyze = work->findChild<QPushButton *>("AnalyzeBondVolume");
-        QVERIFY(analyze && analyze->isVisible());
-        analyze->click();
-        QCOMPARE(tabs->currentIndex(), BondWorkspace::Results);
-        auto mode = work->findChild<QComboBox *>("BondContrastMode");
-        auto map = work->findChild<QLabel *>("BondMapInfo");
-        auto montage = work->findChild<QWidget *>("BondMontage");
-        auto ea = work->findChild<QDoubleSpinBox *>("BondEa");
-        auto integralLo = work->findChild<QDoubleSpinBox *>("BondIntegralLo");
-        auto integralHi = work->findChild<QDoubleSpinBox *>("BondIntegralHi");
-        auto resultSplit = work->findChild<QSplitter *>("BondResultsSplitter");
-        auto figureTabs = work->findChild<QTabWidget *>("BondResultPlots");
-        QVERIFY(mode && map && montage && ea && integralLo && integralHi && resultSplit && figureTabs);
-        QCOMPARE(resultSplit->orientation(), Qt::Horizontal);
-        QVERIFY(resultSplit->widget(0)->isAncestorOf(mode) && resultSplit->widget(0)->isAncestorOf(channel));
-        QVERIFY(resultSplit->widget(1)->isAncestorOf(montage));
-        QCOMPARE(mode->count(), 4);
-        QVERIFY(channel->isVisible() && !ea->isVisible() && !integralLo->isVisible());
-        const int previousChannel = channel->value();
-        channel->setValue(0);
-        QVERIFY(map->text().contains(QString::number(spectrum->curves().first().x.first(), 'g', 9)));
-        channel->setValue(previousChannel);
+        QCOMPARE(tabs->currentIndex(), int(BondWorkspace::Calibrate));
+        QVERIFY(click("CalibrateBondGeometry"));
+        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
+        QCOMPARE(choices->columnCount(), 7);
+        QCOMPARE(choices->rowCount(), 2);
+        choices->item(1, 6)->setCheckState(Qt::Unchecked);
+        auto *estimate = work->findChild<QLabel *>("BondBinMemory");
+        QVERIFY(estimate && !estimate->text().isEmpty());
+        choices->item(1, 6)->setCheckState(Qt::Checked);
+        QVERIFY(click("ContinueBondGeometry"));
+        QCOMPARE(tabs->currentIndex(), int(BondWorkspace::Bin));
+        QVERIFY(click("BinBondCrystals"));
+        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
+        QVERIFY2(work->hasResult(), qPrintable(work->statusText()));
+        QCOMPARE(tabs->currentIndex(), int(BondWorkspace::Volume));
+        QCOMPARE(channels->columnCount(), 4);
+        QCOMPARE(channels->rowCount(), 2);
+        QCOMPARE(selector->count(), 2);
+        QVERIFY(analyzer->isReadOnly());
+        QCOMPARE(analyzer->value(), 1.);
+        loss->setChecked(true);
+        selector->setCurrentIndex(1);
+        QCOMPARE(analyzer->value(), 2.);
+        QVERIFY(!work->isBusy());
+        work->selectStage(BondWorkspace::Results);
         mode->setCurrentIndex(1);
-        QVERIFY(!channel->isVisible() && ea->isVisible());
-        QVERIFY(map->text().contains(QStringLiteral("有效体素")));
-        if (!dir.isEmpty())
-            QVERIFY(window.grab().save(QDir(dir).filePath("contrast-sections.png")));
-        mode->setCurrentIndex(2);
-        QCOMPARE(mode->currentText(), QStringLiteral("区间积分强度"));
-        QVERIFY(integralLo->isVisible() && integralHi->isVisible() && !ea->isVisible() && !channel->isVisible());
-        QVERIFY2(map->text().contains(QStringLiteral("有效体素")), qPrintable(map->text()));
-        const double loKev = integralLo->value(), hiKev = integralHi->value();
-        integralLo->setValue(hiKev);
-        QVERIFY(map->text().contains(QStringLiteral("积分区间必须递增")));
-        integralLo->setValue(loKev);
-        QVERIFY(map->text().contains(QStringLiteral("有效体素")));
-        auto showTransfer = work->findChild<QCheckBox *>("BondShowEnergyTransfer");
-        auto analyzer = work->findChild<QDoubleSpinBox *>("BondAnalyzerReference");
-        QVERIFY(showTransfer && analyzer);
-        if (!showTransfer->isChecked()) {
-            analyzer->setValue(loKev);
-            showTransfer->setChecked(true);
-            QVERIFY(std::abs(integralLo->value() - 1000 * (loKev - analyzer->value())) < 1e-7);
-            QVERIFY(std::abs(integralHi->value() - 1000 * (hiKev - analyzer->value())) < 1e-7);
-            QVERIFY(map->text().contains(QStringLiteral("有效体素")));
-            showTransfer->setChecked(false);
-        }
-        if (!dir.isEmpty())
-            QVERIFY(window.grab().save(QDir(dir).filePath("integral-sections.png")));
-        auto surface = work->findChild<QWidget *>("BondIsosurface");
-        QVERIFY(surface && resultSplit->widget(1)->isAncestorOf(surface));
-        figureTabs->setCurrentWidget(surface);
-        auto build = work->findChild<QPushButton *>("BuildBondSurface");
-        QVERIFY(build && build->isVisible() && resultSplit->widget(0)->isAncestorOf(build));
-        QVERIFY(!work->findChild<QSpinBox *>("BondFirstZ")->isVisible());
-        build->click();
+        QVERIFY(map->text().contains("second") && map->text().contains("Hz/analyser/voxel"));
+        QVERIFY(click("BuildBondSurface"));
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-        auto status = work->findChild<QLabel *>("BondStatus");
-        QVERIFY(status->text().contains(QStringLiteral("三角形")));
-        if (!dir.isEmpty())
-            QVERIFY(window.grab().save(QDir(dir).filePath("integral-isosurface.png")));
-        auto *off = work->findChild<QSpinBox *>("BondConcentrationOff");
-        auto *on = work->findChild<QSpinBox *>("BondConcentrationOn");
-        auto *floor = work->findChild<QDoubleSpinBox *>("BondConcentrationFloor");
-        QVERIFY(off && on && floor);
-        mode->setCurrentIndex(3);
-        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-        QVERIFY(off->isVisible() && on->isVisible() && floor->isVisible());
-        QVERIFY2(map->text().contains(QStringLiteral("分母下限")), qPrintable(map->text()));
-        const int oldOff = off->value(), oldOn = on->value();
-        off->setValue(oldOn);
-        on->setValue(oldOff);
-        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-        QVERIFY2(map->text().contains(QStringLiteral("有效体素")), qPrintable(map->text()));
-        if (build->isEnabled()) {
-            build->click();
-            QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-        }
-        floor->setValue(1e12);
-        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-        QVERIFY(map->text().contains(QStringLiteral("有效体素 0 /")) && !build->isEnabled());
-        figureTabs->setCurrentWidget(montage);
-        QVERIFY(!montage->grab().isNull());
-        mode->setCurrentIndex(0);
         work->selectStage(BondWorkspace::Volume);
-        plotTabs->setCurrentIndex(0);
-        QVERIFY(voxelSplit->widget(0)->isAncestorOf(channel) && channel->isVisible());
-        QCOMPARE(channel->value(), previousChannel);
+        const auto output = temp.filePath("result.h5");
+        work->findChild<QLineEdit *>("BondOutput")->setText(output);
+        QVERIFY(click("SaveBondVolume"));
+        QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
+        QVERIFY(QFile::exists(output));
+        QCOMPARE(BondImaging::loadV2(output).crystals.size(), 2);
     }
+
     void bondReferenceMaps() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -1196,8 +890,18 @@ class GuiTests : public QObject {
                     }
         }
         const auto path = temp.filePath("spectral-volume.h5");
-        const std::atomic_bool stop{false};
-        BondImaging::save(path, volume, stop);
+        {
+            ImagingH5 hdf(path, true);
+            const QVector<quint64> shape{8, 8, 6, 2};
+            hdf.write("/entry/bond/intensity", shape, volume.intensity.constData());
+            const QStringList names{"incident_energy_kev", "x_mm", "y_mm", "z_mm"};
+            for (qsizetype i = 0; i < names.size(); ++i)
+                hdf.write("/entry/bond/" + names[i], {shape[i]}, volume.axes[i].constData(), false);
+            hdf.write("/entry/bond/x_sensitivity", {8}, volume.sensitivity.constData(), false);
+            const QVector<quint64> flags(8, 1);
+            hdf.writeUInt("/entry/bond/channel_converged", {8}, flags.constData(), false);
+            hdf.writeText("/entry/bond/diagnostics_json", QString::fromUtf8(QJsonDocument(volume.diagnostics).toJson()));
+        }
         const auto matrixPath = temp.filePath("matrix.h5"), targetPath = temp.filePath("target.h5");
         ProcessedSpectrum ref;
         ref.energyEv = e;
@@ -1214,6 +918,8 @@ class GuiTests : public QObject {
         work->openVolume(path);
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
         QVERIFY(work->hasResult());
+        QVERIFY(work->statusText().contains(QStringLiteral("旧格式")));
+        QVERIFY(!work->findChild<QPushButton *>("SaveBondVolume")->isVisible());
         work->selectStage(BondWorkspace::Results);
         auto run = work->findChild<QPushButton *>("FitBondReferenceMaps");
         auto page = work->findChild<QWidget *>("BondReferenceMaps");
@@ -3607,6 +3313,11 @@ int main(int argc, char **argv) {
 #endif
     QCoreApplication::setOrganizationName("XRI-Tests");
     QCoreApplication::setApplicationName("XRI-Tests");
+    QTemporaryDir settingsDirectory;
+    if (!settingsDirectory.isValid())
+        qFatal("Cannot create XRI GUI test settings directory.");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDirectory.path());
     GuiTests tests;
     return QTest::qExec(&tests, argc, argv);
 }

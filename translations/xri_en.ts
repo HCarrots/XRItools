@@ -38,6 +38,43 @@
     </context>
     <context>
         <name>BondVolume</name>
+        <message><source>找不到输入文件：%1。</source><translation>Input file not found: %1.</translation></message>
+        <message><source>输入文件已变化，请重新校验数据和晶体标定。</source><translation>Input files changed. Validate the data and recalibrate the crystals.</translation></message>
+        <message><source>Hz/analyser/voxel (I0 归一, I0_ref=%1)</source><translation>Hz/analyser/voxel (I0 normalized, I0_ref=%1)</translation></message>
+        <message><source>直接分箱所需内存超过 1 GiB。请减少晶体或扫描范围，或增大 X 分箱间距。</source><translation>Direct binning exceeds 1 GiB. Reduce the number of crystals or the scan range, or increase X bin spacing.</translation></message>
+        <message><source>请至少采用一个通过标定的晶体。</source><translation>Select at least one calibrated crystal.</translation></message>
+        <message><source>X 分箱需有 2 至 4096 箱。请调整 X 分箱间距或薄膜扫描范围。</source><translation>X must have 2 to 4096 bins. Adjust bin spacing or the foil scan range.</translation></message>
+        <message><source>该能量点缺少有效采集时间。</source><translation>This energy point has no valid exposure time.</translation></message>
+        <message><source>晶体 %1 的薄膜轨迹无效。</source><translation>The foil track for crystal %1 is invalid.</translation></message>
+        <message><source>逐晶体分箱 %1 / %2</source><translation>Binning frames %1 / %2</translation></message>
+        <message><source>计数率超出 float32 范围，请核对采集时间。</source><translation>The count rate exceeds the float32 range. Check the exposure.</translation></message>
+        <message><source>逐晶体分箱完成</source><translation>Crystal binning complete</translation></message>
+        <message><source>所选晶体的四维体数据无效。</source><translation>The selected crystal has invalid 4D data.</translation></message>
+        <message><source>薄膜预设缺少有效采集时间，请导入原始薄膜扫描。</source><translation>The foil preset has no valid exposure. Import the raw foil scan.</translation></message>
+        <message><source>扫描或 ROI 已变化，请先重新校验数据。</source><translation>The scan or ROI changed. Validate the data again.</translation></message>
+        <message><source>无法打开晶体几何 TSV：%1。</source><translation>Cannot open crystal geometry TSV: %1.</translation></message>
+        <message><source>晶体几何 TSV 行无效或编号重复：%1。</source><translation>Invalid or duplicate crystal geometry TSV row: %1.</translation></message>
+        <message><source>晶体 %1 缺少分析器能量。请补充几何 TSV 或设置全局分析器能量。</source><translation>Crystal %1 lacks an analyzer energy. Complete the geometry TSV or set a fallback energy.</translation></message>
+        <message><source>晶体几何标定完成</source><translation>Crystal geometry calibrated</translation></message>
+        <message><source>找不到晶体几何 TSV：%1。</source><translation>Crystal geometry TSV not found: %1.</translation></message>
+        <message><source>直接分箱参数无效：分析器能量须为正数，分箱仅支持三角权重。</source><translation>Invalid direct binning settings. Use a positive analyzer energy and triangle weights.</translation></message>
+        <message><source>直接分箱结果须为 [晶体, 能量, X, Y, Z]，且 X 不超过 4096 箱。</source><translation>Expected [crystal, energy, X, Y, Z] with at most 4096 X bins.</translation></message>
+        <message><source>直接分箱结果尺寸异常或超过内存上限。请减少晶体、扫描范围或 X 箱数。</source><translation>Invalid direct volume size or memory limit exceeded. Reduce the number of crystals, scan range or X bins.</translation></message>
+        <message><source>晶体计数率尺寸与坐标轴不一致。</source><translation>Crystal rate dimensions do not match the axes.</translation></message>
+        <message><source>晶体计数率包含负值或非有限值。</source><translation>Crystal rates contain negative or nonfinite values.</translation></message>
+        <message><source>直接分箱结果的采集时间、X 间距或分辨率元数据无效。</source><translation>The direct volume has invalid exposure, X spacing, or resolution metadata.</translation></message>
+        <message><source>直接分箱结果的晶体几何无效。</source><translation>The direct volume has invalid crystal geometry.</translation></message>
+        <message><source>直接分箱结果的晶体 ROI 无效。</source><translation>The direct volume has an invalid crystal ROI.</translation></message>
+        <message><source>无法建立直接分箱中间文件目录。</source><translation>Cannot create the direct binning intermediate directory.</translation></message>
+        <message><source>薄膜标定的采集时间尺寸无效。</source><translation>The foil exposure dimensions are invalid.</translation></message>
+        <message><source>结果或中间文件已存在，请选择新文件名。</source><translation>The result or its intermediates already exist. Choose a new file name.</translation></message>
+        <message><source>无法提交直接分箱中间文件。</source><translation>Cannot publish the direct binning intermediates.</translation></message>
+        <message><source>直接分箱结果的坐标尺寸无效。</source><translation>The direct volume has invalid axis dimensions.</translation></message>
+        <message><source>直接分箱结果的采集时间尺寸无效。</source><translation>The direct volume has invalid exposure dimensions.</translation></message>
+        <message><source>直接分箱结果的剂量尺寸无效。</source><translation>The direct volume has invalid dose dimensions.</translation></message>
+        <message><source>直接分箱结果的能量覆盖尺寸无效。</source><translation>The direct volume has invalid energy coverage dimensions.</translation></message>
+        <message><source>直接分箱结果的能量覆盖标记无效。</source><translation>The direct volume has invalid energy coverage flags.</translation></message>
+        <message><source>直接分箱结果的晶体编号重复。</source><translation>The direct volume contains duplicate crystal keys.</translation></message>
         <message>
             <source>此文件是旧版三维差值结果。请在数据浏览器中查看，或选择四维体素 HDF5。</source>
             <translation>This file contains a legacy 3D difference result. View it in the data browser or choose a 4D voxel HDF5 file.</translation>
@@ -198,6 +235,46 @@
     </context>
     <context>
         <name>BondWorkspace</name>
+        <message><source>2 标定与晶体</source><translation>2 Calibration and Crystals</translation></message>
+        <message><source>3 逐晶体分箱</source><translation>3 Binning by Crystal</translation></message>
+        <message><source>4 四维结果与体素谱</source><translation>4 4D Result and Voxel Spectra</translation></message>
+        <message><source>5 三维结果分析</source><translation>5 3D Results</translation></message>
+        <message><source>直接分箱结果使用所选晶体的分析器能量。</source><translation>Direct binning uses the energy of the selected analyzer.</translation></message>
+        <message><source>X 分箱间距 / mm</source><translation>X bin spacing / mm</translation></message>
+        <message><source>三角权重</source><translation>Triangle</translation></message>
+        <message><source>分箱权重</source><translation>Binning weights</translation></message>
+        <message><source>I0 归一</source><translation>I0 normalization</translation></message>
+        <message><source>选择晶体几何</source><translation>Select Crystal Geometry</translation></message>
+        <message><source>晶体几何 TSV</source><translation>Crystal geometry TSV</translation></message>
+        <message><source>备用分析器能量 / keV</source><translation>Fallback analyzer energy / keV</translation></message>
+        <message><source>分析器 / keV</source><translation>Analyzer / keV</translation></message>
+        <message><source>散射角 / °</source><translation>Scattering angle / °</translation></message>
+        <message><source>轨迹 RMS / 像素</source><translation>Track RMS / pixels</translation></message>
+        <message><source>采用</source><translation>Use</translation></message>
+        <message><source>几何标定</source><translation>Calibrate Geometry</translation></message>
+        <message><source>能量通道 / keV</source><translation>Energy channel / keV</translation></message>
+        <message><source>计数</source><translation>Counts</translation></message>
+        <message><source>采集时间 / s</source><translation>Exposure / s</translation></message>
+        <message><source>覆盖</source><translation>Covered</translation></message>
+        <message><source>开始分箱</source><translation>Bin Crystals</translation></message>
+        <message><source>请先完成逐晶体分箱，或打开已有结果。</source><translation>Bin the crystals or open a saved result.</translation></message>
+        <message><source>请先校验数据。</source><translation>Validate the input data first.</translation></message>
+        <message><source>请先完成几何标定并采用至少一个晶体。</source><translation>Calibrate the geometry and select at least one crystal.</translation></message>
+        <message><source>X 分箱间距须为正数。</source><translation>X bin spacing must be positive.</translation></message>
+        <message><source>分析器能量须为正数。</source><translation>Analyzer energy must be positive.</translation></message>
+        <message><source>正在标定晶体几何…</source><translation>Calibrating crystal geometry…</translation></message>
+        <message><source>晶体几何标定完成。</source><translation>Crystal geometry calibrated.</translation></message>
+        <message><source>正在逐晶体分箱…</source><translation>Binning each crystal…</translation></message>
+        <message><source>逐晶体分箱完成。</source><translation>Crystal binning complete.</translation></message>
+        <message><source>逐晶体分箱已完成，尚未保存。</source><translation>Binning finished. The result is unsaved.</translation></message>
+        <message><source>旧格式（联合反演）</source><translation>Legacy format (joint inversion)</translation></message>
+        <message><source>计数率数组 %1 MiB · 预计峰值 %2 MiB</source><translation>Rate array %1 MiB · estimated peak %2 MiB</translation></message>
+        <message><source>X 分箱间距 %1 mm · 薄膜 FWHM 中位数 %2 mm</source><translation>X spacing %1 mm · median foil FWHM %2 mm</translation></message>
+        <message><source>%1 · %2 · X 分箱 %3 mm · 覆盖 %4 / %5</source><translation>%1 · %2 · X spacing %3 mm · coverage %4 / %5</translation></message>
+        <message><source> · 通道未覆盖</source><translation> · channel uncovered</translation></message>
+        <message><source> · 越界丢弃 %1 计数</source><translation> · %1 counts outside X range</translation></message>
+        <message><source>是</source><translation>Yes</translation></message>
+        <message><source>否</source><translation>No</translation></message>
         <message><source>边前归一化浓度</source><translation>Pre-edge-normalized concentration</translation></message>
         <message><source>用两个已经重建的原始通道计算差值与边前强度的比值。论文式 (15) 另拟合晶体增益。</source><translation>Divide the difference of two reconstructed channels by the pre-edge intensity. Equation (15) fits separate crystal gains.</translation></message>
         <message><source>边前通道</source><translation>Pre-edge channel</translation></message>
@@ -216,20 +293,8 @@
         <message><source>取消计算</source><translation>Cancel Calculation</translation></message>
         <message><source>保存积分谱正演诊断</source><translation>Save integrated-spectrum diagnostics</translation></message>
         <message>
-            <source>4 四维体素重建</source>
-            <translation>4 4D Voxel Reconstruction</translation>
-        </message>
-        <message>
             <source>查看三维结果分析</source>
             <translation>View 3D Result Analysis</translation>
-        </message>
-        <message>
-            <source>5 四维结果与体素谱</source>
-            <translation>5 4D Results and Voxel Spectra</translation>
-        </message>
-        <message>
-            <source>6 三维结果分析</source>
-            <translation>6 3D Result Analysis</translation>
         </message>
         <message>
             <source>选择 XRI 四维体素结果</source>
@@ -268,20 +333,12 @@
             <translation>Input Validation Log</translation>
         </message>
         <message>
-            <source>3 筛选晶体</source>
-            <translation>3 Crystal Selection</translation>
-        </message>
-        <message>
             <source>用薄膜标定晶体的空间响应，用样品积分谱拟合相对增益。两条路线共用这套模型。</source>
             <translation>Calibrate each crystal's spatial response with the foil and fit relative gains from the integrated sample signal. Both routes use this model.</translation>
         </message>
         <message>
             <source>ROI 标定参数</source>
             <translation>ROI Calibration Settings</translation>
-        </message>
-        <message>
-            <source>载入或计算 ROI 标定</source>
-            <translation>Load or Calculate ROI Calibration</translation>
         </message>
         <message>
             <source>计算后检查体素网格、采用的晶体和增益收敛状态。</source>
@@ -292,24 +349,12 @@
             <translation>Crystal ID</translation>
         </message>
         <message>
-            <source>相对增益</source>
-            <translation>Relative Gain</translation>
-        </message>
-        <message>
-            <source>空间模型或拒绝原因</source>
-            <translation>Spatial Model or Rejection Reason</translation>
-        </message>
-        <message>
             <source>晶体标定</source>
             <translation>Crystal Calibration</translation>
         </message>
         <message>
             <source>标定记录</source>
             <translation>Calibration Log</translation>
-        </message>
-        <message>
-            <source>2 ROI标定</source>
-            <translation>2 ROI Calibration</translation>
         </message>
         <message>
             <source>1. 逐能量反投影</source>
@@ -320,10 +365,6 @@
             <translation>Pool dose-normalized counts at each energy and YZ position, then apply the shared spatial model to back-project each channel.</translation>
         </message>
         <message>
-            <source>计算逐能量反投影</source>
-            <translation>Calculate Per-Energy Back-Projections</translation>
-        </message>
-        <message>
             <source>2. 四维体素求解</source>
             <translation>2. 4D Voxel Solve</translation>
         </message>
@@ -332,20 +373,12 @@
             <translation>Solve for nonnegative voxels independently at each incident energy. Set background subtraction on the resulting voxel spectra.</translation>
         </message>
         <message>
-            <source>求解四维体素</source>
-            <translation>Solve 4D Voxels</translation>
-        </message>
-        <message>
             <source>计算后检查各能量通道的归一化探测器信号。</source>
             <translation>After back-projection, review the normalized detector signal for each energy channel.</translation>
         </message>
         <message>
             <source>入射能量 / keV</source>
             <translation>Incident Energy / keV</translation>
-        </message>
-        <message>
-            <source>探测器信号 L2 范数</source>
-            <translation>Detector Signal L2 Norm</translation>
         </message>
         <message>
             <source>保存原始四维体素 HDF5</source>
@@ -404,20 +437,8 @@
             <translation>ROI calibration complete. Review the grid and crystal gains before continuing.</translation>
         </message>
         <message>
-            <source>正在计算逐能量反投影…</source>
-            <translation>Calculating per-energy back-projections…</translation>
-        </message>
-        <message>
             <source>逐能量反投影已完成。检查通道后可求解四维体素。</source>
             <translation>Per-energy back-projections are ready. Review the channels, then solve the 4D voxels.</translation>
-        </message>
-        <message>
-            <source>正在逐能量求解四维体素…</source>
-            <translation>Solving 4D voxels by energy…</translation>
-        </message>
-        <message>
-            <source>检查通道收敛情况后保存。</source>
-            <translation>Review channel convergence before saving.</translation>
         </message>
         <message>
             <source>正在写入 HDF5 结果…</source>
@@ -568,22 +589,6 @@
             <translation>X grid spacing / mm</translation>
         </message>
         <message>
-            <source>拟合相对晶体增益</source>
-            <translation>Fit relative crystal gains</translation>
-        </message>
-        <message>
-            <source>增益锚点（编号_标签）</source>
-            <translation>Gain anchor (ID_label)</translation>
-        </message>
-        <message>
-            <source>NNLS 最大迭代</source>
-            <translation>Maximum NNLS iterations</translation>
-        </message>
-        <message>
-            <source>投影 KKT 容差</source>
-            <translation>Projected KKT tolerance</translation>
-        </message>
-        <message>
             <source>反演三维衬度并保存</source>
             <translation>Reconstruct and save 3D contrast</translation>
         </message>
@@ -626,10 +631,6 @@
         <message>
             <source>待输入</source>
             <translation>Input required</translation>
-        </message>
-        <message>
-            <source>输入适用于所有已选晶体的分析器参考能量。</source>
-            <translation>Enter an analyzer reference energy to use for all selected crystals.</translation>
         </message>
         <message>
             <source>分析器参考 / keV</source>
@@ -838,10 +839,6 @@
         <message>
             <source>样品帧 %1 · 独立能量点 %2</source>
             <translation>Sample frames: %1 · Distinct energy points: %2</translation>
-        </message>
-        <message>
-            <source>收敛通道 %1 / %2 · 选用晶体 %3 · 增益拟合 %4</source>
-            <translation>Converged channels: %1 / %2 · Crystals used: %3 · Gain fit: %4</translation>
         </message>
         <message>
             <source>已收敛</source>
@@ -1180,8 +1177,8 @@
             <translation>Low-q linear subtraction</translation>
         </message>
         <message>
-            <source>此结果联合了多个晶体并含高 q 晶体。请在谱处理页仅纳入目标高 q 晶体，关闭相对晶体增益拟合并重新重建，再应用康普顿扣除。</source>
-            <translation>This result combines several crystals, including high-q crystals. In spectral processing, include only the target high-q crystal, turn off relative gain fitting, and reconstruct again before applying Compton subtraction.</translation>
+            <source>旧结果含多个晶体。请重新分箱并选择目标晶体，再应用高 q 康普顿扣除。</source>
+            <translation>This legacy result combines several crystals. Bin the source data and select the target crystal before applying high-q Compton subtraction.</translation>
         </message>
         <message>
             <source>高 q 康普顿扣除 · %1</source>

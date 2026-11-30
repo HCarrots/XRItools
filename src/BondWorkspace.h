@@ -2,6 +2,7 @@
 #include "BondVolume.h"
 #include <QColor>
 #include <QFutureWatcher>
+#include <QThread>
 #include <QTimer>
 #include <QWidget>
 #include <memory>
@@ -26,7 +27,7 @@ class SpectrumPlot;
 class BondWorkspace : public QWidget {
     Q_OBJECT
   public:
-    enum Stage { Inputs, Spatial, Crystals, VolumeBuild, Volume, Results };
+    enum Stage { Inputs, Calibrate, Bin, Volume, Results };
     explicit BondWorkspace(const QString &sample, QWidget *parent = nullptr);
     ~BondWorkspace() override;
     bool importConfiguration(const QString &);
@@ -53,8 +54,8 @@ class BondWorkspace : public QWidget {
   private:
     struct Work {
         std::shared_ptr<const BondInputs> inputs;
-        std::shared_ptr<const BondSpatialModel> spatial;
-        std::shared_ptr<const BondChannelProjections> channels;
+        std::shared_ptr<const DirectSpatial> spatial;
+        std::shared_ptr<DirectVolume> direct;
         std::optional<BondVolume> volume;
         std::optional<BondReferenceSlice> referenceSlice;
         std::optional<BondConcentration> concentration;
@@ -65,26 +66,27 @@ class BondWorkspace : public QWidget {
         bool savedVolume = false, normalized = false, subtracted = false, concentrationJob = false;
         double concentrationMs = 0.;
     };
-    void launch(const QString &, std::function<Work()>);
+    void launch(const QString &, std::function<Work()>, bool io = false);
     void setBusy(bool busy);
     void status(const QString &, bool error = false);
-    QJsonObject configuration(bool spatial = true) const;
+    QJsonObject configuration() const;
     QString outputPath();
-    QWidget *createCrystalPage();
-    QWidget *createSpatialPage();
-    QWidget *createVolumeBuildPage();
+    QWidget *createCalibrationPage();
+    QWidget *createBinPage();
     void showValidation(const ImagingValidation &);
-    void showSpatialSummary();
+    void showGeometry();
     void showChannelSummary();
-    void confirmCrystals();
+    QVector<CrystalGeometry> selectedGeometry() const;
+    void updateBinEstimate();
     void refreshWorkflow();
-    void invalidateSpatial();
+    void invalidateGeometry();
     void validateInputs();
-    void prepareSpatial();
-    void prepareChannels();
-    void startVolume();
+    void calibrate();
+    void binCrystals();
     void saveResult();
     void installVolume(BondVolume);
+    void installDirect(std::shared_ptr<DirectVolume>);
+    void selectCrystal(int);
     QWidget *createReferenceMaps(QWidget *controls);
     void fitReferenceMaps();
     void showReferenceMaps(const BondReferenceSlice &);
@@ -118,32 +120,34 @@ class BondWorkspace : public QWidget {
     bool m_busy = false, m_refreshing = false;
     std::atomic_bool m_stop{false};
     QFutureWatcher<Work> m_watcher;
+    QThread m_ioThread;
+    QObject *m_ioWorker = nullptr;
     QTimer m_concentrationTimer;
     BondVolume m_volume;
     std::shared_ptr<const BondInputs> m_checkedInputs;
-    std::shared_ptr<const BondSpatialModel> m_spatial;
-    std::shared_ptr<const BondChannelProjections> m_channels;
-    bool m_crystalsConfirmed = false;
+    std::shared_ptr<const DirectSpatial> m_spatial;
+    std::shared_ptr<DirectVolume> m_direct;
     bool m_volumePendingSave = false;
     QVector<double> m_processed, m_field;
     double m_referenceKev = 0., m_lo = 0., m_hi = 1.;
     bool m_transfer = false, m_normalized = false, m_subtracted = false;
     QString m_fieldLabel;
     QTabWidget *m_tabs = nullptr, *m_figures = nullptr;
-    QLineEdit *m_sample = nullptr, *m_roi = nullptr, *m_output = nullptr, *m_anchor = nullptr,
-              *m_background = nullptr, *m_normalization = nullptr, *m_xStep = nullptr;
+    QLineEdit *m_sample = nullptr, *m_roi = nullptr, *m_output = nullptr,
+              *m_background = nullptr, *m_normalization = nullptr, *m_xStep = nullptr,
+              *m_qGeometry = nullptr, *m_defaultAnalyzer = nullptr;
     QDialog *m_comptonOptions = nullptr;
     QLineEdit *m_wideSpectrum = nullptr, *m_hfTable = nullptr, *m_composition = nullptr;
     std::array<QLineEdit *, 5> m_comptonWindows{};
     QDoubleSpinBox *m_highQ = nullptr, *m_coreScale = nullptr, *m_valenceCutoff = nullptr;
-    QCheckBox *m_fitGains = nullptr, *m_loss = nullptr, *m_secondSurface = nullptr;
+    QCheckBox *m_monitorNormalized = nullptr, *m_loss = nullptr, *m_secondSurface = nullptr;
     QDoubleSpinBox *m_analyzer = nullptr, *m_ea = nullptr, *m_eb = nullptr, *m_integralLo = nullptr,
-                   *m_integralHi = nullptr, *m_level = nullptr, *m_level2 = nullptr, *m_tolerance = nullptr;
+                   *m_integralHi = nullptr, *m_level = nullptr, *m_level2 = nullptr;
     QDoubleSpinBox *m_concentrationFloor = nullptr;
     QComboBox *m_mode = nullptr, *m_dataSource = nullptr, *m_spectralStyle = nullptr,
-              *m_backgroundMode = nullptr;
+              *m_backgroundMode = nullptr, *m_crystalChoice = nullptr;
     QSpinBox *m_channel = nullptr, *m_x = nullptr, *m_y = nullptr, *m_z = nullptr, *m_firstZ = nullptr,
-             *m_countZ = nullptr, *m_strideZ = nullptr, *m_iterations = nullptr;
+             *m_countZ = nullptr, *m_strideZ = nullptr;
     QSpinBox *m_offChannel = nullptr, *m_onChannel = nullptr;
     QLabel *m_status = nullptr, *m_mapInfo = nullptr, *m_voxelInfo = nullptr, *m_quality = nullptr;
     QLabel *m_selectedEnergy = nullptr, *m_volumeQuality = nullptr;
@@ -152,9 +156,9 @@ class BondWorkspace : public QWidget {
     QPushButton *m_chooseOutput = nullptr;
     QProgressBar *m_progress = nullptr;
     QPushButton *m_cancel = nullptr, *m_run = nullptr, *m_nextAfterSpatial = nullptr,
-                *m_previous = nullptr, *m_checkInputs = nullptr, *m_confirmCrystals = nullptr, *m_calibrate = nullptr,
+                *m_previous = nullptr, *m_checkInputs = nullptr, *m_calibrate = nullptr,
                 *m_toFigures = nullptr, *m_saveVolume = nullptr,
-                *m_prepareChannels = nullptr, *m_applyProcessing = nullptr, *m_buildSurface = nullptr,
+                *m_applyProcessing = nullptr, *m_buildSurface = nullptr,
                 *m_fitReference = nullptr;
     QWidget *m_configTools = nullptr, *m_viewBar = nullptr, *m_singleEnergy = nullptr,
             *m_dualEnergy = nullptr, *m_integralBounds = nullptr, *m_xControl = nullptr,
@@ -169,7 +173,7 @@ class BondWorkspace : public QWidget {
     QSpinBox *m_referenceZ = nullptr;
     std::array<ScientificPlot *, 3> m_referenceMaps{};
     SpectrumPlot *m_referenceSpectra = nullptr;
-    QTableWidget *m_crystals = nullptr, *m_spatialTable = nullptr, *m_channelTable = nullptr;
+    QTableWidget *m_spatialTable = nullptr, *m_channelTable = nullptr;
     QPlainTextEdit *m_diagnostics = nullptr;
     QPlainTextEdit *m_spatialDiagnostics = nullptr;
     ScientificPlot *m_slice = nullptr;

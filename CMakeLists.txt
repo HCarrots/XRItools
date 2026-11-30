@@ -34,8 +34,8 @@ foreach(preset_file IN LISTS XRI_FOIL_PRESET_FILES)
     configure_file("${preset_file}" "calibration/${preset_name}" COPYONLY)
 endforeach()
 add_library(xri_imaging STATIC src/Imaging.h src/ImagingIO.h src/ImagingIO.cpp src/BondVolume.cpp src/BondVolume.h
-    src/Absorption.h src/Absorption.cpp
     src/BondDirect.cpp src/BondDirect.h src/BondDirectIO.cpp
+    src/Absorption.h src/Absorption.cpp
     src/ImagingConfig.cpp src/ImagingPsf.cpp src/ImagingSolver.cpp src/ImagingFit.cpp src/ImagingStability.cpp src/Imaging.cpp src/Isosurface.cpp src/Isosurface.h)
 target_include_directories(xri_imaging PUBLIC src third_party/eigen3 ${HDF5_INCLUDE_DIRS})
 target_compile_definitions(xri_imaging PUBLIC EIGEN_MPL2_ONLY)
@@ -167,7 +167,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         RENAME io.github.HCarrots.XRItools.png)
     install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools RENAME copyright)
     install(FILES README.md THIRD_PARTY.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools)
-    install(FILES docs/absorption-and-concentration.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/docs)
+    install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/docs)
     install(FILES assets/lucide/LICENSE assets/lucide/LICENSE.feather
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/lucide)
     install(FILES "${XRI_DABAX_DIR}/LICENSE" "${XRI_DABAX_DIR}/xraylib-LICENSE"
@@ -197,7 +198,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     include(CPack)
 else()
     install(TARGETS XRI RUNTIME DESTINATION .)
-    install(FILES docs/absorption-and-concentration.md DESTINATION docs)
+    install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md DESTINATION docs)
     install(FILES ${XRI_FOIL_PRESET_FILES} DESTINATION calibration)
     install(FILES assets/lucide/LICENSE assets/lucide/LICENSE.feather DESTINATION licenses/lucide)
     install(FILES "${XRI_DABAX_DIR}/LICENSE" "${XRI_DABAX_DIR}/xraylib-LICENSE" DESTINATION licenses/dabax)

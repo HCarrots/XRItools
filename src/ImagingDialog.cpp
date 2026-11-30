@@ -809,6 +809,7 @@ void ImagingDialog::refreshOutputDestination() {
 
 QJsonObject ImagingDialog::configuration() const {
     auto c = m_base;
+    c.remove("direct");
     const auto defaults = Imaging::defaults();
     for (auto i = m_fields.begin(); i != m_fields.end(); ++i) {
         if (i.key().startsWith("integration.") && !i.value()->isEnabled()) {
