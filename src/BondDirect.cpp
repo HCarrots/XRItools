@@ -69,6 +69,24 @@ QString BondDirect::units(bool normalized, double reference) {
                       : QStringLiteral("Hz/analyser/voxel");
 }
 
+QJsonObject BondDirect::crystalJson(const CrystalGeometry &crystal, const std::atomic_bool &stop) {
+    QJsonObject out{{"key", crystal.key}, {"label", crystal.label},
+                    {"q_inv_angstrom", crystal.qInvAngstrom}, {"analyzer_kev", crystal.analyzerKev},
+                    {"angle_deg", crystal.angleDeg}, {"row_line", QJsonArray{crystal.rowSlope, crystal.rowIntercept}},
+                    {"column_line", QJsonArray{crystal.columnSlope, crystal.columnIntercept}},
+                    {"mm_per_pixel", crystal.mmPerPixel}, {"fwhm_mm", crystal.fwhmMm},
+                    {"trajectory_rms", crystal.trajectoryRms}};
+    QJsonArray pixels;
+    for (qsizetype i = 0; i < crystal.pixels.size(); ++i) {
+        if (i % 128 == 0)
+            cancel(stop);
+        const auto pixel = crystal.pixels[i];
+        pixels.append(QJsonArray{pixel.x(), pixel.y()});
+    }
+    out["pixels_xy"] = pixels;
+    return out;
+}
+
 void BondDirect::setGrid(DirectSpatial &spatial, const QVector<CrystalGeometry> &crystals) {
     if (crystals.isEmpty())
         fail(message("请至少采用一个通过标定的晶体。"));
@@ -273,6 +291,10 @@ DirectVolume BondImaging::build(const DirectProjections &prepared, const QJsonOb
     volume.diagnostics["background_processing"] = "voxel spectroscopy only";
     volume.diagnostics["config"] = spatial.config;
     volume.diagnostics["source_revision"] = spatial.inputs.sourceRevision;
+    const auto &foil = spatial.inputs.validation.calibration;
+    volume.diagnostics["foil_input"] = QJsonObject{{"x_mm", json(foil.axes[0])},
+                                                    {"incident_energy_kev", json(foil.axes[1])},
+                                                    {"dwell_s", json(foil.dwell)}};
     if (progress)
         progress(message("逐晶体分箱完成"), 100);
     return volume;

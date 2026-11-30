@@ -16,6 +16,10 @@ class ImagingH5 {
     void write(const QString &, const QVector<quint64> &, const double *, bool compressed = true,
                bool float32 = false);
     void writeUInt(const QString &, const QVector<quint64> &, const quint64 *, bool compressed = true);
+    void writeFloatVolume(const QString &, const QVector<quint64> &, const QVector<QVector<float>> &,
+                          const std::atomic_bool &);
+    QVector<float> readFloatVolumeSlice(const QString &, const QVector<quint64> &, qsizetype crystal,
+                                        const std::atomic_bool &) const;
     void writeStrings(const QString &, const QStringList &);
     void writeText(const QString &, const QString &);
     void attributes(const QString &object, const QJsonObject &);

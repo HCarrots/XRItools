@@ -89,6 +89,9 @@ std::shared_ptr<const DirectProjections> prepareCounts(std::shared_ptr<const Dir
                                                        const std::atomic_bool &, Imaging::Progress = {});
 DirectVolume build(const DirectProjections &, const QJsonObject &, const std::atomic_bool &, Imaging::Progress = {});
 DirectVolume run(const QJsonObject &, const std::atomic_bool &, Imaging::Progress = {});
+void saveV2(const QString &, const DirectVolume &, const std::atomic_bool &);
+DirectVolume loadV2(const QString &);
+DirectVolume loadV2(const QString &, const std::atomic_bool &);
 BondVolume loadLegacyV1(const QString &);
 BondReferenceSlice fitReferenceSlice(const BondVolume &, int z, double analyzerKev,
                                      const BondReferenceSpectrum &matrix, const BondReferenceSpectrum &target,

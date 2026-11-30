@@ -959,8 +959,11 @@ QJsonObject Imaging::loadConfig(const QString &file, QString *bondOutputFile) {
     }
     const auto output = object.take("bond_output_file").toString().trimmed();
     object.remove("bond_contrast_output_file"); // Accept configurations saved by older XRI versions.
-    if (bondOutputFile)
+    if (bondOutputFile) {
         *bondOutputFile = output.isEmpty() ? QString{} : QFileInfo(QFileInfo(file).absoluteDir(), output).absoluteFilePath();
+        for (const auto &key : {"reconstruction", "statistics", "absorption", "integration", "tv"})
+            object.remove(key);
+    }
     return config(object, QFileInfo(file).absolutePath());
 }
 ImagingValidation Imaging::validate(const QJsonObject &c, const std::atomic_bool &stop,

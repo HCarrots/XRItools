@@ -209,6 +209,57 @@ void ImagingH5::write(const QString &p, const QVector<quint64> &s, const double 
 void ImagingH5::writeUInt(const QString &p, const QVector<quint64> &s, const quint64 *v, bool compressed) {
     writeData(p, s, v, H5T_STD_U64LE, H5T_NATIVE_ULLONG, compressed);
 }
+void ImagingH5::writeFloatVolume(const QString &path, const QVector<quint64> &shape,
+                                 const QVector<QVector<float>> &values, const std::atomic_bool &stop) {
+    if (shape.size() != 5 || quint64(values.size()) != shape[0])
+        ImageUtil::fail("Invalid direct volume shape");
+    const QVector<hsize_t> dims(shape.cbegin(), shape.cend());
+    const hsize_t tile[] = {1, 1, std::min<hsize_t>(dims[2], 32), std::min<hsize_t>(dims[3], 32),
+                            std::min<hsize_t>(dims[4], 32)};
+    const hsize_t section[] = {1, 1, dims[2], dims[3], dims[4]};
+    const auto voxels = qsizetype(dims[2] * dims[3] * dims[4]);
+    QMutexLocker lock(&HdfFile::ioMutex());
+    Handle space(H5Screate_simple(5, dims.constData(), nullptr), H5Sclose),
+        memory(H5Screate_simple(5, section, nullptr), H5Sclose),
+        links(H5Pcreate(H5P_LINK_CREATE), H5Pclose), props(H5Pcreate(H5P_DATASET_CREATE), H5Pclose);
+    check(H5Pset_create_intermediate_group(links, 1));
+    check(H5Pset_chunk(props, 5, tile));
+    check(H5Pset_shuffle(props));
+    check(H5Pset_deflate(props, 4));
+    Handle dataset(H5Dcreate2(m_file, path.toUtf8().constData(), H5T_IEEE_F32LE, space, links, props, H5P_DEFAULT),
+                   H5Dclose);
+    for (qsizetype a = 0; a < values.size(); ++a) {
+        if (quint64(values[a].size()) != dims[1] * voxels)
+            ImageUtil::fail("Inconsistent direct crystal volume");
+        for (hsize_t e = 0; e < dims[1]; ++e) {
+            ImageUtil::cancel(stop);
+            const hsize_t start[] = {hsize_t(a), e, 0, 0, 0};
+            check(H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, section, nullptr));
+            check(H5Dwrite(dataset, H5T_NATIVE_FLOAT, memory, space, H5P_DEFAULT, values[a].constData() + e * voxels));
+        }
+    }
+}
+QVector<float> ImagingH5::readFloatVolumeSlice(const QString &path, const QVector<quint64> &shape, qsizetype crystal,
+                                                const std::atomic_bool &stop) const {
+    QMutexLocker lock(&HdfFile::ioMutex());
+    Handle dataset(H5Dopen2(m_file, path.toUtf8().constData(), H5P_DEFAULT), H5Dclose),
+        space(H5Dget_space(dataset), H5Sclose), type(H5Dget_type(dataset), H5Tclose);
+    const auto dims = dimensions(space);
+    if (dims.size() != 5 || shape.size() != 5 || !std::equal(dims.cbegin(), dims.cend(), shape.cbegin()) ||
+        crystal < 0 || quint64(crystal) >= dims[0] || H5Tget_class(type) != H5T_FLOAT || H5Tget_size(type) != 4)
+        ImageUtil::fail("Invalid float32 direct volume shape");
+    const hsize_t section[] = {1, 1, dims[2], dims[3], dims[4]};
+    const auto voxels = qsizetype(dims[2] * dims[3] * dims[4]);
+    QVector<float> values(dims[1] * voxels);
+    Handle memory(H5Screate_simple(5, section, nullptr), H5Sclose);
+    for (hsize_t e = 0; e < dims[1]; ++e) {
+        ImageUtil::cancel(stop);
+        const hsize_t start[] = {hsize_t(crystal), e, 0, 0, 0};
+        check(H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, section, nullptr));
+        check(H5Dread(dataset, H5T_NATIVE_FLOAT, memory, space, H5P_DEFAULT, values.data() + e * voxels));
+    }
+    return values;
+}
 void ImagingH5::writeStrings(const QString &p, const QStringList &values) {
     QMutexLocker lock(&HdfFile::ioMutex());
     QVector<QByteArray> utf8;

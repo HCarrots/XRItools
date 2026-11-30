@@ -1,0 +1,263 @@
+#include "BondDirect.h"
+#include "ImagingIO.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QSet>
+#include <QTemporaryDir>
+#include <algorithm>
+#include <cmath>
+
+using namespace ImageUtil;
+namespace {
+const QString root = QStringLiteral("/entry/bond/direct/");
+const QStringList axisNames{"incident_energy_kev", "x_mm", "y_mm", "z_mm"};
+constexpr quint64 storageBytes = 1024ULL * 1024 * 1024;
+
+QString message(const char *source) { return QCoreApplication::translate("BondVolume", source); }
+
+quint64 validateShape(const QVector<quint64> &shape) {
+    if (shape.size() != 5 || !shape[0] || shape[2] > 4096)
+        fail(message("直接分箱结果须为 [晶体, 能量, X, Y, Z]，且 X 不超过 4096 箱。"));
+    quint64 n = shape[0];
+    for (qsizetype i = 1; i < shape.size(); ++i) {
+        if (shape[i] < 2 || n > storageBytes / sizeof(float) / shape[i])
+            fail(message("直接分箱结果尺寸异常或超过内存上限。请减少晶体、扫描范围或 X 箱数。"));
+        n *= shape[i];
+    }
+    const quint64 one = n / shape[0];
+    if (n * sizeof(float) + one * 2 * sizeof(double) > storageBytes)
+        fail(message("直接分箱结果尺寸异常或超过内存上限。请减少晶体、扫描范围或 X 箱数。"));
+    return one;
+}
+
+void checkValues(const QVector<float> &values, quint64 size, const std::atomic_bool &stop) {
+    if (quint64(values.size()) != size)
+        fail(message("晶体计数率尺寸与坐标轴不一致。"));
+    for (qsizetype i = 0; i < values.size(); ++i) {
+        if (i % 128 == 0)
+            cancel(stop);
+        if (!std::isfinite(values[i]) || values[i] < 0.)
+            fail(message("晶体计数率包含负值或非有限值。"));
+    }
+}
+
+void checkAxis(const QVector<double> &v, const std::atomic_bool &stop) {
+    for (qsizetype i = 0; i < v.size(); ++i) {
+        if (i % 128 == 0)
+            cancel(stop);
+        if (!std::isfinite(v[i]) || (i && v[i] <= v[i - 1]))
+            fail(message("坐标轴必须有限且严格递增。"));
+    }
+}
+
+void checkTiming(const DirectVolume &v, const QVector<quint64> &dims, const std::atomic_bool &stop) {
+    const auto cells = dims[1] * dims[3] * dims[4];
+    const auto step = v.diagnostics["x_bin_mm"].toDouble();
+    const auto reference = v.diagnostics["I0_ref"].toDouble();
+    const auto median = v.diagnostics["resolution_fwhm_mm_median"].toDouble();
+    const auto maximum = v.diagnostics["resolution_fwhm_mm_max"].toDouble();
+    if (quint64(v.dwell.size()) != cells || quint64(v.dose.size()) != cells ||
+        quint64(v.channelCovered.size()) != dims[1] || !(step > 0. && std::isfinite(step)) ||
+        !(reference > 0. && std::isfinite(reference)) || !(median > 0. && std::isfinite(median)) ||
+        !(maximum >= median && std::isfinite(maximum)) || !v.diagnostics["monitor_normalized"].isBool() ||
+        v.diagnostics["units"].toString().isEmpty())
+        fail(message("直接分箱结果的采集时间、X 间距或分辨率元数据无效。"));
+    for (qsizetype i = 0; i < v.dwell.size(); ++i) {
+        if (i % 128 == 0)
+            cancel(stop);
+        const bool covered = v.channelCovered[i / qsizetype(dims[3] * dims[4])];
+        if (!std::isfinite(v.dwell[i]) || !std::isfinite(v.dose[i]) || v.dwell[i] < 0. || v.dose[i] < 0. ||
+            (covered && (v.dwell[i] == 0. || v.dose[i] == 0.)))
+            fail(message("该能量点缺少有效采集时间。"));
+    }
+}
+
+CrystalGeometry decodeCrystal(const QJsonObject &o, const std::atomic_bool &stop) {
+    auto number = [&](const char *name) { return o[name].toDouble(std::numeric_limits<double>::quiet_NaN()); };
+    const auto row = o["row_line"].toArray(), column = o["column_line"].toArray();
+    CrystalGeometry crystal{o["key"].toString(), o["label"].toString(), number("q_inv_angstrom"),
+                            number("analyzer_kev"), number("angle_deg"), row[0].toDouble(NAN), row[1].toDouble(NAN),
+                            column[0].toDouble(NAN), column[1].toDouble(NAN), number("mm_per_pixel"),
+                            number("fwhm_mm"), number("trajectory_rms"), {}};
+    const auto speed = std::hypot(crystal.rowSlope, crystal.columnSlope);
+    if (crystal.key.isEmpty() || crystal.key.contains('/') || crystal.label.isEmpty() ||
+        !(crystal.analyzerKev > 0. && std::isfinite(crystal.analyzerKev)) ||
+        !(crystal.mmPerPixel > 0. && std::isfinite(crystal.mmPerPixel)) ||
+        !(crystal.fwhmMm > 0. && std::isfinite(crystal.fwhmMm)) ||
+        !(crystal.trajectoryRms >= 0. && std::isfinite(crystal.trajectoryRms)) ||
+        !(speed > 0. && std::isfinite(speed)) || !std::isfinite(crystal.rowIntercept) ||
+        !std::isfinite(crystal.columnIntercept) ||
+        (!o["q_inv_angstrom"].isNull() && !(crystal.qInvAngstrom >= 0. && std::isfinite(crystal.qInvAngstrom))) ||
+        (!o["angle_deg"].isNull() && !(crystal.angleDeg >= 0. && crystal.angleDeg <= 180.)))
+        fail(message("直接分箱结果的晶体几何无效。"));
+    const auto pixels = o["pixels_xy"].toArray();
+    if (pixels.isEmpty())
+        fail(message("直接分箱结果的晶体 ROI 无效。"));
+    for (qsizetype i = 0; i < pixels.size(); ++i) {
+        if (i % 128 == 0)
+            cancel(stop);
+        const auto pair = pixels[i].toArray();
+        const auto x = pair[0].toInt(-1), y = pair[1].toInt(-1);
+        if (pair.size() != 2 || x < 0 || x >= 4096 || y < 0 || y >= 4096)
+            fail(message("直接分箱结果的晶体 ROI 无效。"));
+        crystal.pixels.append({x, y});
+    }
+    return crystal;
+}
+
+void intermediate(const QString &directory, const DirectVolume &v) {
+    const auto foil = v.diagnostics["foil_input"].toObject();
+    if (foil.isEmpty())
+        return;
+    if (!QDir().mkpath(directory))
+        fail(message("无法建立直接分箱中间文件目录。"));
+    auto axis = [](const QJsonValue &value) {
+        QVector<double> result;
+        for (const auto &n : value.toArray())
+            result.append(n.toDouble());
+        return result;
+    };
+    auto write = [](ImagingH5 &f, const QString &name, const QVector<double> &data) {
+        f.write(name, {quint64(data.size())}, data.constData(), false);
+    };
+    ImagingH5 calibration(QDir(directory).filePath("calibration.h5"), true);
+    const auto x = axis(foil["x_mm"]), e = axis(foil["incident_energy_kev"]), dwell = axis(foil["dwell_s"]);
+    if (dwell.size() != x.size() * e.size())
+        fail(message("薄膜标定的采集时间尺寸无效。"));
+    write(calibration, "x_mm", x);
+    write(calibration, "incident_energy_kev", e);
+    calibration.write("dwell", {quint64(x.size()), quint64(e.size())}, dwell.constData());
+    calibration.attributes("dwell", {{"units", "s"}, {"axis_order", "X,E"}});
+    ImagingH5 sample(QDir(directory).filePath("tomography_inputs.h5"), true);
+    const QVector<quint64> cells{quint64(v.axes[0].size()), quint64(v.axes[2].size()), quint64(v.axes[3].size())};
+    sample.write("dwell", cells, v.dwell.constData());
+    sample.write("dose", cells, v.dose.constData());
+    sample.attributes("dwell", {{"units", "s"}, {"axis_order", "E,Y,Z"}});
+    sample.attributes("dose", {{"axis_order", "E,Y,Z"}, {"definition", "sum(exposure_s * I0)"}});
+}
+}
+
+void BondImaging::saveV2(const QString &path, const DirectVolume &v, const std::atomic_bool &stop) {
+    cancel(stop);
+    QVector<quint64> dims{quint64(v.crystals.size())};
+    for (const auto &axis : v.axes) {
+        checkAxis(axis, stop);
+        dims.append(quint64(axis.size()));
+    }
+    const quint64 one = validateShape(dims);
+    checkTiming(v, dims, stop);
+    if (v.crystals.size() != v.rate.size())
+        fail(message("直接分箱结果的晶体几何无效。"));
+    for (const auto &rate : v.rate)
+        checkValues(rate, one, stop);
+    const QFileInfo target(path);
+    const auto inputs = target.dir().filePath(target.completeBaseName() + "_inputs");
+    const bool withInputs = v.diagnostics.contains("foil_input");
+    if (target.exists() || (withInputs && QFileInfo::exists(inputs)))
+        fail(message("结果或中间文件已存在，请选择新文件名。"));
+    QTemporaryDir stage(target.dir().filePath(".xri-direct-XXXXXX"));
+    if (!stage.isValid())
+        fail(message("无法在输出目录建立临时文件。"));
+    const auto staged = stage.filePath("volume.h5");
+    const auto stagedInputs = stage.filePath("inputs");
+    {
+        ImagingH5 hd(staged, true);
+        hd.writeFloatVolume(root + "rate", dims, v.rate, stop);
+        for (qsizetype i = 0; i < axisNames.size(); ++i)
+            hd.write(root + axisNames[i], {dims[i + 1]}, v.axes[i].constData(), false);
+        const QVector<quint64> cells{dims[1], dims[3], dims[4]};
+        hd.write(root + "dwell", cells, v.dwell.constData());
+        hd.write(root + "dose", cells, v.dose.constData());
+        QVector<quint64> covered;
+        for (auto value : v.channelCovered)
+            covered.append(value ? 1 : 0);
+        hd.writeUInt(root + "channel_covered", {dims[1]}, covered.constData(), false);
+        QJsonArray crystals;
+        for (const auto &crystal : v.crystals) {
+            cancel(stop);
+            crystals.append(BondDirect::crystalJson(crystal, stop));
+        }
+        auto diagnostics = v.diagnostics;
+        diagnostics["schema"] = "XRI.bond.v2";
+        diagnostics["mode"] = "direct";
+        hd.writeText(root + "crystal_json", QString::fromUtf8(QJsonDocument(
+            QJsonObject{{"crystals", crystals}, {"diagnostics", diagnostics}}).toJson(QJsonDocument::Compact)));
+        QJsonObject attributes{{"schema", "XRI.bond.v2"}, {"mode", "direct"}, {"axis_order", "A,E,X,Y,Z"}};
+        for (const auto &key : {"units", "x_bin_mm", "monitor_normalized", "I0_ref",
+                                "resolution_fwhm_mm_median", "resolution_fwhm_mm_max"})
+            attributes[key] = diagnostics[key];
+        hd.attributes(root.chopped(1), attributes);
+        hd.attributes(root + "rate", attributes);
+        hd.attributes(root + "dwell", {{"units", "s"}, {"axis_order", "E,Y,Z"}});
+        hd.attributes(root + "dose", {{"axis_order", "E,Y,Z"}, {"definition", "sum(exposure_s * I0)"}});
+    }
+    if (withInputs)
+        intermediate(stagedInputs, v);
+    cancel(stop);
+    if (withInputs && !QDir().rename(stagedInputs, inputs))
+        fail(message("无法提交直接分箱中间文件。"));
+    if (!QFile::rename(staged, target.absoluteFilePath())) {
+        if (withInputs)
+            QDir().rename(inputs, stagedInputs);
+        fail(message("无法提交四维结果文件。"));
+    }
+}
+
+DirectVolume BondImaging::loadV2(const QString &path) {
+    const std::atomic_bool stop{false};
+    return loadV2(path, stop);
+}
+
+DirectVolume BondImaging::loadV2(const QString &path, const std::atomic_bool &stop) {
+    cancel(stop);
+    const auto node = HdfFile::inspect(path, root + "rate");
+    const auto &dims = node.dims;
+    const quint64 one = validateShape(dims);
+    ImagingH5 hd(path);
+    DirectVolume v;
+    auto readExpected = [&](const QString &name, const QVector<quint64> &expected, const char *error) {
+        const auto dataset = root + name;
+        if (HdfFile::inspect(path, dataset).dims != expected)
+            fail(message(error));
+        return hd.read(dataset);
+    };
+    for (qsizetype i = 0; i < axisNames.size(); ++i) {
+        auto axis = readExpected(axisNames[i], {dims[i + 1]}, "直接分箱结果的坐标尺寸无效。");
+        checkAxis(axis, stop);
+        v.axes.append(std::move(axis));
+    }
+    const QVector<quint64> cells{dims[1], dims[3], dims[4]};
+    v.dwell = readExpected("dwell", cells, "直接分箱结果的采集时间尺寸无效。");
+    v.dose = readExpected("dose", cells, "直接分箱结果的剂量尺寸无效。");
+    const auto covered = readExpected("channel_covered", {dims[1]}, "直接分箱结果的能量覆盖尺寸无效。");
+    for (qsizetype i = 0; i < covered.size(); ++i) {
+        if (i % 128 == 0)
+            cancel(stop);
+        if (covered[i] != 0 && covered[i] != 1)
+            fail(message("直接分箱结果的能量覆盖标记无效。"));
+        v.channelCovered.append(covered[i] == 1);
+    }
+    const auto metadata = QJsonDocument::fromJson(hd.text(root + "crystal_json").toUtf8()).object();
+    v.diagnostics = metadata["diagnostics"].toObject();
+    const auto crystals = metadata["crystals"].toArray();
+    if (v.diagnostics["schema"] != "XRI.bond.v2" || v.diagnostics["mode"] != "direct" ||
+        quint64(crystals.size()) != dims[0])
+        fail(message("无法识别四维结果版本。"));
+    checkTiming(v, dims, stop);
+    QSet<QString> keys;
+    for (qsizetype i = 0; i < crystals.size(); ++i) {
+        cancel(stop);
+        auto crystal = decodeCrystal(crystals[i].toObject(), stop);
+        if (keys.contains(crystal.key))
+            fail(message("直接分箱结果的晶体编号重复。"));
+        keys.insert(crystal.key);
+        v.crystals.append(std::move(crystal));
+        auto values = hd.readFloatVolumeSlice(root + "rate", dims, i, stop);
+        checkValues(values, one, stop);
+        v.rate.append(std::move(values));
+    }
+    return v;
+}

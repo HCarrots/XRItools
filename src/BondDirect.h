@@ -23,4 +23,5 @@ QJsonObject sourceRevision(const QJsonObject &);
 void checkSources(const DirectSpatial &);
 void setGrid(DirectSpatial &, const QVector<CrystalGeometry> &);
 QString units(bool monitorNormalized, double reference);
+QJsonObject crystalJson(const CrystalGeometry &, const std::atomic_bool &);
 }

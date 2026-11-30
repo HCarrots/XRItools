@@ -30,6 +30,20 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     std::atomic_bool stop{false};
     try {
+        if (argc == 4 && QString::fromLocal8Bit(argv[1]) == "--bond-reference") {
+            QString ignoredOutput;
+            auto config = Imaging::loadConfig(QString::fromLocal8Bit(argv[2]), &ignoredOutput);
+            auto result = BondImaging::run(config, stop, [](const QString &text, int progress) {
+                std::cout << progress << " " << text.toUtf8().constData() << std::endl;
+            });
+            const auto path = QString::fromLocal8Bit(argv[3]);
+            BondImaging::saveV2(path, result, stop);
+            auto reopened = BondImaging::loadV2(path);
+            expect(reopened.axes == result.axes && reopened.rate == result.rate,
+                   "direct four-dimensional result round-trips");
+            std::cout << QJsonDocument(reopened.diagnostics).toJson().constData();
+            return failures ? 1 : 0;
+        }
         if (argc == 3) {
             auto command = QString::fromLocal8Bit(argv[1]), path = QString::fromLocal8Bit(argv[2]);
             if (command == "--validate-boundaries") {
@@ -396,6 +410,16 @@ int main(int argc, char **argv) {
                     std::memcmp(one.rate[i].constData(), four.rate[i].constData(),
                                 one.rate[i].size() * sizeof(float)) == 0;
             expect(identical, "direct rate bits are independent of one or four available Qt threads");
+            const auto outputPath = tmp.filePath("direct.h5");
+            BondImaging::saveV2(outputPath, direct, stop);
+            const auto reopened = BondImaging::loadV2(outputPath);
+            expect(reopened.rate == direct.rate && reopened.axes == direct.axes &&
+                       reopened.dose == direct.dose && reopened.dwell == direct.dwell &&
+                       reopened.select(1).intensity == direct.select(1).intensity &&
+                       QFileInfo::exists(tmp.filePath("direct_inputs/tomography_inputs.h5")) &&
+                       QFileInfo::exists(tmp.filePath("direct_inputs/calibration.h5")) &&
+                       throws([&] { BondImaging::saveV2(outputPath, direct, stop); }),
+                   "v2 round-trip preserves float32 values and sample/foil dwell without overwriting");
             auto normalized = canonical;
             auto settings = normalized["direct"].toObject();
             settings["monitor_normalized"] = true;
