@@ -1,5 +1,7 @@
 #pragma once
 #include "BondVolume.h"
+#include <QMap>
+#include <cmath>
 
 struct DirectSpatial {
     BondInputs inputs;
@@ -7,6 +9,7 @@ struct DirectSpatial {
     QVector<CrystalGeometry> crystals;
     QVector<double> x;
     quint64 rateBytes = 0;
+    double firstXBin = 0.;
 };
 
 struct DirectProjections {
@@ -21,7 +24,16 @@ namespace BondDirect {
 QJsonObject configuration(QJsonObject, const QString &directory);
 QJsonObject sourceRevision(const QJsonObject &);
 void checkSources(const DirectSpatial &);
-void setGrid(DirectSpatial &, const QVector<CrystalGeometry> &);
+struct Optics {
+    double q = NAN, energy = NAN, angle = NAN, fwhm = NAN, row = NAN, column = NAN;
+};
+QMap<QString, Optics> opticsTable(const QString &path, const std::atomic_bool &);
+Optics crystalOptics(const QMap<QString, Optics> &, const QJsonObject &direct, const QString &key);
+double analyticSpeed(double angleDeg, double magnification, double pitch);
+void resolveAnalyticSlopes(CrystalGeometry &, double speed, double angleDeg);
+void setAnchors(QVector<CrystalGeometry> &, const DirectSpatial &, const std::atomic_bool &,
+                const Imaging::Progress &);
+void setGrid(DirectSpatial &, const QVector<CrystalGeometry> &, const std::atomic_bool & = std::atomic_bool{false});
 QString units(bool monitorNormalized, double reference);
 QJsonObject crystalJson(const CrystalGeometry &, const std::atomic_bool &);
 }

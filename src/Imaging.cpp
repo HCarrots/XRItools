@@ -18,7 +18,6 @@
 #include <QPainterPath>
 #include <QSaveFile>
 #include <QTemporaryDir>
-#include <QTextStream>
 #include <QtEndian>
 #include <algorithm>
 #include <cstring>
@@ -1404,66 +1403,94 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
     model->config = BondDirect::configuration(settings, QDir::currentPath());
     const auto current = BondDirect::sourceRevision(model->config);
     auto scan = current, previous = inputs.sourceRevision;
-    scan.remove("q_geometry");
-    previous.remove("q_geometry");
-    if (scan != previous || model->config["acquisition"] != inputs.config["acquisition"] ||
+    scan.remove("geometry_table");
+    previous.remove("geometry_table");
+    const auto direct = model->config["direct"].toObject();
+    const auto source = direct["geometry_source"].toString();
+    const bool reference = source == "reference";
+    if (reference != (inputs.config["direct"].toObject()["geometry_source"] == "reference") ||
+        scan != previous || model->config["acquisition"] != inputs.config["acquisition"] ||
         model->config["scan_loops"] != inputs.config["scan_loops"] || model->config["roi"] != inputs.config["roi"])
         fail(QCoreApplication::translate("BondVolume", "扫描或 ROI 已变化，请先重新校验数据。"));
     model->inputs.sourceRevision = current;
 
-    const auto direct = model->config["direct"].toObject();
-    QMap<QString, std::array<double, 3>> geometry;
-    const auto table = direct["q_geometry"].toString();
-    if (!table.isEmpty()) {
-        QFile file(table);
-        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-            fail(QCoreApplication::translate("BondVolume", "无法打开晶体几何 TSV：%1。").arg(table));
-        QTextStream stream(&file);
-        while (!stream.atEnd()) {
-            cancel(stop);
-            const auto line = stream.readLine().trimmed();
-            if (line.isEmpty() || line.startsWith('#'))
-                continue;
-            const auto fields = line.split('	');
-            if (fields == QStringList{"key", "q_inv_angstrom", "analyzer_kev", "angle_deg"})
-                continue;
-            bool qOk = false, energyOk = false, angleOk = false;
-            const double q = fields.value(1).trimmed().toDouble(&qOk);
-            const double energy = fields.value(2).trimmed().toDouble(&energyOk);
-            const double angle = fields.value(3).trimmed().toDouble(&angleOk);
-            const auto key = fields.value(0).trimmed();
-            if (fields.size() != 4 || key.isEmpty() || geometry.contains(key) || !qOk || !energyOk || !angleOk ||
-                !(q >= 0. && std::isfinite(q) && energy > 0. && std::isfinite(energy) && angle >= 0. && angle <= 180.))
-                fail(QCoreApplication::translate("BondVolume", "晶体几何 TSV 行无效或编号重复：%1。").arg(line));
-            geometry.insert(key, {q, energy, angle});
-        }
-    }
+    const auto optics = BondDirect::opticsTable(direct["geometry_table"].toString(), stop);
+    const auto analytic = direct["analytic"].toObject();
+    const auto pitch = model->config["acquisition"].toObject()["detector_pixel_pitch_mm"].toDouble();
     const auto &validation = model->inputs.validation;
-    auto foil = prepareFoil(model->config, validation, {}, stop, progress,
-                            Imaging::energyWeights(validation.calibration.axes[1]), true);
-    const auto fits = foil.cache["status"] == "uncached"
-                          ? fitFoilModels(model->config, foil.selected, validation.calibration.axes[0], stop, progress)
-                          : std::move(foil.models);
+    model->diagnostics = {{"input_validation", validation.report}, {"geometry_source", source},
+                          {"x_coordinate", reference ? "absolute" : "relative"},
+                          {"anchor", reference ? QJsonValue("reference_intercept") : analytic["anchor"]}};
+    if (!reference)
+        model->diagnostics["x_origin_mm"] = analytic["x_origin_mm"];
+    if (source == "analytic") {
+        model->diagnostics["magnification"] = analytic["magnification"];
+        model->diagnostics["trajectory_angle_deg"] = analytic["trajectory_angle_deg"];
+    }
+
+    FoilModels fits;
+    if (reference) {
+        auto foil = prepareFoil(model->config, validation, {}, stop, progress,
+                                Imaging::energyWeights(validation.calibration.axes[1]), true);
+        fits = foil.cache["status"] == "uncached"
+                   ? fitFoilModels(model->config, foil.selected, validation.calibration.axes[0], stop, progress)
+                   : std::move(foil.models);
+        model->diagnostics["geometry_rejected"] = fits.rejected;
+        model->diagnostics["foil_calibration_cache"] = foil.cache;
+    }
     QVector<CrystalGeometry> crystals;
     for (const auto &roi : validation.rois) {
         cancel(stop);
-        if (roi.excluded || !fits.models.contains(roi.key))
+        if (roi.excluded || (reference && !fits.models.contains(roi.key)))
             continue;
-        const auto &fit = fits.models[roi.key];
-        if (!(fit.sampleMmPerPixel > 0. && std::isfinite(fit.sampleMmPerPixel) && fit.fwhmMm > 0. &&
-              std::isfinite(fit.fwhmMm) && fit.trajectoryRms >= 0. && std::isfinite(fit.trajectoryRms)))
-            fail(QCoreApplication::translate("BondVolume", "晶体 %1 的薄膜轨迹无效。").arg(roi.key));
-        const double missing = std::numeric_limits<double>::quiet_NaN();
-        const auto optics = geometry.value(roi.key, {missing, direct["analyzer_kev"].toDouble(missing), missing});
-        if (!(optics[1] > 0. && std::isfinite(optics[1])))
-            fail(QCoreApplication::translate("BondVolume", "晶体 %1 缺少分析器能量。请补充几何 TSV 或设置全局分析器能量。").arg(roi.key));
-        crystals.append({roi.key, roi.label, optics[0], optics[1], optics[2], fit.rowSlope, fit.rowIntercept,
-                         fit.columnSlope, fit.columnIntercept, fit.sampleMmPerPixel, fit.fwhmMm,
-                         fit.trajectoryRms, roi.pixels});
+        const auto values = BondDirect::crystalOptics(optics, direct, roi.key);
+        CrystalGeometry crystal;
+        crystal.key = roi.key;
+        crystal.label = roi.label;
+        crystal.qInvAngstrom = values.q;
+        crystal.analyzerKev = values.energy;
+        crystal.angleDeg = values.angle;
+        crystal.pixels = roi.pixels;
+        if (source != "table" && (std::isfinite(values.row) || std::isfinite(values.column)))
+            fail(QCoreApplication::translate("BondVolume", "晶体 %1 的显式斜率只能用于参数表模式。").arg(roi.key));
+        if (reference) {
+            const auto &fit = fits.models[roi.key];
+            crystal.rowSlope = fit.rowSlope;
+            crystal.columnSlope = fit.columnSlope;
+            crystal.rowIntercept = fit.rowIntercept;
+            crystal.columnIntercept = fit.columnIntercept;
+            crystal.mmPerPixel = fit.sampleMmPerPixel;
+            crystal.fwhmMm = fit.fwhmMm;
+            crystal.trajectoryRms = fit.trajectoryRms;
+            if (!(crystal.mmPerPixel > 0. && std::isfinite(crystal.mmPerPixel) &&
+                  crystal.fwhmMm > 0. && std::isfinite(crystal.fwhmMm) &&
+                  crystal.trajectoryRms >= 0. && std::isfinite(crystal.trajectoryRms)))
+                fail(QCoreApplication::translate("BondVolume", "晶体 %1 的薄膜轨迹无效。").arg(roi.key));
+        } else {
+            if (source == "analytic") {
+                if (!std::isfinite(values.angle))
+                    fail(QCoreApplication::translate("BondVolume", "晶体 %1 缺少散射角。请提供 2θ，或提供 q 与分析器能量。")
+                             .arg(roi.key));
+                const double speed = BondDirect::analyticSpeed(values.angle, analytic["magnification"].toDouble(), pitch);
+                BondDirect::resolveAnalyticSlopes(crystal, speed, analytic["trajectory_angle_deg"].toDouble());
+            } else {
+                crystal.rowSlope = values.row;
+                crystal.columnSlope = values.column;
+            }
+            const double speed = std::hypot(crystal.rowSlope, crystal.columnSlope);
+            if (!(speed > 0. && std::isfinite(speed) && std::isfinite(1. / speed)))
+                fail(QCoreApplication::translate("BondVolume", "晶体 %1 的位移斜率无效。请检查散射角或参数表斜率。").arg(roi.key));
+            crystal.mmPerPixel = 1. / speed;
+            crystal.fwhmMm = values.fwhm / speed;
+            if (std::isfinite(values.fwhm) && !(crystal.fwhmMm > 0. && std::isfinite(crystal.fwhmMm)))
+                fail(QCoreApplication::translate("BondVolume", "晶体 %1 的空间 FWHM 超出有效范围。").arg(roi.key));
+            crystal.trajectoryRms = NAN;
+        }
+        crystals.append(std::move(crystal));
     }
-    model->diagnostics = {{"input_validation", validation.report}, {"geometry_rejected", fits.rejected},
-                          {"foil_calibration_cache", foil.cache}};
-    BondDirect::setGrid(*model, crystals);
+    if (!reference)
+        BondDirect::setAnchors(crystals, *model, stop, progress);
+    BondDirect::setGrid(*model, crystals, stop);
     BondDirect::checkSources(*model);
     if (progress)
         progress(QCoreApplication::translate("BondVolume", "晶体几何标定完成"), 100);
@@ -1471,6 +1498,8 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
 }
 
 ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &stop, Progress progress) {
+    if (supplied["input"].toObject()["calibration_nxs"].toString().trimmed().isEmpty())
+        fail(QCoreApplication::translate("ImagingConfig", "三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。"));
     auto c = config(supplied, QDir::currentPath());
     if (progress)
         progress(QCoreApplication::translate("Imaging", "校验扫描计划、坐标、I0 与 ROI"), 0);

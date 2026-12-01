@@ -259,7 +259,7 @@ int main(int argc, char **argv) {
             expect(QFile::copy(input["sample_nxs"].toString(), secondSample), "prepare another sample for cached foil");
             input["sample_nxs"] = secondSample;
             config["input"] = input;
-            config["direct"] = QJsonObject{{"analyzer_kev", 1.}};
+            config["direct"] = QJsonObject{{"geometry_source", "reference"}, {"analyzer_kev", 1.}};
             const auto bond = BondImaging::prepareGeometry(*BondImaging::prepareInputs(config, stop), config, stop);
             const auto reuse = bond->diagnostics["foil_calibration_cache"].toObject();
             config.remove("direct");
@@ -276,7 +276,7 @@ int main(int argc, char **argv) {
             expect(QFile::copy(input["calibration_nxs"].toString(), secondFoil), "prepare a new foil source");
             input["calibration_nxs"] = secondFoil;
             config["input"] = input;
-            config["direct"] = QJsonObject{{"analyzer_kev", 1.}};
+            config["direct"] = QJsonObject{{"geometry_source", "reference"}, {"analyzer_kev", 1.}};
             const auto updated = BondImaging::prepareGeometry(*BondImaging::prepareInputs(config, stop), config, stop);
             const auto rebuilt = updated->diagnostics["foil_calibration_cache"].toObject();
             expect(rebuilt["status"] == "created" && rebuilt["directory"] != initial["directory"],
@@ -363,20 +363,105 @@ int main(int argc, char **argv) {
         }
         {
             QTemporaryDir tmp;
+            const auto tablePath = tmp.filePath("analytic.tsv");
+            QFile table(tablePath);
+            expect(table.open(QIODevice::WriteOnly) &&
+                       table.write("key\tq_inv_angstrom\ttwo_theta_deg\tanalyzer_kev\n"
+                                   "1_test\t3\t\t12\n") > 0,
+                   "write analytic geometry TSV");
+            table.close();
+            auto config = ImagingFixture::create(tmp.filePath("analytic"));
+            auto input = config["input"].toObject();
+            expect(QFile::remove(input["calibration_nxs"].toString()), "remove the synthetic foil");
+            input["calibration_nxs"] = "";
+            config["input"] = input;
+            auto acq = config["acquisition"].toObject();
+            acq["calibration_exposure_s"] = QJsonValue{};
+            config["acquisition"] = acq;
+            config["direct"] = QJsonObject{{"geometry_table", tablePath}, {"monitor_normalized", false},
+                                          {"analytic", QJsonObject{{"magnification", 1.2}}}};
+            const auto inputs = BondImaging::prepareInputs(config, stop);
+            const auto geometry = BondImaging::prepareGeometry(*inputs, config, stop);
+            const auto &crystal = geometry->crystals.first();
+            const double k = 12. / 1.97327;
+            const double cosine = 1. - 9. / (2. * k * k);
+            const double speed = 1.2 * std::sqrt(1. - cosine * cosine) / .055;
+            expect(std::abs(crystal.rowSlope - speed) < 1e-12 && crystal.columnSlope == 0. &&
+                       std::abs(crystal.mmPerPixel - 1. / speed) < 1e-12,
+                   "analytic_speed_formula");
+            const auto direct = BondImaging::run(config, stop);
+            const auto selected = direct.select(0);
+            const auto corrected = BondImaging::process(selected, selected.axes[0], {}, stop);
+            const auto resultPath = tmp.filePath("relative.h5");
+            BondImaging::saveV2(resultPath, direct, stop);
+            const auto loaded = BondImaging::loadV2(resultPath);
+            expect(geometry->config["direct"].toObject()["geometry_source"] == "analytic" &&
+                       std::abs(crystal.rowIntercept - 23.) < 1e-12 &&
+                       std::abs(crystal.columnIntercept - 9.) < 1e-12 &&
+                       geometry->inputs.validation.calibration.axes.isEmpty() && !geometry->inputs.sourceRevision.contains("calibration_nxs") &&
+                       geometry->inputs.validation.calibration.imageSize == geometry->inputs.validation.sample.imageSize &&
+                       !corrected.isEmpty() && corrected == selected.intensity && loaded.rate == direct.rate &&
+                       std::isnan(loaded.crystals.first().fwhmMm) && loaded.diagnostics["geometry_source"] == "analytic" &&
+                       QFileInfo::exists(tmp.filePath("relative_inputs/tomography_inputs.h5")) &&
+                       !QFileInfo::exists(tmp.filePath("relative_inputs/calibration.h5")),
+                   "analytic_no_calibration");
+            expect(throws([&] { Imaging::run(config, stop); }) && throws([&] { Imaging::validate(config, stop); }),
+                   "3D still requires a foil scan with a direct config present");
+            auto signedConfig = config;
+            signedConfig["grid"] = QJsonObject{{"x_step_mm", .125}};
+            auto signedSettings = QJsonObject{{"geometry_source", "analytic"}, {"analyzer_kev", 12.},
+                                               {"q_inv_angstrom", std::sqrt(2.) * k}, {"monitor_normalized", false}};
+            auto anchor = QJsonObject{{"magnification", .55}, {"anchor", "explicit"},
+                                      {"row_at_x0", 3.}, {"col_at_x0", 9.}, {"x_origin_mm", 1.}};
+            signedSettings["analytic"] = anchor;
+            signedConfig["direct"] = signedSettings;
+            const auto forward = BondImaging::run(signedConfig, stop);
+            anchor["trajectory_angle_deg"] = 180.;
+            signedSettings["analytic"] = anchor;
+            signedConfig["direct"] = signedSettings;
+            const auto backward = BondImaging::run(signedConfig, stop);
+            const auto &x = forward.axes[1];
+            const auto &mirror = backward.axes[1];
+            const auto nx = x.size();
+            bool mirrored = nx == mirror.size();
+            float maximum = -1.f;
+            double peak = NAN;
+            for (qsizetype j = 0; mirrored && j < nx; ++j) {
+                mirrored = std::abs(x[j] + mirror[nx - j - 1] - 2.) < 1e-12;
+                const auto a = forward.rate.first()[forward.voxel(j, 0, 0)];
+                if (a > maximum) {
+                    maximum = a;
+                    peak = x[j];
+                }
+                for (int e = 0; e < 2; ++e)
+                    for (int y = 0; y < 2; ++y)
+                        for (int z = 0; z < 2; ++z)
+                            mirrored &= std::abs(forward.rate.first()[e * forward.voxelCount() + forward.voxel(j, y, z)] -
+                                                 backward.rate.first()[e * backward.voxelCount() +
+                                                                       backward.voxel(nx - j - 1, y, z)]) <= 1e-5f;
+            }
+            expect(mirrored && peak == 3. && forward.crystals.first().rowSlope > 0. &&
+                       backward.crystals.first().rowSlope < 0. && backward.crystals.first().columnSlope == 0.,
+                   "sign_convention");
+        }
+        {
+            QTemporaryDir tmp;
             auto canonical = ImagingFixture::create(tmp.filePath("canonical"), false, false, false, false, false,
                                                     true, 2, {1., 2.}, true);
             const auto tablePath = tmp.filePath("geometry.tsv");
             QFile table(tablePath);
             expect(table.open(QIODevice::WriteOnly) &&
                        table.write("key\tq_inv_angstrom\tanalyzer_kev\tangle_deg\n"
-                                   "1_test\t4\t1\t30\n2_second\t6\t2\t45\n") > 0,
+                                   "1_test\t\t1\t30\n2_second\t\t2\t45\n") > 0,
                    "write two-crystal elastic geometry");
             table.close();
-            canonical["direct"] = QJsonObject{{"q_geometry", tablePath}, {"monitor_normalized", false}};
+            canonical["direct"] = QJsonObject{{"q_geometry", tablePath}, {"geometry_source", "reference"},
+                                              {"monitor_normalized", false}};
             const auto direct = BondImaging::run(canonical, stop);
             const auto v = direct.select(0);
             expect(direct.rate.size() == 2 && v.converged == QVector<bool>{true, true} &&
-                       v.voxelCount() == 21 * 2 * 2 && direct.dwell == QVector<double>(8, .5),
+                       v.voxelCount() > 21 * 2 * 2 && direct.diagnostics["x_outside_reference"].toBool() &&
+                       direct.dwell == QVector<double>(8, .5),
                    "direct IXS keeps two crystals and records per-cell dwell");
             const auto raw = direct.diagnostics["raw_counts_by_crystal"].toArray();
             const auto dropped = direct.diagnostics["out_of_range_counts_by_crystal"].toArray();
@@ -432,7 +517,7 @@ int main(int argc, char **argv) {
             noAnalyzer.remove("direct");
             expect(throws([&] { BondImaging::run(noAnalyzer, stop); }), "missing per-crystal and global analyzer fails");
             QFile incomplete(tmp.filePath("incomplete.tsv"));
-            expect(incomplete.open(QIODevice::WriteOnly) && incomplete.write("1_test\t4\t1\t30\n") > 0,
+            expect(incomplete.open(QIODevice::WriteOnly) && incomplete.write("1_test\t\t1\t30\n") > 0,
                    "write a geometry table missing the second crystal");
             incomplete.close();
             auto missingCrystal = canonical;
@@ -880,7 +965,7 @@ int main(int argc, char **argv) {
             auto output = masked["output"].toObject();
             output["save_diagnostics"] = true;
             masked["output"] = output;
-            masked["direct"] = QJsonObject{{"analyzer_kev", 1.}};
+            masked["direct"] = QJsonObject{{"geometry_source", "reference"}, {"analyzer_kev", 1.}};
             const auto maskVolume = BondImaging::run(masked, stop);
             expect(maskVolume.crystals.size() == 1 && maskVolume.crystals.first().key == "0_VB-A1" &&
                        maskVolume.crystals.first().pixels.size() == mask.size(),

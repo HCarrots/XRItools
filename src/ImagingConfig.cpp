@@ -756,14 +756,35 @@ QJsonObject Imaging::defaults() {
                            {"tolerance", 1e-6}}},
         {"runtime", QJsonObject{{"chunk_frames", 16}, {"output_dir", QJsonValue()}}},
         {"direct", QJsonObject{{"splat", "triangle"}, {"monitor_normalized", true},
-                               {"analyzer_kev", QJsonValue()}, {"q_geometry", ""}, {"store_crystals", "all"}}},
+                               {"analyzer_kev", QJsonValue()}, {"q_inv_angstrom", QJsonValue()},
+                               {"geometry_source", "analytic"}, {"geometry_table", ""},
+                               {"validate_against_reference", true}, {"store_crystals", "all"},
+                               {"analytic", QJsonObject{{"magnification", 1.}, {"trajectory_angle_deg", 0.},
+                                                        {"anchor", "roi_centroid"}, {"row_at_x0", QJsonValue()},
+                                                        {"col_at_x0", QJsonValue()}, {"x_origin_mm", 0.},
+                                                        {"fwhm_px", QJsonValue()}}}}},
         {"output", QJsonObject{{"save_diagnostics", true}, {"plots", true}, {"save_avizo", false}}}};
 }
 QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) {
     auto settings = defaults();
     if (!input.contains("direct"))
         settings.remove("direct");
-    auto c = merge(settings, input);
+    auto supplied = input;
+    if (supplied.value("direct").isObject()) {
+        auto direct = supplied["direct"].toObject();
+        if (direct.contains("q_geometry")) {
+            const auto legacy = direct.take("q_geometry");
+            if (!legacy.isString() || (direct.contains("geometry_table") && !legacy.toString().isEmpty() &&
+                                       direct["geometry_table"] != legacy))
+                fail(QCoreApplication::translate("BondVolume", "晶体几何 TSV 路径冲突。请只填写 geometry_table。"));
+            if (!direct.contains("geometry_table"))
+                direct["geometry_table"] = legacy;
+        }
+        supplied["direct"] = direct;
+    }
+    auto c = merge(settings, supplied);
+    const auto geometrySource = c.value("direct").toObject()["geometry_source"].toString();
+    const bool sampleGeometry = geometrySource == "analytic" || geometrySource == "table";
     c["absorption"] = Absorption::configure(c["absorption"].toObject(), directory);
     auto spatial = c["spatial_calibration"].toObject();
     if (!spatial["match_sample_band"].isBool() || !spatial["verification_nxs"].isString() ||
@@ -798,9 +819,17 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
         auto keys = QString(section) == "input" ? QStringList{"calibration_nxs", "sample_nxs", "roi_table"}
                                                 : QStringList{"output_dir"};
         for (const auto &key : keys) {
-            auto value = group[key];
-            if (!value.isString() || value.toString().trimmed().isEmpty())
+            const auto value = group[key];
+            if (sampleGeometry && key == "calibration_nxs" &&
+                (value.isNull() || (value.isString() && value.toString().trimmed().isEmpty()))) {
+                group[key] = QString{};
+                continue;
+            }
+            if (!value.isString() || value.toString().trimmed().isEmpty()) {
+                if (key == "calibration_nxs" && geometrySource == "reference")
+                    fail(QCoreApplication::translate("BondVolume", "参考扫描模式需要薄膜 NeXus 文件。"));
                 fail("Missing imaging path: " + QString(section) + "." + key);
+            }
             auto path = value.toString();
             if (path.startsWith("~/"))
                 path = QDir::home().filePath(path.mid(2));
@@ -815,9 +844,12 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
             (integral && (std::floor(n) != n || n > std::numeric_limits<int>::max() - 1)))
             fail("Invalid positive imaging parameter: " + section + "." + key);
     };
-    for (const auto &key :
-         {"calibration_exposure_s", "sample_exposure_s", "foil_thickness_mm", "detector_pixel_pitch_mm"})
+    for (const auto &key : {"sample_exposure_s", "detector_pixel_pitch_mm"})
         positive("acquisition", key);
+    if (!sampleGeometry) {
+        positive("acquisition", "calibration_exposure_s");
+        positive("acquisition", "foil_thickness_mm");
+    }
     for (const auto &key : {"monitor", "detector"}) {
         const auto value = c.value("acquisition").toObject().value(key);
         if (!value.isString() || value.toString().isEmpty() || value.toString().contains('/'))
@@ -919,17 +951,46 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
         fail(QCoreApplication::translate("BondVolume", "分母下限须为正且有限。"));
     if (c.contains("direct")) {
         auto direct = c["direct"].toObject();
-        const auto analyzer = direct.value("analyzer_kev");
+        const auto analytic = direct["analytic"].toObject();
+        const auto isNumber = [](const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()); };
+        const auto failField = [](const QString &field) {
+            fail(QCoreApplication::translate("BondVolume", "直接分箱参数无效：%1。").arg(field));
+        };
+        if (!sampleGeometry && geometrySource != "reference")
+            failField("direct.geometry_source");
         if (direct["splat"] != "triangle" || direct["store_crystals"] != "all" ||
-            !direct["monitor_normalized"].isBool() || !direct["q_geometry"].isString() ||
-            (!analyzer.isNull() && !(analyzer.toDouble() > 0. && std::isfinite(analyzer.toDouble()))))
-            fail(QCoreApplication::translate("BondVolume", "直接分箱参数无效：分析器能量须为正数，分箱仅支持三角权重。"));
-        const auto geometry = direct["q_geometry"].toString().trimmed();
+            !direct["monitor_normalized"].isBool() || !direct["validate_against_reference"].isBool())
+            failField("direct");
+        for (const auto &key : {"analyzer_kev", "q_inv_angstrom"}) {
+            const auto value = direct[key];
+            if (!value.isNull() && (!isNumber(value) || value.toDouble() < 0. ||
+                                    (key == QStringLiteral("analyzer_kev") && value.toDouble() == 0.)))
+                failField("direct." + QString(key));
+        }
+        const auto anchor = analytic["anchor"].toString();
+        if (anchor != "roi_centroid" && anchor != "detector_center" && anchor != "explicit")
+            failField("direct.analytic.anchor");
+        for (const auto &key : {"trajectory_angle_deg", "x_origin_mm"})
+            if (!isNumber(analytic[key]))
+                failField("direct.analytic." + QString(key));
+        if (anchor == "explicit" && (!isNumber(analytic["row_at_x0"]) || !isNumber(analytic["col_at_x0"])))
+            failField("direct.analytic.row_at_x0 / col_at_x0");
+        for (const auto &key : {"magnification", "fwhm_px"}) {
+            const auto value = analytic[key];
+            if (value.isNull() && key == QStringLiteral("fwhm_px"))
+                continue;
+            if (!isNumber(value) || value.toDouble() <= 0.)
+                failField("direct.analytic." + QString(key));
+        }
+        if (!direct["geometry_table"].isString() ||
+            (geometrySource == "table" && direct["geometry_table"].toString().trimmed().isEmpty()))
+            failField("direct.geometry_table");
+        const auto geometry = direct["geometry_table"].toString().trimmed();
         if (!geometry.isEmpty()) {
             const auto path = QFileInfo(QDir(directory), geometry).absoluteFilePath();
             if (!QFileInfo(path).isFile())
                 fail(QCoreApplication::translate("BondVolume", "找不到晶体几何 TSV：%1。").arg(path));
-            direct["q_geometry"] = path;
+            direct["geometry_table"] = path;
         }
         c["direct"] = direct;
     }
@@ -961,6 +1022,8 @@ QJsonObject Imaging::loadConfig(const QString &file, QString *bondOutputFile) {
     object.remove("bond_contrast_output_file"); // Accept configurations saved by older XRI versions.
     if (bondOutputFile) {
         *bondOutputFile = output.isEmpty() ? QString{} : QFileInfo(QFileInfo(file).absoluteDir(), output).absoluteFilePath();
+        if (!object.contains("direct"))
+            object["direct"] = QJsonObject{};
         for (const auto &key : {"reconstruction", "statistics", "absorption", "integration", "tv"})
             object.remove(key);
     }
@@ -970,20 +1033,31 @@ ImagingValidation Imaging::validate(const QJsonObject &c, const std::atomic_bool
                                     bool selectIntegrationBand) {
     auto validated = config(c, QDir::currentPath());
     auto inputs = validated["input"].toObject(), acq = validated["acquisition"].toObject();
+    const auto geometrySource = validated.value("direct").toObject()["geometry_source"].toString();
+    const bool sampleGeometry = !selectIntegrationBand && (geometrySource == "analytic" || geometrySource == "table");
     if (!selectIntegrationBand && validated.contains("direct")) {
         acq["direct_dwell"] = true;
         auto reconstruction = validated["reconstruction"].toObject();
         reconstruction["fit_gains"] = false;
         validated["reconstruction"] = reconstruction;
     }
+    if (selectIntegrationBand && inputs["calibration_nxs"].toString().isEmpty())
+        fail(QCoreApplication::translate("ImagingConfig", "三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。"));
+    if (selectIntegrationBand && (geometrySource == "analytic" || geometrySource == "table")) {
+        for (const auto &key : {"calibration_exposure_s", "foil_thickness_mm"}) {
+            const auto value = acq[key].toDouble();
+            if (!(value > 0. && std::isfinite(value)))
+                fail("Invalid positive imaging parameter: acquisition." + QString(key));
+        }
+    }
     for (auto i = inputs.begin(); i != inputs.end(); ++i)
-        if (!QFileInfo(i->toString()).isFile())
+        if (!(sampleGeometry && i.key() == "calibration_nxs") && !QFileInfo(i->toString()).isFile())
             fail("Input does not exist: " + i->toString());
     ImagingValidation out;
     auto loops = validated["scan_loops"].toObject();
     const auto foilFile = inputs["calibration_nxs"].toString();
     cancel(stop);
-    {
+    if (!sampleGeometry) {
         const ImagingH5 source(foilFile);
         if (source.contains("xri_prepared_foil")) {
             auto &foil = out.calibration;
@@ -1025,12 +1099,14 @@ ImagingValidation Imaging::validate(const QJsonObject &c, const std::atomic_bool
                 fail(QCoreApplication::translate(
                     "ImagingConfig", "当前参数与预计算标定不一致。请恢复预设参数，或导入薄膜 NeXus 重新标定。"));
         }
+        if (out.calibration.preparedFoil.isEmpty())
+            out.calibration = grid(foilFile, "calibration", calibrationMotors,
+                                   acq["calibration_exposure_s"].toDouble(), acq, loops, stop);
     }
-    if (out.calibration.preparedFoil.isEmpty())
-        out.calibration = grid(foilFile, "calibration", calibrationMotors,
-                               acq["calibration_exposure_s"].toDouble(), acq, loops, stop);
     out.sample = grid(inputs["sample_nxs"].toString(), "sample", sampleMotors,
                       acq["sample_exposure_s"].toDouble(), acq, loops, stop);
+    if (sampleGeometry)
+        out.calibration.imageSize = out.sample.imageSize;
     if (out.calibration.imageSize != out.sample.imageSize)
         fail("Calibration/sample detector dimensions differ");
     auto report = [](const ImagingGrid &g, const QStringList &motors, double exposure) {
@@ -1062,9 +1138,9 @@ ImagingValidation Imaging::validate(const QJsonObject &c, const std::atomic_bool
             result["prepared_foil"] = g.preparedFoil;
         return result;
     };
-    out.report = {
-        {"calibration", report(out.calibration, calibrationMotors, acq["calibration_exposure_s"].toDouble())},
-        {"sample", report(out.sample, sampleMotors, acq["sample_exposure_s"].toDouble())}};
+    out.report = {{"sample", report(out.sample, sampleMotors, acq["sample_exposure_s"].toDouble())}};
+    if (!sampleGeometry)
+        out.report["calibration"] = report(out.calibration, calibrationMotors, acq["calibration_exposure_s"].toDouble());
     if (selectIntegrationBand) {
         const auto stats = validated["statistics"].toObject();
         const auto rect = stats["background_yz_mm"].toArray();

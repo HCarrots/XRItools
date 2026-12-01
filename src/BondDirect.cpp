@@ -2,8 +2,13 @@
 #include "ImagingIO.h"
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QTextStream>
+#include <QRegularExpression>
+#include <QtMath>
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
@@ -18,6 +23,11 @@ quint64 product(quint64 a, quint64 b) {
     if (b && a > memoryLimit / b)
         fail(message("直接分箱所需内存超过 1 GiB。请减少晶体或扫描范围，或增大 X 分箱间距。"));
     return a * b;
+}
+
+double project(const CrystalGeometry &crystal, const QPoint &p, double speedSquared) {
+    return ((p.y() - crystal.rowIntercept) * crystal.rowSlope +
+            (p.x() - crystal.columnIntercept) * crystal.columnSlope) / speedSquared;
 }
 
 struct PixelBin {
@@ -46,15 +56,33 @@ QJsonObject BondDirect::configuration(QJsonObject config, const QString &directo
 
 QJsonObject BondDirect::sourceRevision(const QJsonObject &config) {
     auto sources = config["input"].toObject();
-    const auto geometry = config["direct"].toObject()["q_geometry"].toString();
+    const auto direct = config["direct"].toObject();
+    const auto geometry = direct["geometry_table"].toString();
     if (!geometry.isEmpty())
-        sources["q_geometry"] = geometry;
+        sources["geometry_table"] = geometry;
+    const bool reference = direct["geometry_source"] == "reference";
     QJsonObject result;
     for (auto i = sources.constBegin(); i != sources.constEnd(); ++i) {
         const QFileInfo file(i.value().toString());
-        if (!file.isFile())
+        const bool optional = i.key() == "calibration_nxs" && !reference;
+        if (optional && i.value().toString().isEmpty())
+            continue;
+        if (!file.isFile()) {
+            if (optional) {
+                result[i.key()] = QJsonArray{i.value(), "unavailable"};
+                continue;
+            }
             fail(message("找不到输入文件：%1。").arg(file.filePath()));
-        result[i.key()] = QJsonArray{file.absoluteFilePath(), file.size(), file.lastModified().toMSecsSinceEpoch()};
+        }
+        QJsonArray revision{file.absoluteFilePath(), file.size(), file.lastModified().toMSecsSinceEpoch()};
+        if (i.key() == "geometry_table") {
+            QFile source(file.absoluteFilePath());
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            if (!source.open(QIODevice::ReadOnly) || !hash.addData(&source))
+                fail(message("无法读取晶体几何 TSV：%1。").arg(file.absoluteFilePath()));
+            revision.append(QString::fromLatin1(hash.result().toHex()));
+        }
+        result[i.key()] = revision;
     }
     return result;
 }
@@ -87,23 +115,184 @@ QJsonObject BondDirect::crystalJson(const CrystalGeometry &crystal, const std::a
     return out;
 }
 
-void BondDirect::setGrid(DirectSpatial &spatial, const QVector<CrystalGeometry> &crystals) {
+QMap<QString, BondDirect::Optics> BondDirect::opticsTable(const QString &path, const std::atomic_bool &stop) {
+    QMap<QString, Optics> table;
+    if (path.isEmpty())
+        return table;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        fail(message("无法打开晶体几何 TSV：%1。").arg(path));
+    QTextStream stream(&file);
+    const QStringList names{"key", "q_inv_angstrom", "analyzer_kev", "two_theta_deg",
+                            "fwhm_px", "row_slope", "col_slope"};
+    QStringList columns;
+    qsizetype lineNumber = 0;
+    while (!stream.atEnd()) {
+        cancel(stop);
+        ++lineNumber;
+        const auto line = stream.readLine();
+        if (line.trimmed().isEmpty() || line.trimmed().startsWith('#'))
+            continue;
+        auto fields = line.split('\t');
+        for (auto &field : fields)
+            field = field.trimmed();
+        const auto invalid = [&] {
+            fail(message("晶体几何 TSV 第 %1 行无效：%2。").arg(lineNumber).arg(fields.value(0)));
+        };
+        if (columns.isEmpty() && fields.first() == "key") {
+            fields.replaceInStrings(QRegularExpression("^angle_deg$"), QStringLiteral("two_theta_deg"));
+            for (const auto &field : fields) {
+                if (!names.contains(field) || columns.contains(field))
+                    invalid();
+                columns.append(field);
+            }
+            continue;
+        }
+        if (columns.isEmpty())
+            columns = names.mid(0, 4); // Original headerless q_geometry layout.
+        const auto key = fields.first();
+        if (key.isEmpty() || table.contains(key) || fields.size() > columns.size())
+            invalid();
+        const auto number = [&](qsizetype column) {
+            const auto value = fields.value(columns.indexOf(names[column]));
+            if (value.isEmpty())
+                return double(NAN);
+            bool ok = false;
+            const auto n = value.toDouble(&ok);
+            if (!ok || !std::isfinite(n))
+                invalid();
+            return n;
+        };
+        Optics optics{number(1), number(2), number(3), number(4), number(5), number(6)};
+        if (optics.q < 0. || optics.energy <= 0. || optics.angle < 0. || optics.angle > 180. || optics.fwhm <= 0.)
+            invalid();
+        table.insert(key, optics);
+    }
+    return table;
+}
+
+BondDirect::Optics BondDirect::crystalOptics(const QMap<QString, Optics> &table, const QJsonObject &direct,
+                                           const QString &key) {
+    auto optics = table.value(key);
+    if (std::isnan(optics.energy))
+        optics.energy = direct["analyzer_kev"].toDouble(NAN);
+    if (std::isnan(optics.q))
+        optics.q = direct["q_inv_angstrom"].toDouble(NAN);
+    if (std::isnan(optics.fwhm))
+        optics.fwhm = direct["analytic"].toObject()["fwhm_px"].toDouble(NAN);
+    if (!(optics.energy > 0. && std::isfinite(optics.energy)))
+        fail(message("晶体 %1 缺少分析器能量。请补充几何 TSV 或设置全局分析器能量。").arg(key));
+    if (std::isfinite(optics.q)) {
+        // Elastic approximation: q² = 2 k² (1 - cos(2θ)), with ℏc in keV Å.
+        const double k = optics.energy / 1.97327;
+        const double qOverK = optics.q / k;
+        const double cosine = 1. - qOverK * qOverK / 2.;
+        if (!std::isfinite(cosine) || std::abs(cosine) > 1. + 1e-9)
+            fail(message("晶体 %1 的 q 与分析器能量不自洽，无法反推散射角。").arg(key));
+        const double inferred = qRadiansToDegrees(std::acos(std::clamp(cosine, -1., 1.)));
+        if (std::isfinite(optics.angle) && std::abs(inferred - optics.angle) > 2.)
+            fail(message("晶体 %1 的 q 换算角与 2θ 相差超过 2°。").arg(key));
+        if (std::isnan(optics.angle))
+            optics.angle = inferred;
+    }
+    return optics;
+}
+
+double BondDirect::analyticSpeed(double angle, double magnification, double pitch) {
+    const double cosine = std::cos(qDegreesToRadians(angle));
+    return magnification * std::sqrt(std::max(0., 1. - cosine * cosine)) / pitch;
+}
+
+void BondDirect::resolveAnalyticSlopes(CrystalGeometry &crystal, double speed, double direction) {
+    // Positive depth goes down the detector at 0°, right at 90°, and up at 180°.
+    direction = std::remainder(direction, 360.);
+    const double radians = qDegreesToRadians(direction);
+    crystal.rowSlope = std::abs(direction) == 90. ? 0. : speed * std::cos(radians);
+    crystal.columnSlope = (direction == 0. || std::abs(direction) == 180.) ? 0. : speed * std::sin(radians);
+}
+
+void BondDirect::setAnchors(QVector<CrystalGeometry> &crystals, const DirectSpatial &spatial,
+                            const std::atomic_bool &stop, const Imaging::Progress &progress) {
+    const auto analytic = spatial.config["direct"].toObject()["analytic"].toObject();
+    const auto anchor = analytic["anchor"].toString();
+    const auto &sample = spatial.inputs.validation.sample;
+    const auto cols = sample.imageSize.width(), rows = sample.imageSize.height();
+    if (anchor != "roi_centroid") {
+        for (auto &crystal : crystals) {
+            crystal.rowIntercept = anchor == "explicit" ? analytic["row_at_x0"].toDouble() : rows / 2.;
+            crystal.columnIntercept = anchor == "explicit" ? analytic["col_at_x0"].toDouble() : cols / 2.;
+        }
+        return;
+    }
+    // Accumulate each raw ROI image's moments across all frames, including repeated exposures.
+    struct Moments {
+        double weight = 0., row = 0., col = 0.;
+    };
+    QVector<Moments> moments(crystals.size());
+    const ImagingH5 source(sample.file);
+    source.frames("/entry/data/" + spatial.config["acquisition"].toObject()["detector"].toString(),
+                  spatial.config["runtime"].toObject()["chunk_frames"].toInt(), stop,
+                  [&](int frame, const quint64 *image, int, int) {
+        for (qsizetype i = 0; i < crystals.size(); ++i) {
+            const auto &pixels = crystals[i].pixels;
+            auto &sum = moments[i];
+            for (qsizetype j = 0; j < pixels.size(); ++j) {
+                if (j % 128 == 0)
+                    cancel(stop);
+                const auto pixel = pixels[j];
+                const double count = double(image[qsizetype(pixel.y()) * cols + pixel.x()]);
+                sum.weight += count;
+                sum.row += count * pixel.y();
+                sum.col += count * pixel.x();
+            }
+        }
+        if (progress && frame % 128 == 0)
+            progress(message("计算 ROI 质心"), 95 * frame / int(sample.monitor.size()));
+    });
+    for (qsizetype i = 0; i < crystals.size(); ++i) {
+        const auto &sum = moments[i];
+        if (!(sum.weight > 0. && std::isfinite(sum.weight)))
+            fail(message("晶体 %1 的 ROI 质心无法计算。请检查 ROI 计数，或选择其他锚点。").arg(crystals[i].key));
+        crystals[i].rowIntercept = sum.row / sum.weight;
+        crystals[i].columnIntercept = sum.col / sum.weight;
+    }
+}
+
+void BondDirect::setGrid(DirectSpatial &spatial, const QVector<CrystalGeometry> &crystals,
+                         const std::atomic_bool &stop) {
     if (crystals.isEmpty())
         fail(message("请至少采用一个通过标定的晶体。"));
     QVector<double> pitch, fwhm;
     quint64 roiPixels = 0;
+    double minX = std::numeric_limits<double>::infinity(), maxX = -minX;
     for (const auto &crystal : crystals) {
+        cancel(stop);
         pitch.append(crystal.mmPerPixel);
-        fwhm.append(crystal.fwhmMm);
+        if (std::isfinite(crystal.fwhmMm))
+            fwhm.append(crystal.fwhmMm);
         roiPixels += crystal.pixels.size();
+        const double speedSquared = crystal.rowSlope * crystal.rowSlope + crystal.columnSlope * crystal.columnSlope;
+        for (qsizetype i = 0; i < crystal.pixels.size(); ++i) {
+            if (i % 128 == 0)
+                cancel(stop);
+            const double x = project(crystal, crystal.pixels[i], speedSquared);
+            if (!std::isfinite(x))
+                fail(message("晶体 %1 的几何轨迹无效。").arg(crystal.key));
+            minX = std::min(minX, x);
+            maxX = std::max(maxX, x);
+        }
     }
-    const auto &foil = spatial.inputs.validation.calibration.axes[0];
     const auto &sample = spatial.inputs.validation.sample;
-    const double origin = foil.first();
+    const auto &calibrationAxes = spatial.inputs.validation.calibration.axes;
+    const bool absolute = spatial.config["direct"].toObject()["geometry_source"] == "reference";
+    const double offset = absolute ? 0. : spatial.config["direct"].toObject()["analytic"].toObject()["x_origin_mm"].toDouble();
     const double step = spatial.config["grid"].toObject()["x_step_mm"].toDouble(percentile(pitch, 50.));
-    const double bins = std::floor((foil.last() - origin) / step + 1e-9) + 1.;
+    const double low = std::floor(minX / step), high = std::ceil(maxX / step);
+    const double first = low == high ? low - 1. : low;
+    const double last = low == high ? high + 1. : high;
+    const double bins = last - first + 1.;
     if (!(step > 0. && std::isfinite(step) && bins >= 2. && bins <= 4096.))
-        fail(message("X 分箱需有 2 至 4096 箱。请调整 X 分箱间距或薄膜扫描范围。"));
+        fail(message("X 分箱需有 2 至 4096 箱。请调整 X 分箱间距或 ROI 范围。"));
     const int nx = int(bins);
     const quint64 cells = product(product(sample.axes[0].size(), sample.axes[1].size()), sample.axes[2].size());
     const quint64 volume = product(cells, nx);
@@ -117,13 +306,21 @@ void BondDirect::setGrid(DirectSpatial &spatial, const QVector<CrystalGeometry> 
     if (peak > memoryLimit)
         fail(message("直接分箱所需内存超过 1 GiB。请减少晶体或扫描范围，或增大 X 分箱间距。"));
     spatial.crystals = crystals;
+    spatial.firstXBin = first;
     spatial.x.resize(nx);
-    for (int k = 0; k < nx; ++k)
-        spatial.x[k] = origin + k * step;
+    for (int k = 0; k < nx; ++k) {
+        spatial.x[k] = offset + (first + k) * step;
+        if (!std::isfinite(spatial.x[k]) || (k && spatial.x[k] <= spatial.x[k - 1]))
+            fail(message("相对深度原点与分箱步长的数量级差异过大。"));
+    }
     spatial.rateBytes = samples * sizeof(float);
     spatial.diagnostics["x_bin_mm"] = step;
-    spatial.diagnostics["resolution_fwhm_mm_median"] = percentile(fwhm, 50.);
-    spatial.diagnostics["resolution_fwhm_mm_max"] = *std::max_element(fwhm.cbegin(), fwhm.cend());
+    spatial.diagnostics["resolution_fwhm_mm_median"] = fwhm.isEmpty() ? QJsonValue{} : QJsonValue(percentile(fwhm, 50.));
+    spatial.diagnostics["resolution_fwhm_mm_max"] = fwhm.isEmpty() ? QJsonValue{} :
+                                                   QJsonValue(*std::max_element(fwhm.cbegin(), fwhm.cend()));
+    const bool outside = absolute && !calibrationAxes.isEmpty() &&
+                         (minX < calibrationAxes[0].first() || maxX > calibrationAxes[0].last());
+    spatial.diagnostics["x_outside_reference"] = outside;
     spatial.diagnostics["estimated_peak_bytes"] = qint64(peak);
 }
 
@@ -168,7 +365,7 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
         if (!(denominator > 0 && std::isfinite(denominator)))
             fail(message("该能量点缺少有效采集时间。"));
     }
-    const double x0 = spatial->x.first(), step = spatial->diagnostics["x_bin_mm"].toDouble();
+    const double step = spatial->diagnostics["x_bin_mm"].toDouble();
     QVector<QVector<PixelBin>> pixelBins;
     QVector<qsizetype> outOfRange(spatial->crystals.size(), 0);
     for (const auto &crystal : spatial->crystals) {
@@ -177,17 +374,15 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
         bins.reserve(crystal.pixels.size());
         const double speedSquared = crystal.rowSlope * crystal.rowSlope + crystal.columnSlope * crystal.columnSlope;
         if (!(speedSquared > 0. && std::isfinite(speedSquared)))
-            fail(message("晶体 %1 的薄膜轨迹无效。").arg(crystal.key));
+            fail(message("晶体 %1 的几何轨迹无效。").arg(crystal.key));
         for (qsizetype p = 0; p < crystal.pixels.size(); ++p) {
             if (p % 128 == 0)
                 cancel(stop);
             const auto pixel = crystal.pixels[p];
-            // Project the pixel center onto the foil track in millimeters, then split its counts.
-            const auto u = ((pixel.y() - crystal.rowIntercept) * crystal.rowSlope +
-                            (pixel.x() - crystal.columnIntercept) * crystal.columnSlope) / speedSquared;
-            const double t = (u - x0) / step;
+            const double u = project(crystal, pixel, speedSquared);
+            const double t = u / step - spatial->firstXBin;
             if (!std::isfinite(t))
-                fail(message("晶体 %1 的薄膜轨迹无效。").arg(crystal.key));
+                fail(message("晶体 %1 的几何轨迹无效。").arg(crystal.key));
             const double lower = std::floor(t);
             const int k = int(std::clamp(lower, -2., double(nx)));
             const double w = t - lower;
@@ -292,9 +487,10 @@ DirectVolume BondImaging::build(const DirectProjections &prepared, const QJsonOb
     volume.diagnostics["config"] = spatial.config;
     volume.diagnostics["source_revision"] = spatial.inputs.sourceRevision;
     const auto &foil = spatial.inputs.validation.calibration;
-    volume.diagnostics["foil_input"] = QJsonObject{{"x_mm", json(foil.axes[0])},
-                                                    {"incident_energy_kev", json(foil.axes[1])},
-                                                    {"dwell_s", json(foil.dwell)}};
+    if (!foil.axes.isEmpty())
+        volume.diagnostics["foil_input"] = QJsonObject{{"x_mm", json(foil.axes[0])},
+                                                       {"incident_energy_kev", json(foil.axes[1])},
+                                                       {"dwell_s", json(foil.dwell)}};
     if (progress)
         progress(message("逐晶体分箱完成"), 100);
     return volume;

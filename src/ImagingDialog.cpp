@@ -899,6 +899,9 @@ void ImagingDialog::start(bool validateOnly) {
     if (m_busy)
         return;
     try {
+        if (ImagingInputUi::read(m_fields["input.calibration_nxs"], "input.calibration_nxs")
+                .toString().trimmed().isEmpty())
+            ImageUtil::fail(tr("三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。"));
         auto c = configuration();
         invalidate();
         m_validateOnly = validateOnly;
