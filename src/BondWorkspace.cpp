@@ -805,6 +805,11 @@ QWidget *BondWorkspace::createCalibrationPage() {
     m_monitorNormalized = new QCheckBox(tr("I0 归一"));
     m_monitorNormalized->setObjectName("BondMonitorNormalized");
     form->addRow(m_monitorNormalized);
+    auto *advanced = new QWidget;
+    auto *advancedForm = controlForm(advanced);
+    m_threads = ImagingInputUi::computeThreads();
+    advancedForm->addRow(tr("计算线程"), m_threads);
+    form->addRow(WorkflowUi::disclosure(tr("高级"), advanced));
 
     auto *file = new QHBoxLayout;
     m_qGeometry = new QLineEdit;
@@ -1167,6 +1172,7 @@ void BondWorkspace::applyConfiguration(const QJsonObject &config) {
         combo->setCurrentIndex(std::max(0, combo->findData(value.toString())));
     };
     setNumber(m_xStep, config.value("grid").toObject().value("x_step_mm"));
+    ImagingInputUi::write(m_threads, config["runtime"].toObject().value("threads"));
     setNumber(m_defaultAnalyzer, direct["analyzer_kev"]);
     setNumber(m_defaultQ, direct["q_inv_angstrom"]);
     setNumber(m_magnification, analytic["magnification"], "1");
@@ -1242,6 +1248,7 @@ QJsonObject BondWorkspace::configuration() const {
     c["grid"] = grid;
     c["direct"] = direct;
     auto runtime = c["runtime"].toObject();
+    runtime["threads"] = ImagingInputUi::read(m_threads, "runtime.threads");
     const auto output = m_output->text().trimmed();
     const auto workspace = WorkspacePaths::directory(Workflow::Ixs, Kind::Result);
     runtime["output_dir"] = !workspace.isEmpty() ? workspace

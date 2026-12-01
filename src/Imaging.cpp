@@ -1,5 +1,6 @@
 #include "BondDirect.h"
 #include "Bench.h"
+#include "Compute.h"
 #include "Absorption.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
@@ -1463,6 +1464,7 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
     auto model = std::make_shared<DirectSpatial>();
     model->inputs = inputs;
     model->config = BondDirect::configuration(settings, QDir::currentPath());
+    Compute::Run run(model->config["runtime"].toObject(), stop);
     const auto current = BondDirect::sourceRevision(model->config);
     auto scan = current, previous = inputs.sourceRevision;
     scan.remove("geometry_table");
@@ -1609,7 +1611,7 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
         crystals.append(std::move(crystal));
     }
     if (!reference)
-        BondDirect::setAnchors(crystals, *model, stop, progress);
+        BondDirect::setAnchors(crystals, *model, stop, progress, timings);
     BondDirect::setGrid(*model, crystals, stop);
     if (compareReference && (!reference || !referenceCosines.isEmpty())) {
         auto comparison = compareGeometry(crystals, fits, referenceCosines, source, referenceFile,
@@ -1630,6 +1632,7 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
     if (supplied["input"].toObject()["calibration_nxs"].toString().trimmed().isEmpty())
         fail(QCoreApplication::translate("ImagingConfig", "三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。"));
     auto c = config(supplied, QDir::currentPath());
+    Compute::Run run(c["runtime"].toObject(), stop);
     if (progress)
         progress(QCoreApplication::translate("Imaging", "校验扫描计划、坐标、I0 与 ROI"), 0);
     auto validation = validate(c, stop);
@@ -1650,6 +1653,11 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
     };
     try {
         QJsonObject timings;
+        const auto threadWarning = run.warning();
+        if (!threadWarning.isEmpty()) {
+            timings["thread_limit"] = QJsonObject{{"warning", threadWarning}};
+            log(threadWarning, 0);
+        }
         saveJson(directory + "/config.resolved.json", savedConfiguration(c));
         saveJson(directory + "/input_validation.json", validation.report);
         const auto &band = validation.energyBand;
@@ -1955,6 +1963,7 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
         }
         exportPhase.finish();
         result.summary["timings"] = timings;
+        result.summary["threads"] = run.threads();
         saveJson(directory + "/summary.json", result.summary);
         log("Completed: " + directory + "/reconstruction.h5", 100);
         return result;

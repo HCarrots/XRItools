@@ -151,6 +151,7 @@ class BondWorkspace : public QWidget {
     std::array<QLineEdit *, 5> m_comptonWindows{};
     QDoubleSpinBox *m_highQ = nullptr, *m_coreScale = nullptr, *m_valenceCutoff = nullptr;
     QCheckBox *m_monitorNormalized = nullptr, *m_loss = nullptr, *m_secondSurface = nullptr;
+    QComboBox *m_threads = nullptr;
     QDoubleSpinBox *m_analyzer = nullptr, *m_ea = nullptr, *m_eb = nullptr, *m_integralLo = nullptr,
                    *m_integralHi = nullptr, *m_level = nullptr, *m_level2 = nullptr;
     QDoubleSpinBox *m_concentrationFloor = nullptr;

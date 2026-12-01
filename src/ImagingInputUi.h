@@ -94,9 +94,23 @@ inline QJsonObject defaultConfiguration(bool loadFoil = true) {
     return config;
 }
 
+inline QComboBox *computeThreads() {
+    auto *choice = new QComboBox;
+    choice->setObjectName("runtime.threads");
+    choice->addItem(QCoreApplication::translate("Compute", "自动"), 0);
+    for (const int threads : {1, 2, 4, 8, 16})
+        choice->addItem(QString::number(threads), threads);
+    choice->setToolTip(QCoreApplication::translate("Compute", "自动 = 默认并发数 − 1"));
+    return choice;
+}
+
 inline QJsonValue read(QWidget *widget, const QString &key) {
     if (key.startsWith("absorption.") && !widget->isEnabled())
         return Imaging::defaults()["absorption"].toObject().value(key.section('.', 1));
+    if (key == "runtime.threads") {
+        const auto n = qobject_cast<QComboBox *>(widget)->currentData().toLongLong();
+        return n > 0 ? QJsonValue(n) : QJsonValue{};
+    }
     if (auto box = qobject_cast<QCheckBox *>(widget))
         return box->isChecked();
     else if (auto combo = qobject_cast<QComboBox *>(widget))
@@ -143,8 +157,18 @@ inline void write(QWidget *widget, const QJsonValue &configured) {
                            : configured;
     if (auto box = qobject_cast<QCheckBox *>(widget))
         box->setChecked(value.toBool());
-    else if (auto combo = qobject_cast<QComboBox *>(widget))
-        combo->setCurrentIndex(std::max(0, combo->findData(value.toString())));
+    else if (auto combo = qobject_cast<QComboBox *>(widget)) {
+        if (combo->objectName() == "runtime.threads") {
+            const auto n = value.toInteger();
+            int index = combo->findData(n);
+            if (index < 0 && n > 0) {
+                combo->addItem(QString::number(n), n);
+                index = combo->count() - 1;
+            }
+            combo->setCurrentIndex(std::max(0, index));
+        } else
+            combo->setCurrentIndex(std::max(0, combo->findData(value.toString())));
+    }
     else if (auto spin = qobject_cast<QSpinBox *>(widget))
         spin->setValue(value.toInt(spin->minimum()));
     else if (auto edit = qobject_cast<QLineEdit *>(widget)) {

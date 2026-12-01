@@ -196,6 +196,14 @@ void BondImaging::saveV2(const QString &path, const DirectVolume &v, const std::
         }
         auto diagnostics = v.diagnostics;
         diagnostics.remove("timings");
+        diagnostics.remove("threads");
+        auto config = diagnostics["config"].toObject();
+        if (config.contains("runtime")) {
+            auto runtime = config["runtime"].toObject();
+            runtime.remove("threads");
+            config["runtime"] = runtime;
+            diagnostics["config"] = config;
+        }
         diagnostics["schema"] = "XRI.bond.v2";
         diagnostics["mode"] = "direct";
         hd.writeText(root + "crystal_json", QString::fromUtf8(QJsonDocument(

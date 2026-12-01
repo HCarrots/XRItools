@@ -441,6 +441,12 @@ void ImagingDialog::buildUi() {
     auto tb = new QWidget;
     auto tbl = new QVBoxLayout(tb);
     tbl->addWidget(tv);
+    auto *advanced = new QWidget;
+    auto *advancedForm = new QFormLayout(advanced);
+    auto *threads = ImagingInputUi::computeThreads();
+    m_fields["runtime.threads"] = threads;
+    advancedForm->addRow(tr("计算线程"), threads);
+    tbl->addWidget(WorkflowUi::disclosure(tr("高级"), advanced));
     tbl->addStretch();
     pl->addWidget(scrollBody(tb));
     m_tabs->addTab(m_parameters, tr("2 重建参数"));

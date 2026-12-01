@@ -1,5 +1,6 @@
 #include "BondDirect.h"
 #include "Bench.h"
+#include "Compute.h"
 #include "ImagingIO.h"
 #include <QCache>
 #include <QCoreApplication>
@@ -9,6 +10,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTextStream>
+#include <QStandardPaths>
+#include <QSaveFile>
 #include <QRegularExpression>
 #include <QtMath>
 #include <QJsonArray>
@@ -261,7 +264,7 @@ void BondDirect::resolveAnalyticSlopes(CrystalGeometry &crystal, double speed, d
 }
 
 void BondDirect::setAnchors(QVector<CrystalGeometry> &crystals, const DirectSpatial &spatial,
-                            const std::atomic_bool &stop, const Imaging::Progress &progress) {
+                            const std::atomic_bool &stop, const Imaging::Progress &progress, QJsonObject &timings) {
     const auto analytic = spatial.config["direct"].toObject()["analytic"].toObject();
     const auto anchor = analytic["anchor"].toString();
     const auto &sample = spatial.inputs.validation.sample;
@@ -277,14 +280,56 @@ void BondDirect::setAnchors(QVector<CrystalGeometry> &crystals, const DirectSpat
     struct Moments {
         double weight = 0., row = 0., col = 0.;
     };
+    const auto detector = spatial.config["acquisition"].toObject()["detector"].toString();
+    auto cacheRoot = spatial.config["spatial_calibration"].toObject()["cache_directory"].toString();
+    if (cacheRoot.isEmpty())
+        cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    const auto cacheDir = cacheRoot.isEmpty() ? QString{} : QDir(cacheRoot).filePath("roi-centroids-v1");
+    const bool cache = !cacheDir.isEmpty() && QDir().mkpath(cacheDir);
+    QVector<qsizetype> missing;
+    QVector<QString> paths(crystals.size());
+    for (qsizetype i = 0; i < crystals.size(); ++i) {
+        cancel(stop);
+        auto &crystal = crystals[i];
+        if (cache) {
+            QJsonArray identity{spatial.inputs.sourceRevision["sample_nxs"], spatial.inputs.sourceRevision["roi_table"],
+                                detector, rows, cols, crystal.key};
+            for (const auto point : crystal.pixels) {
+                identity.append(point.y());
+                identity.append(point.x());
+            }
+            const auto hash = QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
+                                                      QCryptographicHash::Sha256).toHex();
+            paths[i] = QDir(cacheDir).filePath(QString::fromLatin1(hash) + ".json");
+            QFile saved(paths[i]);
+            if (saved.open(QIODevice::ReadOnly)) {
+                const auto value = QJsonDocument::fromJson(saved.readAll()).array();
+                const double row = value.at(0).toDouble(NAN), col = value.at(1).toDouble(NAN);
+                if (row >= 0. && row < rows && col >= 0. && col < cols) {
+                    crystal.rowIntercept = row;
+                    crystal.columnIntercept = col;
+                    continue;
+                }
+            }
+        }
+        missing.append(i);
+    }
+    timings["centroid_scan"] = QJsonObject{{"opens", missing.isEmpty() ? 0 : 1}};
+    if (missing.isEmpty())
+        return;
+    Bench::Phase scanPhase(&timings, "centroid_scan",
+                          qint64(rows) * cols * sample.monitor.size() * sizeof(quint64));
     QVector<Moments> moments(crystals.size());
+    auto *totals = moments.data();
+    const auto *crystalData = crystals.constData();
     const ImagingH5 source(sample.file);
-    source.frames("/entry/data/" + spatial.config["acquisition"].toObject()["detector"].toString(),
+    source.frames("/entry/data/" + detector,
                   spatial.config["runtime"].toObject()["chunk_frames"].toInt(), stop,
                   [&](int frame, const quint64 *image, int, int) {
-        for (qsizetype i = 0; i < crystals.size(); ++i) {
-            const auto &pixels = crystals[i].pixels;
-            auto &sum = moments[i];
+        Compute::forBlocks(missing.size(), [&](qsizetype block) {
+            const auto i = missing.at(block);
+            const auto &pixels = crystalData[i].pixels;
+            auto &sum = totals[i];
             for (qsizetype j = 0; j < pixels.size(); ++j) {
                 if (j % 128 == 0)
                     cancel(stop);
@@ -294,16 +339,23 @@ void BondDirect::setAnchors(QVector<CrystalGeometry> &crystals, const DirectSpat
                 sum.row += count * pixel.y();
                 sum.col += count * pixel.x();
             }
-        }
+        });
         if (progress && frame % 128 == 0)
             progress(message("计算 ROI 质心"), 95 * frame / int(sample.monitor.size()));
     });
-    for (qsizetype i = 0; i < crystals.size(); ++i) {
+    for (const auto i : std::as_const(missing)) {
         const auto &sum = moments[i];
         if (!(sum.weight > 0. && std::isfinite(sum.weight)))
             fail(message("晶体 %1 的 ROI 质心无法计算。请检查 ROI 计数，或选择其他锚点。").arg(crystals[i].key));
         crystals[i].rowIntercept = sum.row / sum.weight;
         crystals[i].columnIntercept = sum.col / sum.weight;
+        if (cache) {
+            QSaveFile output(paths[i]);
+            const auto bytes = QJsonDocument(QJsonArray{crystals[i].rowIntercept, crystals[i].columnIntercept})
+                                   .toJson(QJsonDocument::Compact);
+            if (output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size())
+                output.commit();
+        }
     }
 }
 
@@ -450,23 +502,76 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
     QElapsedTimer clock;
     clock.start();
     qint64 readNs = 0;
-    const ImagingH5 source(sample.file);
-    source.frames("/entry/data/" + spatial->config["acquisition"].toObject()["detector"].toString(),
-                  spatial->config["runtime"].toObject()["chunk_frames"].toInt(), stop,
-                  [&](int frame, const quint64 *pixels, int, int) {
-        const int e = sample.indices[2][frame];
-        const qsizetype yz = qsizetype(sample.indices[0][frame]) * nz + sample.indices[1][frame];
-        for (qsizetype a = 0; a < pixelBins.size(); ++a) {
-            auto *values = out->counts[a].data() + qsizetype(e) * nx * sites;
-            const auto &bins = pixelBins[a];
-            for (qsizetype p = 0; p < bins.size(); ++p) {
-                if (p % 128 == 0)
-                    cancel(stop);
-                const auto &bin = bins[p];
+    const auto runtime = spatial->config["runtime"].toObject();
+    Compute::Run run(runtime, stop);
+    const auto detector = "/entry/data/" + spatial->config["acquisition"].toObject()["detector"].toString();
+    struct Contribution { double count, left, right; };
+    struct Frame {
+        int index = 0;
+        std::shared_ptr<const quint64> pixels;
+        std::vector<Contribution> increments;
+    };
+    using Token = std::shared_ptr<Frame>;
+    qsizetype pixelsPerToken = 0;
+    for (const auto &bins : std::as_const(pixelBins))
+        pixelsPerToken += bins.size();
+    const auto tokenBytes = qint64(pixelsPerToken) * sizeof(Contribution) +
+                            qint64(sample.imageSize.width()) * sample.imageSize.height() * sizeof(quint64);
+    const auto tokens = size_t(std::clamp<qint64>((32LL << 20) / std::max<qint64>(1, tokenBytes), 1, 10));
+    std::unique_ptr<ImagingH5> source;
+    std::unique_ptr<ImagingH5::FrameReader> reader;
+    const auto &binsByCrystal = std::as_const(pixelBins);
+    auto read = tbb::make_filter<void, Token>(tbb::filter_mode::serial_in_order, [&](tbb::flow_control &flow) -> Token {
+        if (run.canceled()) {
+            flow.stop();
+            return {};
+        }
+        if (!reader) {
+            source = std::make_unique<ImagingH5>(sample.file);
+            reader = std::make_unique<ImagingH5::FrameReader>(*source, detector, runtime["chunk_frames"].toInt());
+        }
+        int frame = 0;
+        auto pixels = reader->next(stop, frame, &readNs);
+        if (!pixels) {
+            flow.stop();
+            return {};
+        }
+        auto token = std::make_shared<Frame>();
+        token->index = frame;
+        token->pixels = std::move(pixels);
+        return token;
+    });
+    auto compute = tbb::make_filter<Token, Token>(tbb::filter_mode::parallel, [&](Token token) -> Token {
+        if (run.canceled())
+            return {};
+        token->increments.reserve(size_t(pixelsPerToken));
+        const auto *pixels = token->pixels.get();
+        for (const auto &bins : binsByCrystal) {
+            if (run.canceled())
+                return {};
+            for (const auto &bin : bins) {
                 const double count = double(pixels[bin.detector]);
+                token->increments.push_back({count, count * (1. - bin.upperWeight), count * bin.upperWeight});
+            }
+        }
+        token->pixels.reset();
+        return token;
+    });
+    // All additions keep the original frame, crystal, pixel, left/right order, including repeated exposures.
+    auto replay = tbb::make_filter<Token, void>(tbb::filter_mode::serial_in_order, [&](const Token &token) {
+        if (!token || run.canceled())
+            return;
+        const int frame = token->index, e = sample.indices[2][frame];
+        const qsizetype yz = qsizetype(sample.indices[0][frame]) * nz + sample.indices[1][frame];
+        auto contribution = token->increments.cbegin();
+        for (qsizetype a = 0; a < binsByCrystal.size(); ++a) {
+            if (run.canceled())
+                return;
+            auto *values = out->counts[a].data() + qsizetype(e) * nx * sites;
+            for (const auto &bin : binsByCrystal[a]) {
+                const auto [count, left, right] = *contribution++;
                 raw[a] += count;
                 frameCounts[e] += count;
-                const double left = count * (1. - bin.upperWeight), right = count * bin.upperWeight;
                 if (bin.lower >= 0 && bin.lower < nx)
                     values[bin.lower * sites + yz] += left;
                 else
@@ -480,8 +585,11 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
         if (progress && frame % 128 == 0)
             progress(message("逐晶体分箱 %1 / %2").arg(frame + 1).arg(sample.monitor.size()),
                      95 * frame / int(sample.monitor.size()));
-    }, &readNs);
-    const auto computeNs = clock.nsecsElapsed() - readNs;
+    });
+    run.execute([&](tbb::task_group_context &context) {
+        tbb::parallel_pipeline(tokens, read & compute & replay, context);
+    });
+    const auto pipelineNs = clock.nsecsElapsed();
     QJsonArray counts, dropped, rawCounts, outside;
     for (auto value : frameCounts)
         counts.append(value);
@@ -494,7 +602,8 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
     auto timings = out->diagnostics["timings"].toObject();
     Bench::record(timings, "counts_read", readNs, qint64(sample.imageSize.width()) * sample.imageSize.height() *
                   sample.monitor.size() * sizeof(quint64));
-    Bench::record(timings, "counts_compute", computeNs);
+    Bench::record(timings, "counts_compute", pipelineNs - readNs);
+    Bench::record(timings, "counts_pipeline", pipelineNs);
     out->diagnostics["timings"] = timings;
     out->diagnostics["channel_counts"] = counts;
     out->diagnostics["raw_counts_by_crystal"] = rawCounts;
@@ -511,6 +620,7 @@ DirectVolume BondImaging::build(const DirectProjections &prepared, const QJsonOb
                                 const std::atomic_bool &stop, Imaging::Progress progress) {
     cancel(stop);
     const auto &spatial = *prepared.spatial;
+    Compute::Run run(spatial.config["runtime"].toObject(), stop);
     BondDirect::checkSources(spatial);
     const auto &sample = spatial.inputs.validation.sample;
     DirectVolume volume;
@@ -525,26 +635,38 @@ DirectVolume BondImaging::build(const DirectProjections &prepared, const QJsonOb
     const auto nx = volume.axes[1].size(), sites = volume.axes[2].size() * volume.axes[3].size();
     const bool normalized = volume.diagnostics["monitor_normalized"].toBool();
     const double reference = volume.diagnostics["I0_ref"].toDouble();
-    QJsonArray retained;
-    for (const auto &counts : prepared.counts) {
-        auto &rate = volume.rate.emplaceBack(counts.size());
+    volume.rate.resize(prepared.counts.size());
+    auto *rates = volume.rate.data();
+    QVector<double> totals(prepared.counts.size());
+    auto *totalByCrystal = totals.data();
+    const auto *dose = volume.dose.constData(), *dwell = volume.dwell.constData();
+    Compute::forBlocks(prepared.counts.size(), [&](qsizetype a) {
+        const auto &counts = prepared.counts[a];
+        auto &rate = rates[a];
+        rate.resize(counts.size());
         double total = 0.;
         for (qsizetype i = 0; i < counts.size(); ++i) {
             if (i % 128 == 0)
                 cancel(stop);
             const auto cell = (i / (nx * sites)) * sites + i % sites;
-            const auto denominator = normalized ? volume.dose[cell] / reference : volume.dwell[cell];
+            const auto denominator = normalized ? dose[cell] / reference : dwell[cell];
             const double value = counts[i] / denominator;
             if (!(value >= 0 && value <= std::numeric_limits<float>::max()))
                 fail(message("计数率超出 float32 范围，请核对采集时间。"));
             total += value * denominator;
             rate[i] = float(value);
         }
-        retained.append(total);
-    }
-    volume.diagnostics["retained_counts_before_float32"] = retained;
+        totalByCrystal[a] = total;
+    });
+    volume.diagnostics["retained_counts_before_float32"] = json(totals);
     phase.finish();
     volume.diagnostics["timings"] = timings;
+    volume.diagnostics["threads"] = run.threads();
+    const auto warning = run.warning();
+    if (!warning.isEmpty()) {
+        timings["thread_limit"] = QJsonObject{{"warning", warning}};
+        volume.diagnostics["timings"] = timings;
+    }
     volume.diagnostics["schema"] = "XRI.bond.v2";
     volume.diagnostics["mode"] = "direct";
     volume.diagnostics["background_processing"] = "voxel spectroscopy only";

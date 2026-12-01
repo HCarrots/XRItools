@@ -8,6 +8,7 @@
 #include <QSaveFile>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <hdf5_hl.h>
 
 namespace ImageUtil {
@@ -85,8 +86,12 @@ QVector<hsize_t> dimensions(hid_t space) {
 ImagingH5::ImagingH5(const QString &file, bool create) {
     QMutexLocker lock(&HdfFile::ioMutex());
     H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
-    m_file = create ? H5Fcreate(file.toUtf8().constData(), H5F_ACC_EXCL, H5P_DEFAULT, H5P_DEFAULT)
-                    : H5Fopen(file.toUtf8().constData(), H5F_ACC_RDONLY, H5P_DEFAULT);
+    if (create) {
+        Handle properties(H5Pcreate(H5P_FILE_CREATE), H5Pclose);
+        check(H5Pset_obj_track_times(properties, 0));
+        m_file = H5Fcreate(file.toUtf8().constData(), H5F_ACC_EXCL, properties, H5P_DEFAULT);
+    } else
+        m_file = H5Fopen(file.toUtf8().constData(), H5F_ACC_RDONLY, H5P_DEFAULT);
     if (m_file < 0)
         ImageUtil::fail((create ? QCoreApplication::translate("ImagingIO", "无法新建 HDF5 文件：%1")
                                 : QCoreApplication::translate("ImagingIO", "无法以只读模式打开 HDF5 文件：%1"))
@@ -185,6 +190,7 @@ void ImagingH5::writeData(const QString &path, const QVector<quint64> &shape, co
                  H5Sclose),
         links(H5Pcreate(H5P_LINK_CREATE), H5Pclose), props(H5Pcreate(H5P_DATASET_CREATE), H5Pclose);
     check(H5Pset_create_intermediate_group(links, 1));
+    check(H5Pset_obj_track_times(props, 0));
     if (compressed && count && !dims.isEmpty()) {
         auto chunk = dims;
         quint64 n = count;
@@ -224,6 +230,7 @@ void ImagingH5::writeFloatVolume(const QString &path, const QVector<quint64> &sh
         memory(H5Screate_simple(5, section, nullptr), H5Sclose),
         links(H5Pcreate(H5P_LINK_CREATE), H5Pclose), props(H5Pcreate(H5P_DATASET_CREATE), H5Pclose);
     check(H5Pset_create_intermediate_group(links, 1));
+    check(H5Pset_obj_track_times(props, 0));
     check(H5Pset_chunk(props, 5, tile));
     check(H5Pset_shuffle(props));
     check(H5Pset_deflate(props, 4));
@@ -270,10 +277,12 @@ void ImagingH5::writeStrings(const QString &p, const QStringList &values) {
     for (const auto &v : utf8)
         pointers.push_back(v.constData());
     hsize_t size = pointers.size();
-    Handle type(H5Tcopy(H5T_C_S1), H5Tclose), space(H5Screate_simple(1, &size, nullptr), H5Sclose);
+    Handle type(H5Tcopy(H5T_C_S1), H5Tclose), space(H5Screate_simple(1, &size, nullptr), H5Sclose),
+        props(H5Pcreate(H5P_DATASET_CREATE), H5Pclose);
+    check(H5Pset_obj_track_times(props, 0));
     check(H5Tset_size(type, H5T_VARIABLE));
     check(H5Tset_cset(type, H5T_CSET_UTF8));
-    Handle ds(H5Dcreate2(m_file, p.toUtf8().constData(), type, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+    Handle ds(H5Dcreate2(m_file, p.toUtf8().constData(), type, space, H5P_DEFAULT, props, H5P_DEFAULT),
               H5Dclose);
     if (size)
         check(H5Dwrite(ds, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, pointers.data()));
@@ -281,11 +290,12 @@ void ImagingH5::writeStrings(const QString &p, const QStringList &values) {
 void ImagingH5::writeText(const QString &path, const QString &value) {
     QMutexLocker lock(&HdfFile::ioMutex());
     Handle type(H5Tcopy(H5T_C_S1), H5Tclose), space(H5Screate(H5S_SCALAR), H5Sclose),
-        links(H5Pcreate(H5P_LINK_CREATE), H5Pclose);
+        links(H5Pcreate(H5P_LINK_CREATE), H5Pclose), props(H5Pcreate(H5P_DATASET_CREATE), H5Pclose);
+    check(H5Pset_obj_track_times(props, 0));
     check(H5Pset_create_intermediate_group(links, 1));
     check(H5Tset_size(type, H5T_VARIABLE));
     check(H5Tset_cset(type, H5T_CSET_UTF8));
-    Handle ds(H5Dcreate2(m_file, path.toUtf8().constData(), type, space, links, H5P_DEFAULT, H5P_DEFAULT),
+    Handle ds(H5Dcreate2(m_file, path.toUtf8().constData(), type, space, links, props, H5P_DEFAULT),
               H5Dclose);
     auto bytes = value.toUtf8();
     const char *p = bytes.constData();
@@ -353,40 +363,50 @@ void ImagingH5::scales(const QString &volume, const QStringList &axes) {
         check(H5DSset_label(ds, unsigned(i), name.constData()));
     }
 }
+ImagingH5::FrameReader::FrameReader(const ImagingH5 &file, const QString &path, int chunk)
+    : m_file(file), m_path(path.toUtf8()) {
+    QMutexLocker lock(&HdfFile::ioMutex());
+    Handle ds(H5Dopen2(m_file.m_file, m_path.constData(), H5P_DEFAULT), H5Dclose),
+        sp(H5Dget_space(ds), H5Sclose);
+    m_dims = dimensions(sp);
+    if (m_dims.size() != 3 || !m_dims[0] || m_dims[0] > hsize_t(std::numeric_limits<int>::max()) ||
+        !m_dims[1] || !m_dims[2] || m_dims[1] > 4096 || m_dims[2] > 4096 || chunk < 1)
+        ImageUtil::fail("Invalid imaging detector stack");
+    m_pixels = qsizetype(m_dims[1] * m_dims[2]);
+    m_chunk = std::min(chunk, int(std::max<qsizetype>(1, 16777216 / m_pixels)));
+}
+
+std::shared_ptr<const quint64> ImagingH5::FrameReader::next(const std::atomic_bool &cancel, int &frame, qint64 *readNs) {
+    ImageUtil::cancel(cancel);
+    if (m_next == m_dims[0])
+        return {};
+    if (m_next == m_end) {
+        const auto n = std::min(hsize_t(m_chunk), m_dims[0] - m_next);
+        if (m_buffer.use_count() != 1)
+            m_buffer.reset(new quint64[size_t(m_pixels * m_chunk)]);
+        m_first = m_next;
+        m_end = m_next + n;
+        QElapsedTimer clock;
+        if (readNs)
+            clock.start();
+        QMutexLocker lock(&HdfFile::ioMutex());
+        Handle ds(H5Dopen2(m_file.m_file, m_path.constData(), H5P_DEFAULT), H5Dclose),
+            sp(H5Dget_space(ds), H5Sclose);
+        hsize_t counts[] = {n, m_dims[1], m_dims[2]}, offset[] = {m_first, 0, 0};
+        check(H5Sselect_hyperslab(sp, H5S_SELECT_SET, offset, nullptr, counts, nullptr));
+        Handle mem(H5Screate_simple(3, counts, nullptr), H5Sclose);
+        check(H5Dread(ds, H5T_NATIVE_ULLONG, mem, sp, H5P_DEFAULT, m_buffer.get()));
+        if (readNs)
+            *readNs += clock.nsecsElapsed();
+    }
+    frame = int(m_next);
+    return {m_buffer, m_buffer.get() + (m_next++ - m_first) * m_pixels};
+}
+
 void ImagingH5::frames(const QString &path, int chunk, const std::atomic_bool &cancel,
                        const std::function<void(int, const quint64 *, int, int)> &visitor, qint64 *readNs) const {
-    QVector<hsize_t> dims;
-    {
-        QMutexLocker lock(&HdfFile::ioMutex());
-        Handle ds(H5Dopen2(m_file, path.toUtf8().constData(), H5P_DEFAULT), H5Dclose),
-            sp(H5Dget_space(ds), H5Sclose);
-        dims = dimensions(sp);
-    }
-    if (dims.size() != 3 || !dims[0] || !dims[1] || !dims[2] || dims[1] > 4096 || dims[2] > 4096 || chunk < 1)
-        ImageUtil::fail("Invalid imaging detector stack");
-    qsizetype pixels = qsizetype(dims[1] * dims[2]);
-    int actualChunk = std::min(chunk, int(std::max<qsizetype>(1, 16777216 / pixels)));
-    std::vector<quint64> buffer(size_t(pixels * actualChunk));
-    for (hsize_t start = 0; start < dims[0]; start += actualChunk) {
-        ImageUtil::cancel(cancel);
-        hsize_t n = std::min(hsize_t(actualChunk), dims[0] - start);
-        {
-            QElapsedTimer clock;
-            if (readNs)
-                clock.start();
-            QMutexLocker lock(&HdfFile::ioMutex());
-            Handle ds(H5Dopen2(m_file, path.toUtf8().constData(), H5P_DEFAULT), H5Dclose),
-                sp(H5Dget_space(ds), H5Sclose);
-            hsize_t counts[] = {n, dims[1], dims[2]}, offset[] = {start, 0, 0};
-            check(H5Sselect_hyperslab(sp, H5S_SELECT_SET, offset, nullptr, counts, nullptr));
-            Handle mem(H5Screate_simple(3, counts, nullptr), H5Sclose);
-            check(H5Dread(ds, H5T_NATIVE_ULLONG, mem, sp, H5P_DEFAULT, buffer.data()));
-            if (readNs)
-                *readNs += clock.nsecsElapsed();
-        }
-        for (hsize_t local = 0; local < n; ++local) {
-            ImageUtil::cancel(cancel);
-            visitor(int(start + local), buffer.data() + local * pixels, int(dims[2]), int(dims[1]));
-        }
-    }
+    FrameReader reader(*this, path, chunk);
+    int frame = 0;
+    while (const auto pixels = reader.next(cancel, frame, readNs))
+        visitor(frame, pixels.get(), reader.width(), reader.height());
 }

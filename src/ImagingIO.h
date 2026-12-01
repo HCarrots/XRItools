@@ -1,11 +1,27 @@
 #pragma once
 #include "Imaging.h"
 #include <hdf5.h>
+#include <memory>
 
 // All HDF5 calls share the viewer's process mutex, including close/attribute I/O.
 // The frame callback runs outside the lock so it can write intermediate files.
 class ImagingH5 {
   public:
+    class FrameReader {
+      public:
+        FrameReader(const ImagingH5 &, const QString &, int chunk);
+        std::shared_ptr<const quint64> next(const std::atomic_bool &, int &frame, qint64 *readNs = nullptr);
+        int width() const { return int(m_dims[2]); }
+        int height() const { return int(m_dims[1]); }
+      private:
+        const ImagingH5 &m_file;
+        QByteArray m_path;
+        QVector<hsize_t> m_dims;
+        qsizetype m_pixels;
+        int m_chunk;
+        hsize_t m_next = 0, m_first = 0, m_end = 0;
+        std::shared_ptr<quint64[]> m_buffer;
+    };
     explicit ImagingH5(const QString &file, bool create = false);
     ~ImagingH5();
     ImagingH5(const ImagingH5 &) = delete;

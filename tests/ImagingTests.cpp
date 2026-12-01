@@ -1,13 +1,15 @@
 #include "Absorption.h"
 #include "BondDirect.h"
 #include "CrystalRoi.h"
+#include "Compute.h"
 #include "ImagingFixture.h"
 #include "ImagingFit.h"
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QTemporaryDir>
-#include <QThreadPool>
+#include <QCryptographicHash>
+#include <QThread>
 #include <cstring>
 #include <iostream>
 namespace {
@@ -41,8 +43,6 @@ int main(int argc, char **argv) {
                     ImageUtil::fail("Usage: --bench <config.json> [--threads N] [--repeat K]");
                 (args[i] == "--threads" ? threads : repeat) = value;
             }
-            if (threads != 1)
-                ImageUtil::fail("The baseline build supports only one thread");
             QTemporaryDir scratch;
             if (!scratch.isValid())
                 ImageUtil::fail("Cannot create benchmark output directory");
@@ -50,6 +50,7 @@ int main(int argc, char **argv) {
             QJsonObject report, phases;
             for (int i = 0; i < repeat; ++i) {
                 auto runtime = config["runtime"].toObject();
+                runtime["threads"] = threads;
                 runtime["output_dir"] = scratch.filePath(QString::number(i));
                 config["runtime"] = runtime;
                 report = config.contains("direct") ? BondImaging::run(config, stop).diagnostics
@@ -63,7 +64,7 @@ int main(int argc, char **argv) {
                 phase["wall_ms"] = ImageUtil::percentile(it.value(), 50);
                 phases[it.key()] = phase;
             }
-            QJsonObject result{{"threads", threads}, {"repeats", repeat}, {"timings", phases}};
+            QJsonObject result{{"threads", report["threads"]}, {"repeats", repeat}, {"timings", phases}};
             for (const auto &key : {"nnls_iterations", "tv_iterations", "gain_iterations"})
                 if (report.contains(key))
                     result[key] = report[key];
@@ -632,19 +633,48 @@ int main(int argc, char **argv) {
             }
             expect(conserved, "triangle splat conserves raw counts including the discarded share");
             expect(aligned, "two elastic peaks align on their individual loss axes and keep Hz/analyser/voxel");
-            auto *pool = QThreadPool::globalInstance();
-            const int oldLimit = pool->maxThreadCount();
-            pool->setMaxThreadCount(1);
-            const auto one = BondImaging::run(canonical, stop);
-            pool->setMaxThreadCount(4);
-            const auto four = BondImaging::run(canonical, stop);
-            pool->setMaxThreadCount(oldLimit);
-            bool identical = one.rate.size() == four.rate.size();
+            auto repeated = ImagingFixture::create(tmp.filePath("repeated"), false, true, false, false, false,
+                                                  true, 2, {1., 2.}, true);
+            repeated["direct"] = canonical["direct"];
+            const auto withThreads = [](QJsonObject config, qint64 threads) {
+                auto runtime = config["runtime"].toObject();
+                runtime["threads"] = threads;
+                config["runtime"] = runtime;
+                return config;
+            };
+            const auto one = BondImaging::run(withThreads(repeated, 1), stop);
+            const auto eight = BondImaging::run(withThreads(repeated, 8), stop);
+            bool identical = one.rate.size() == eight.rate.size() && one.axes == eight.axes &&
+                             one.diagnostics["input_validation"].toObject()["sample"].toObject()["repeated_frames"].toInt() > 0;
             for (qsizetype i = 0; identical && i < one.rate.size(); ++i)
-                identical = one.rate[i].size() == four.rate[i].size() &&
-                    std::memcmp(one.rate[i].constData(), four.rate[i].constData(),
+                identical = one.rate[i].size() == eight.rate[i].size() &&
+                    std::memcmp(one.rate[i].constData(), eight.rate[i].constData(),
                                 one.rate[i].size() * sizeof(float)) == 0;
-            expect(identical, "direct rate bits are independent of one or four available Qt threads");
+            expect(identical, "pipeline_order_equivalence: repeated exposures preserve every rate bit at 1 and 8 threads");
+            const auto singleFile = tmp.filePath("one.h5"), eightFile = tmp.filePath("eight.h5");
+            BondImaging::saveV2(singleFile, one, stop);
+            QThread::msleep(1100);
+            BondImaging::saveV2(eightFile, eight, stop);
+            const auto hash = [](const QString &path) {
+                QFile file(path);
+                QCryptographicHash sha(QCryptographicHash::Sha256);
+                return file.open(QIODevice::ReadOnly) && sha.addData(&file) ? sha.result() : QByteArray{};
+            };
+            expect(!hash(singleFile).isEmpty() && hash(singleFile) == hash(eightFile),
+                   "threads_determinism: full HDF5 SHA256 matches at 1 and 8 threads");
+            const auto clamped = BondImaging::run(withThreads(repeated, 100000), stop);
+            expect(clamped.diagnostics["threads"].toInt() == tbb::info::default_concurrency() &&
+                       !clamped.diagnostics["timings"].toObject()["thread_limit"].toObject()["warning"].toString().isEmpty(),
+                   "threads_clamped records the hardware cap");
+            const auto inputsForCancel = BondImaging::prepareInputs(withThreads(repeated, 8), stop);
+            const auto geometryForCancel = BondImaging::prepareGeometry(*inputsForCancel, inputsForCancel->config, stop);
+            std::atomic_bool pipelineStop{false};
+            int callbacks = 0;
+            expect(throws([&] { BondImaging::prepareCounts(geometryForCancel, pipelineStop, [&](const QString &, int) {
+                       ++callbacks;
+                       pipelineStop.store(true);
+                   }); }) && callbacks == 1 && BondImaging::prepareCounts(geometryForCancel, stop)->counts.size() == 2,
+                   "cancel_joins: the ordered pipeline cancels on a token and the next run completes");
             const auto outputPath = tmp.filePath("direct.h5");
             BondImaging::saveV2(outputPath, direct, stop);
             const auto reopened = BondImaging::loadV2(outputPath);

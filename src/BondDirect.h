@@ -34,7 +34,7 @@ double analyticSpeed(double cosTwoTheta, double magnification, double pitch);
 void resolveAnalyticSlopes(CrystalGeometry &, double speed, double angleDeg, const QByteArray &cacheKey = {});
 QByteArray analyticGeometryKey(const DirectSpatial &, double magnification);
 void setAnchors(QVector<CrystalGeometry> &, const DirectSpatial &, const std::atomic_bool &,
-                const Imaging::Progress &);
+                const Imaging::Progress &, QJsonObject &timings);
 void setGrid(DirectSpatial &, const QVector<CrystalGeometry> &, const std::atomic_bool & = std::atomic_bool{false});
 QString units(bool monitorNormalized, double reference);
 QJsonObject crystalJson(const CrystalGeometry &, const std::atomic_bool &);

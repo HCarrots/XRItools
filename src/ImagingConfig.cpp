@@ -754,7 +754,7 @@ QJsonObject Imaging::defaults() {
                            {"relative_fraction", .005},
                            {"max_iterations", 40000},
                            {"tolerance", 1e-6}}},
-        {"runtime", QJsonObject{{"chunk_frames", 16}, {"output_dir", QJsonValue()}}},
+        {"runtime", QJsonObject{{"chunk_frames", 16}, {"output_dir", QJsonValue()}, {"threads", QJsonValue()}}},
         {"direct", QJsonObject{{"splat", "triangle"}, {"monitor_normalized", true},
                                {"analyzer_kev", QJsonValue()}, {"q_inv_angstrom", QJsonValue()},
                                {"geometry_source", "analytic"}, {"geometry_table", ""},
@@ -908,6 +908,9 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
     for (const auto &key : {"max_gain_iterations", "nnls_max_iterations"})
         positive("reconstruction", key, true);
     positive("runtime", "chunk_frames", true);
+    const auto threads = c["runtime"].toObject().value("threads");
+    if (!threads.isNull() && (!threads.isDouble() || threads.toInteger() < 1))
+        fail("runtime.threads must be null or a positive integer");
     positive("tv", "max_iterations", true);
     positive("tv", "tolerance");
     for (const auto &key : {"lambda", "relative_fraction"}) {
