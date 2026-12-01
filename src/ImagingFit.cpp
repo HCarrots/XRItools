@@ -1,5 +1,6 @@
 #include "ImagingFit.h"
 #include "Bench.h"
+#include "Compute.h"
 #include "ImagingIO.h"
 #include <QTemporaryFile>
 #include <algorithm>
@@ -51,21 +52,43 @@ WeightedGram buildGram(const ImageMatrix &op, const ImageMatrix &w, const ImageM
         if (!cache.disk->open())
             fail("Cannot create temporary weighted normal matrix");
     }
-    for (int begin = 0; begin < ij.size(); begin += 64) {
-        cancel(stop);
-        const int count = std::min(64, int(ij.size()) - begin);
+    constexpr int tileRows = 64, batchLimit = 8;
+    const int blocks = (int(ij.size()) + tileRows - 1) / tileRows;
+    const auto tile = [&](int block) -> ImageMatrix {
+        const int begin = block * tileRows;
+        const int count = std::min(tileRows, int(ij.size()) - begin);
         ImageMatrix product(count, op.rows());
-        for (int s = 0; s < count; ++s) {
-            const auto [i, j] = ij[begin + s];
-            product.row(s) = (op.col(i).array() * op.col(j).array()).matrix().transpose();
+        for (int row = 0; row < count; ++row) {
+            const auto [i, j] = ij.at(begin + row);
+            product.row(row) = (op.col(i).array() * op.col(j).array()).matrix().transpose();
         }
-        ImageMatrix tile = product * w;
-        if (cache.disk) {
-            qint64 size = tile.size() * qint64(sizeof(double));
-            if (cache.disk->write(reinterpret_cast<const char *>(tile.data()), size) != size)
-                fail("Insufficient temporary disk space for weighted fit");
-        } else
-            cache.memory.middleRows(begin, count) = tile;
+        return product * w;
+    };
+    if (!cache.disk) {
+        Compute::forBlocks(blocks, [&](qsizetype block) {
+            cancel(stop);
+            const auto value = tile(int(block));
+            cache.memory.middleRows(block * tileRows, value.rows()) = value;
+        });
+    } else {
+        // Each batch owns its tiles. Write the single spill file in index order after all tasks join.
+        const int batchSize = std::clamp<int>(int((32LL << 20) / (qint64(tileRows) * w.cols() * sizeof(double))),
+                                              1, batchLimit);
+        for (int begin = 0; begin < blocks; begin += batchSize) {
+            const int count = std::min(batchSize, blocks - begin);
+            std::array<ImageMatrix, batchLimit> values;
+            Compute::forBlocks(count, [&](qsizetype block) {
+                cancel(stop);
+                values[block] = tile(begin + int(block));
+            });
+            for (int block = 0; block < count; ++block) {
+                cancel(stop);
+                const auto &value = values[block];
+                const qint64 size = value.size() * qint64(sizeof(double));
+                if (cache.disk->write(reinterpret_cast<const char *>(value.data()), size) != size)
+                    fail("Insufficient temporary disk space for weighted fit");
+            }
+        }
     }
     return cache;
 }
@@ -97,6 +120,8 @@ OperatorFit fitOperators(const QVector<FitObservation> &obs, const QJsonObject &
             positive += count;
         }
     }
+    // Keep full Eigen crystal products on the caller thread. Different worker allocations can
+    // select a different evaluation path for the same dense matrix and change real-data low bits.
     qint64 budget = 512LL * 1024 * 1024;
     int anchor = -1;
     for (int a = 0; a < obs.size(); ++a) {

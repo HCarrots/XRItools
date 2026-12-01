@@ -59,6 +59,12 @@ foreach ($prefix in @((Split-Path $QtRoot -Parent), (Split-Path $Hdf5Root -Paren
     }
 }
 $eigenNotices = Join-Path $OutputDirectory 'licenses\eigen3'
+$tbbNotices = Join-Path $OutputDirectory 'licenses\tbb'
+if (!(Test-Path -LiteralPath (Join-Path $tbbNotices 'LICENSE.txt')) -and
+    !(Test-Path -LiteralPath (Join-Path $tbbNotices 'LICENSE'))) {
+    New-Item -ItemType Directory -Path $tbbNotices -Force | Out-Null
+    Copy-Item -LiteralPath "$projectRoot\third_party\onetbb\LICENSE" -Destination $tbbNotices -Force
+}
 New-Item -ItemType Directory -Path $eigenNotices -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\third_party\eigen3\COPYING.MPL2", "$projectRoot\third_party\eigen3\COPYING.README", "$projectRoot\third_party\eigen3\COPYING.BSD" -Destination $eigenNotices -Force
 $lucideNotices = Join-Path $OutputDirectory 'licenses\lucide'
@@ -72,6 +78,7 @@ New-Item -ItemType Directory -Path $imagingDocs -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\docs\imaging-migration.md", "$projectRoot\docs\imaging-comparison.json" -Destination $imagingDocs -Force
 Copy-Item -LiteralPath "$projectRoot\docs\absorption-and-concentration.md" -Destination $imagingDocs -Force
 Copy-Item -LiteralPath "$projectRoot\docs\direct-tomography-mode.md" -Destination $imagingDocs -Force
+Copy-Item -LiteralPath "$projectRoot\docs\compute-acceleration.md" -Destination $imagingDocs -Force
 foreach ($example in @('DT_Be_ROI.txt', 'imaging.15469.json')) {
     $source = Join-Path "$projectRoot\examples" $example
     if (Test-Path -LiteralPath $source -PathType Leaf) {

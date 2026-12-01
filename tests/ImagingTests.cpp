@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
         const auto args = app.arguments();
         if (args.size() >= 3 && args[1] == "--bench") {
             auto config = Imaging::loadConfig(args[2]);
-            int repeat = 1, threads = 1;
+            int repeat = 1, threads = 0;
             for (qsizetype i = 3; i < args.size(); i += 2) {
                 bool ok = false;
                 const auto value = args.value(i + 1).toInt(&ok);
@@ -50,14 +50,19 @@ int main(int argc, char **argv) {
             QJsonObject report, phases;
             for (int i = 0; i < repeat; ++i) {
                 auto runtime = config["runtime"].toObject();
-                runtime["threads"] = threads;
+                if (threads)
+                    runtime["threads"] = threads;
                 runtime["output_dir"] = scratch.filePath(QString::number(i));
                 config["runtime"] = runtime;
+                QElapsedTimer wall;
+                wall.start();
                 report = config.contains("direct") ? BondImaging::run(config, stop).diagnostics
                                                     : Imaging::run(config, stop).summary;
                 phases = report["timings"].toObject();
+                phases["total"] = QJsonObject{{"wall_ms", double(wall.nsecsElapsed()) / 1e6}, {"bytes", 0}};
                 for (auto phase = phases.constBegin(); phase != phases.constEnd(); ++phase)
-                    milliseconds[phase.key()].append(phase.value().toObject()["wall_ms"].toDouble());
+                    if (const auto time = phase.value().toObject().value("wall_ms"); time.isDouble())
+                        milliseconds[phase.key()].append(time.toDouble());
             }
             for (auto it = milliseconds.constBegin(); it != milliseconds.constEnd(); ++it) {
                 auto phase = phases[it.key()].toObject();
@@ -886,6 +891,27 @@ int main(int argc, char **argv) {
             };
             expect(equal(one.first, eight.first) && equal(one.second, eight.second),
                    "nnls_block_equivalence: weighted 64-column products and coupled TV are bitwise invariant");
+            ImageMatrix op(20, rows);
+            for (int r = 0; r < op.rows(); ++r)
+                for (int c = 0; c < op.cols(); ++c)
+                    op(r, c) = .1 + std::abs(std::sin(1.7 * r + .31 * c));
+            const ImageMatrix data = op * rhs;
+            const ImageMatrix variance = data.cwiseAbs() + ImageMatrix::Ones(data.rows(), data.cols());
+            const ImageMatrix second = data * 1.2;
+            auto rec = Imaging::defaults()["reconstruction"].toObject();
+            rec["anchor_roi"] = "A";
+            rec["fit_gains"] = true;
+            rec["max_gain_iterations"] = 3;
+            rec["nnls_max_iterations"] = 40;
+            const auto fit = [&](int threads) {
+                Compute::Run run(QJsonObject{{"threads", threads}}, stop);
+                return fitOperators({{"A", &op, &data, &variance}, {"B", &op, &second, &variance}},
+                                    rec, QJsonObject{{"variance_weighted", true}}, stop);
+            };
+            const auto fitOne = fit(1), fitEight = fit(8);
+            expect(equal(fitOne.h, fitEight.h) && equal(fitOne.weightedH, fitEight.weightedH) &&
+                       equal(fitOne.b, fitEight.b) && fitOne.gains == fitEight.gains,
+                   "weighted Gram tiles and fitted gains are bitwise invariant");
         }
         QTemporaryDir temp;
         auto config = ImagingFixture::create(temp.path());

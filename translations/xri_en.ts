@@ -319,6 +319,8 @@
     </context>
     <context>
         <name>BondWorkspace</name>
+        <message><source>高级</source><translation>Advanced</translation></message>
+        <message><source>计算线程</source><translation>Compute threads</translation></message>
         <message><source>2 标定与晶体</source><translation>2 Calibration and Crystals</translation></message>
         <message><source>3 逐晶体分箱</source><translation>3 Binning by Crystal</translation></message>
         <message><source>4 四维结果与体素谱</source><translation>4 4D Result and Voxel Spectra</translation></message>
@@ -2122,6 +2124,8 @@ Settings (outer to inner): %4</translation>
     </context>
     <context>
         <name>ImagingDialog</name>
+        <message><source>高级</source><translation>Advanced</translation></message>
+        <message><source>计算线程</source><translation>Compute threads</translation></message>
         <message><source>查看内容</source><translation>Views</translation></message>
         <message><source>光斑模型</source><translation>Spot Model</translation></message>
         <message><source>晶体</source><translation>Crystal</translation></message>
@@ -6851,5 +6855,11 @@ Incomplete output directory: </translation>
         <message><source>拖动调整参数栏宽度</source><translation>Drag to resize the parameter panel</translation></message>
         <message><source>收起参数面板</source><translation>Collapse parameters</translation></message>
         <message><source>展开参数面板</source><translation>Expand parameters</translation></message>
+    </context>
+    <context>
+        <name>Compute</name>
+        <message><source>自动</source><translation>Automatic</translation></message>
+        <message><source>自动 = 默认并发数 − 1</source><translation>Automatic = default concurrency minus 1</translation></message>
+        <message><source>请求 %1 个计算线程，已限制为 %2。</source><translation>Requested %1 compute threads. Limited to %2.</translation></message>
     </context>
 </TS>

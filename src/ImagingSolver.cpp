@@ -138,14 +138,16 @@ std::array<ImageMatrix, 3> Imaging::gradient(const ImageMatrix &rho, int ny, int
     Compute::forBlocks((rho.rows() + 7) / 8, [&](qsizetype block) {
         const Eigen::Index last = std::min<Eigen::Index>(rho.rows(), block * 8 + 8);
         for (Eigen::Index x = block * 8; x < last; ++x)
-            for (int c = 0; c < ny * nz; ++c) {
-                if (x + 1 < rho.rows())
-                    g[0](x, c) = (rho(x + 1, c) - rho(x, c)) / spacing[0];
-                if (c + nz < ny * nz)
-                    g[1](x, c) = (rho(x, c + nz) - rho(x, c)) / spacing[1];
-                if ((c + 1) % nz)
-                    g[2](x, c) = (rho(x, c + 1) - rho(x, c)) / spacing[2];
-            }
+            for (int y = 0; y < ny; ++y)
+                for (int z = 0; z < nz; ++z) {
+                    const int c = y * nz + z;
+                    if (x + 1 < rho.rows())
+                        g[0](x, c) = (rho(x + 1, c) - rho(x, c)) / spacing[0];
+                    if (y + 1 < ny)
+                        g[1](x, c) = (rho(x, c + nz) - rho(x, c)) / spacing[1];
+                    if (z + 1 < nz)
+                        g[2](x, c) = (rho(x, c + 1) - rho(x, c)) / spacing[2];
+                }
     });
     return g;
 }
@@ -153,25 +155,33 @@ ImageMatrix Imaging::adjoint(const std::array<ImageMatrix, 3> &g, int ny, int nz
                              const std::array<double, 3> &spacing) {
     ImageMatrix out = ImageMatrix::Zero(g[0].rows(), g[0].cols());
     Compute::forBlocks((out.rows() + 7) / 8, [&](qsizetype block) {
-        const Eigen::Index last = std::min<Eigen::Index>(out.rows(), block * 8 + 8);
-        for (Eigen::Index x = block * 8; x < last; ++x)
-            for (int c = 0; c < ny * nz; ++c) {
-                // Gather contributions in the old scatter traversal order for this one cell.
-                double value = 0.;
-                if (x > 0)
-                    value += g[0](x - 1, c) / spacing[0];
-                if (c >= nz)
-                    value += g[1](x, c - nz) / spacing[1];
-                if (c % nz)
-                    value += g[2](x, c - 1) / spacing[2];
-                if (x + 1 < out.rows())
-                    value -= g[0](x, c) / spacing[0];
-                if (c + nz < ny * nz)
-                    value -= g[1](x, c) / spacing[1];
-                if ((c + 1) % nz)
-                    value -= g[2](x, c) / spacing[2];
-                out(x, c) = value;
-            }
+        const Eigen::Index first = block * 8, last = std::min<Eigen::Index>(out.rows(), first + 8);
+        // The preceding slab's X contribution arrived first in the original scatter.
+        // Gather only that boundary, then scatter inside this slab in the old order.
+        if (first > 0)
+            for (int c = 0; c < ny * nz; ++c)
+                out(first, c) += g[0](first - 1, c) / spacing[0];
+        for (Eigen::Index x = first; x < last; ++x)
+            for (int y = 0; y < ny; ++y)
+                for (int z = 0; z < nz; ++z) {
+                    const int c = y * nz + z;
+                    if (x + 1 < out.rows()) {
+                        const double value = g[0](x, c) / spacing[0];
+                        out(x, c) -= value;
+                        if (x + 1 < last)
+                            out(x + 1, c) += value;
+                    }
+                    if (y + 1 < ny) {
+                        const double value = g[1](x, c) / spacing[1];
+                        out(x, c) -= value;
+                        out(x, c + nz) += value;
+                    }
+                    if (z + 1 < nz) {
+                        const double value = g[2](x, c) / spacing[2];
+                        out(x, c) -= value;
+                        out(x, c + 1) += value;
+                    }
+                }
     });
     return out;
 }
