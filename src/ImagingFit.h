@@ -16,7 +16,8 @@ struct OperatorFit {
     }
 };
 OperatorFit fitOperators(const QVector<FitObservation> &, const QJsonObject &reconstruction,
-                         const QJsonObject &statistics, const std::atomic_bool &, Imaging::Progress = {});
+                         const QJsonObject &statistics, const std::atomic_bool &, Imaging::Progress = {},
+                         QJsonObject *timings = nullptr);
 QJsonObject compareCrystalGroups(const QVector<FitObservation> &, const QVector<QVector<double>> &axes,
                                  const QJsonObject &config, double referenceLambda, const std::atomic_bool &,
                                  Imaging::Progress = {});

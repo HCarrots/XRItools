@@ -1,5 +1,6 @@
 #include "ImagingIO.h"
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -353,7 +354,7 @@ void ImagingH5::scales(const QString &volume, const QStringList &axes) {
     }
 }
 void ImagingH5::frames(const QString &path, int chunk, const std::atomic_bool &cancel,
-                       const std::function<void(int, const quint64 *, int, int)> &visitor) const {
+                       const std::function<void(int, const quint64 *, int, int)> &visitor, qint64 *readNs) const {
     QVector<hsize_t> dims;
     {
         QMutexLocker lock(&HdfFile::ioMutex());
@@ -370,6 +371,9 @@ void ImagingH5::frames(const QString &path, int chunk, const std::atomic_bool &c
         ImageUtil::cancel(cancel);
         hsize_t n = std::min(hsize_t(actualChunk), dims[0] - start);
         {
+            QElapsedTimer clock;
+            if (readNs)
+                clock.start();
             QMutexLocker lock(&HdfFile::ioMutex());
             Handle ds(H5Dopen2(m_file, path.toUtf8().constData(), H5P_DEFAULT), H5Dclose),
                 sp(H5Dget_space(ds), H5Sclose);
@@ -377,6 +381,8 @@ void ImagingH5::frames(const QString &path, int chunk, const std::atomic_bool &c
             check(H5Sselect_hyperslab(sp, H5S_SELECT_SET, offset, nullptr, counts, nullptr));
             Handle mem(H5Screate_simple(3, counts, nullptr), H5Sclose);
             check(H5Dread(ds, H5T_NATIVE_ULLONG, mem, sp, H5P_DEFAULT, buffer.data()));
+            if (readNs)
+                *readNs += clock.nsecsElapsed();
         }
         for (hsize_t local = 0; local < n; ++local) {
             ImageUtil::cancel(cancel);

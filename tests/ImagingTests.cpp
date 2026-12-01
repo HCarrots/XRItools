@@ -30,6 +30,46 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     std::atomic_bool stop{false};
     try {
+        const auto args = app.arguments();
+        if (args.size() >= 3 && args[1] == "--bench") {
+            auto config = Imaging::loadConfig(args[2]);
+            int repeat = 1, threads = 1;
+            for (qsizetype i = 3; i < args.size(); i += 2) {
+                bool ok = false;
+                const auto value = args.value(i + 1).toInt(&ok);
+                if (!ok || value < 1 || (args[i] != "--repeat" && args[i] != "--threads"))
+                    ImageUtil::fail("Usage: --bench <config.json> [--threads N] [--repeat K]");
+                (args[i] == "--threads" ? threads : repeat) = value;
+            }
+            if (threads != 1)
+                ImageUtil::fail("The baseline build supports only one thread");
+            QTemporaryDir scratch;
+            if (!scratch.isValid())
+                ImageUtil::fail("Cannot create benchmark output directory");
+            QMap<QString, QVector<double>> milliseconds;
+            QJsonObject report, phases;
+            for (int i = 0; i < repeat; ++i) {
+                auto runtime = config["runtime"].toObject();
+                runtime["output_dir"] = scratch.filePath(QString::number(i));
+                config["runtime"] = runtime;
+                report = config.contains("direct") ? BondImaging::run(config, stop).diagnostics
+                                                    : Imaging::run(config, stop).summary;
+                phases = report["timings"].toObject();
+                for (auto phase = phases.constBegin(); phase != phases.constEnd(); ++phase)
+                    milliseconds[phase.key()].append(phase.value().toObject()["wall_ms"].toDouble());
+            }
+            for (auto it = milliseconds.constBegin(); it != milliseconds.constEnd(); ++it) {
+                auto phase = phases[it.key()].toObject();
+                phase["wall_ms"] = ImageUtil::percentile(it.value(), 50);
+                phases[it.key()] = phase;
+            }
+            QJsonObject result{{"threads", threads}, {"repeats", repeat}, {"timings", phases}};
+            for (const auto &key : {"nnls_iterations", "tv_iterations", "gain_iterations"})
+                if (report.contains(key))
+                    result[key] = report[key];
+            std::cout << QJsonDocument(result).toJson().constData();
+            return 0;
+        }
         if (argc == 4 && QString::fromLocal8Bit(argv[1]) == "--bond-reference") {
             QString ignoredOutput;
             auto config = Imaging::loadConfig(QString::fromLocal8Bit(argv[2]), &ignoredOutput);

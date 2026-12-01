@@ -195,6 +195,7 @@ void BondImaging::saveV2(const QString &path, const DirectVolume &v, const std::
             crystals.append(BondDirect::crystalJson(crystal, stop));
         }
         auto diagnostics = v.diagnostics;
+        diagnostics.remove("timings");
         diagnostics["schema"] = "XRI.bond.v2";
         diagnostics["mode"] = "direct";
         hd.writeText(root + "crystal_json", QString::fromUtf8(QJsonDocument(

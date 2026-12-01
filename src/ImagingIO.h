@@ -25,7 +25,7 @@ class ImagingH5 {
     void attributes(const QString &object, const QJsonObject &);
     void scales(const QString &volume, const QStringList &axes);
     void frames(const QString &, int chunk, const std::atomic_bool &,
-                const std::function<void(int, const quint64 *, int, int)> &) const;
+                const std::function<void(int, const quint64 *, int, int)> &, qint64 *readNs = nullptr) const;
 
   private:
     hid_t m_file = -1;

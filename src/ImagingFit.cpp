@@ -1,4 +1,5 @@
 #include "ImagingFit.h"
+#include "Bench.h"
 #include "ImagingIO.h"
 #include <QTemporaryFile>
 #include <algorithm>
@@ -70,7 +71,7 @@ WeightedGram buildGram(const ImageMatrix &op, const ImageMatrix &w, const ImageM
 }
 } // namespace
 OperatorFit fitOperators(const QVector<FitObservation> &obs, const QJsonObject &rec, const QJsonObject &stats,
-                         const std::atomic_bool &stop, Imaging::Progress log) {
+                         const std::atomic_bool &stop, Imaging::Progress log, QJsonObject *timings) {
     if (obs.isEmpty())
         fail("No crystals in reconstruction");
     const int nx = int(obs.first().response->cols()), sites = int(obs.first().data->cols());
@@ -143,6 +144,7 @@ OperatorFit fitOperators(const QVector<FitObservation> &obs, const QJsonObject &
                         out.weightedH.row(caches[a].pairs[begin + k]) += g * g * tile.row(k);
                 });
         }
+        const Bench::Phase phase(timings, "nnls", qint64(out.b.size()) * sizeof(double));
         out.rho = Imaging::nnls(out.normal(), out.b, rec["nnls_max_iterations"].toInt(),
                                 rec["nnls_tolerance"].toDouble(), stop, &out.nnls, out.rho);
     };

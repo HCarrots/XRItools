@@ -1,4 +1,5 @@
 #include "BondDirect.h"
+#include "Bench.h"
 #include "ImagingIO.h"
 #include <QCache>
 #include <QCoreApplication>
@@ -446,6 +447,9 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
         counts.fill(0., cells * nx);
     }
     QVector<double> frameCounts(ne, 0.), lost(spatial->crystals.size(), 0.), raw(lost.size(), 0.);
+    QElapsedTimer clock;
+    clock.start();
+    qint64 readNs = 0;
     const ImagingH5 source(sample.file);
     source.frames("/entry/data/" + spatial->config["acquisition"].toObject()["detector"].toString(),
                   spatial->config["runtime"].toObject()["chunk_frames"].toInt(), stop,
@@ -476,7 +480,8 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
         if (progress && frame % 128 == 0)
             progress(message("逐晶体分箱 %1 / %2").arg(frame + 1).arg(sample.monitor.size()),
                      95 * frame / int(sample.monitor.size()));
-    });
+    }, &readNs);
+    const auto computeNs = clock.nsecsElapsed() - readNs;
     QJsonArray counts, dropped, rawCounts, outside;
     for (auto value : frameCounts)
         counts.append(value);
@@ -486,6 +491,11 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
         outside.append(outOfRange[i]);
     }
     out->diagnostics = spatial->diagnostics;
+    auto timings = out->diagnostics["timings"].toObject();
+    Bench::record(timings, "counts_read", readNs, qint64(sample.imageSize.width()) * sample.imageSize.height() *
+                  sample.monitor.size() * sizeof(quint64));
+    Bench::record(timings, "counts_compute", computeNs);
+    out->diagnostics["timings"] = timings;
     out->diagnostics["channel_counts"] = counts;
     out->diagnostics["raw_counts_by_crystal"] = rawCounts;
     out->diagnostics["out_of_range_counts_by_crystal"] = dropped;
@@ -510,6 +520,8 @@ DirectVolume BondImaging::build(const DirectProjections &prepared, const QJsonOb
     volume.dose = prepared.dose;
     volume.channelCovered = prepared.covered;
     volume.diagnostics = prepared.diagnostics;
+    auto timings = volume.diagnostics["timings"].toObject();
+    Bench::Phase phase(&timings, "build", spatial.rateBytes);
     const auto nx = volume.axes[1].size(), sites = volume.axes[2].size() * volume.axes[3].size();
     const bool normalized = volume.diagnostics["monitor_normalized"].toBool();
     const double reference = volume.diagnostics["I0_ref"].toDouble();
@@ -531,6 +543,8 @@ DirectVolume BondImaging::build(const DirectProjections &prepared, const QJsonOb
         retained.append(total);
     }
     volume.diagnostics["retained_counts_before_float32"] = retained;
+    phase.finish();
+    volume.diagnostics["timings"] = timings;
     volume.diagnostics["schema"] = "XRI.bond.v2";
     volume.diagnostics["mode"] = "direct";
     volume.diagnostics["background_processing"] = "voxel spectroscopy only";

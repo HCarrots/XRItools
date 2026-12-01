@@ -1,4 +1,5 @@
 #include "BondDirect.h"
+#include "Bench.h"
 #include "Absorption.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
@@ -771,7 +772,7 @@ SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &vali
                              const Imaging::Progress &log,
                              const QVector<double> &trainingX = {},
                              QVector<QHash<double, ImagingSpotFit>> *spotCaches = nullptr,
-                             const FoilModels *prepared = nullptr) {
+                             const FoilModels *prepared = nullptr, QJsonObject *timings = nullptr) {
     QVector<RoiData> accepted;
     QVector<ImagingPsf> models;
     auto acq = c["acquisition"].toObject(), rec = c["reconstruction"].toObject();
@@ -845,7 +846,8 @@ SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &vali
     // Energy-resolved bond reconstruction has separate, per-energy statistics.
     const auto stats =
         (!result.directory.isEmpty() || !trainingX.isEmpty()) ? c["statistics"].toObject() : QJsonObject{};
-    auto fit = fitOperators(observations, rec, stats, stop, log);
+    const Bench::Phase fitPhase(timings, "fit_operators");
+    auto fit = fitOperators(observations, rec, stats, stop, log, timings);
     const int iterations = int(fit.history.size());
     return {std::move(accepted),
             std::move(keys),
@@ -1456,6 +1458,8 @@ QJsonObject compareGeometry(const QVector<CrystalGeometry> &crystals, const Foil
 
 std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
     const BondInputs &inputs, const QJsonObject &settings, const std::atomic_bool &stop, Imaging::Progress progress) {
+    QJsonObject timings;
+    Bench::Phase geometryPhase(&timings, "prepare_geometry");
     auto model = std::make_shared<DirectSpatial>();
     model->inputs = inputs;
     model->config = BondDirect::configuration(settings, QDir::currentPath());
@@ -1614,6 +1618,8 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
             comparison["message"] = referenceError;
         model->diagnostics["geometry_reference_comparison"] = comparison;
     }
+    geometryPhase.finish();
+    model->diagnostics["timings"] = timings;
     BondDirect::checkSources(*model);
     if (progress)
         progress(QCoreApplication::translate("BondVolume", "晶体几何标定完成"), 100);
@@ -1643,6 +1649,7 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
             progress(message, percent);
     };
     try {
+        QJsonObject timings;
         saveJson(directory + "/config.resolved.json", savedConfiguration(c));
         saveJson(directory + "/input_validation.json", validation.report);
         const auto &band = validation.energyBand;
@@ -1682,7 +1689,9 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
         const auto &foilEnergy = validation.calibration.axes[1];
         const double span = band.energies.last() - band.energies.first();
         const double scale = band.mode == "full" || span > 0. ? span / (foilEnergy.last() - foilEnergy.first()) : 1.;
+        Bench::Phase calibrationPhase(&timings, "calibration");
         auto prepared = prepareFoil(c, validation, directory, stop, log, band.calibrationWeights, native, scale);
+        calibrationPhase.finish();
         auto &selected = prepared.selected;
         if (!validation.verification.file.isEmpty())
             log(QCoreApplication::translate("Imaging", "正在用独立薄膜比较目标能区的空间响应…"), 24);
@@ -1694,12 +1703,14 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
             log(QCoreApplication::translate("Imaging", "空间响应对照已保存。可比较的 ROI 数为 %1。")
                     .arg(verification["comparable_roi_count"].toInt()), 24);
         log("2/6 Integrating sample images on the sample energy grid", 25);
+        Bench::Phase samplePhase(&timings, "sample");
         sample(c, validation, selected, directory, stop, progress);
+        samplePhase.finish();
         log(QCoreApplication::translate("Imaging", "3/6 准备晶体光斑模型和质心轨迹"), 46);
         ImagingResult result;
         result.directory = directory;
         const auto *preparedModels = prepared.cache["status"] == "uncached" ? nullptr : &prepared.models;
-        auto solution = solveSpatial(c, validation, selected, result, stop, log, {}, nullptr, preparedModels);
+        auto solution = solveSpatial(c, validation, selected, result, stop, log, {}, nullptr, preparedModels, &timings);
         const auto &[accepted, keys, response, operators, gains, history, h, b, rho, nnlsInfo, gainConverged,
                      gainIteration, dx, weightedH, varianceFloors, absorption] = solution;
         if (!absorption.tRel.isEmpty() && absorption.json()["warning"].toBool())
@@ -1720,6 +1731,7 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
         ImagingSolverInfo tvInfo;
         double beta = 0;
         if (tvSettings["enabled"].toBool()) {
+            const Bench::Phase phase(&timings, "tv", qint64(b.size()) * sizeof(double));
             log("5/6 Fixed-gain nonnegative TV", 75);
             beta = tvLambda(tvSettings, b, spacing);
             log(QString("TV lambda = %1").arg(beta, 0, 'g', 12), 75);
@@ -1873,6 +1885,7 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
             metadata["tv_converged"] = tvInfo.converged;
             metadata["tv_lambda"] = beta;
         }
+        Bench::Phase exportPhase(&timings, "export_volume", qint64(result.primary.size()) * sizeof(double));
         exportVolume(directory + "/reconstruction.h5", result.primary, result.axes, directory, method,
                      metadata, result.sensitivity, result.eigenvalues);
         exportVolume(directory + "/reconstruction_nnls.h5", rho, result.axes, directory,
@@ -1940,6 +1953,8 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
             log(QCoreApplication::translate("Imaging", "正在保存 Avizo 体数据 reconstruction.am"), 99);
             exportAvizo(directory + "/reconstruction.am", result, stop);
         }
+        exportPhase.finish();
+        result.summary["timings"] = timings;
         saveJson(directory + "/summary.json", result.summary);
         log("Completed: " + directory + "/reconstruction.h5", 100);
         return result;
