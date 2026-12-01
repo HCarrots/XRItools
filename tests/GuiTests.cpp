@@ -715,7 +715,8 @@ class GuiTests : public QObject {
         imaging->applyConfiguration(config);
         auto ixs = window.openBondImaging();
         auto directConfig = config;
-        directConfig["direct"] = QJsonObject{{"analyzer_kev", 1.}};
+        directConfig["direct"] = QJsonObject{{"geometry_source", "reference"}, {"analyzer_kev", 1.},
+                                               {"validate_against_reference", false}};
         ixs->applyConfiguration(directConfig);
         auto select = window.findChild<QAction *>("SpecifyWorkspace");
         QVERIFY(select && QDir(temp.path()).mkdir("Work"));
@@ -802,8 +803,12 @@ class GuiTests : public QObject {
         QFile geometry(temp.filePath("geometry.tsv"));
         QVERIFY(geometry.open(QIODevice::WriteOnly));
         QVERIFY(geometry.write("key\tq_inv_angstrom\tanalyzer_kev\tangle_deg\n"
-                               "1_test\t4\t1\t30\n2_second\t6\t2\t45\n") > 0);
+                               "1_test\t\t1\t30\n2_second\t\t2\t45\n") > 0);
         geometry.close();
+        auto input = config["input"].toObject();
+        QVERIFY(QFile::remove(input["calibration_nxs"].toString()));
+        input["calibration_nxs"] = "";
+        config["input"] = input;
         config["direct"] = QJsonObject{{"q_geometry", geometry.fileName()}, {"monitor_normalized", false}};
         config["reconstruction"] = QJsonObject{{"fit_gains", "legacy ignored"}, {"anchor_roi", ""},
                                                {"nnls_tolerance", -1.}};
@@ -813,6 +818,20 @@ class GuiTests : public QObject {
         window.resize(1250, 840);
         window.show();
         auto *work = window.openBondImaging();
+        auto *source = work->findChild<QComboBox *>("BondGeometrySource");
+        auto *magnification = work->findChild<QLineEdit *>("BondMagnification");
+        auto *foil = work->findChild<QLineEdit *>("input.calibration_nxs");
+        QVERIFY(source && magnification && foil);
+        QCOMPARE(source->count(), 3);
+        QCOMPARE(source->currentData().toString(), QStringLiteral("analytic"));
+        work->selectStage(BondWorkspace::Calibrate);
+        QVERIFY(foil->isVisible() && foil->text().isEmpty());
+        source->setCurrentIndex(source->findData("table"));
+        QVERIFY(!magnification->isVisible());
+        source->setCurrentIndex(source->findData("reference"));
+        QVERIFY(foil->isVisible());
+        source->setCurrentIndex(source->findData("analytic"));
+        QVERIFY(magnification->isVisible());
         QVERIFY(work->importConfiguration(plan));
         auto *tabs = work->findChild<QTabWidget *>("BondSteps");
         auto *choices = work->findChild<QTableWidget *>("BondSpatialCrystals");
@@ -833,7 +852,8 @@ class GuiTests : public QObject {
         QCOMPARE(tabs->currentIndex(), int(BondWorkspace::Calibrate));
         QVERIFY(click("CalibrateBondGeometry"));
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-        QCOMPARE(choices->columnCount(), 7);
+        QCOMPARE(choices->columnCount(), 11);
+        QVERIFY(choices->isColumnHidden(10));
         QCOMPARE(choices->rowCount(), 2);
         choices->item(1, 6)->setCheckState(Qt::Unchecked);
         auto *estimate = work->findChild<QLabel *>("BondBinMemory");
@@ -845,6 +865,11 @@ class GuiTests : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
         QVERIFY2(work->hasResult(), qPrintable(work->statusText()));
         QCOMPARE(tabs->currentIndex(), int(BondWorkspace::Volume));
+        auto *depth = work->findChild<QLabel *>("BondDepthLabel");
+        auto *quality = work->findChild<QLabel *>("BondVolumeQuality");
+        QVERIFY(depth && depth->text().contains(QStringLiteral("相对深度")));
+        QVERIFY(quality && quality->text().contains(QStringLiteral("解析几何")) &&
+                quality->text().contains(QStringLiteral("ROI 计数质心")) && quality->text().contains("fwhm_px"));
         QCOMPARE(channels->columnCount(), 4);
         QCOMPARE(channels->rowCount(), 2);
         QCOMPARE(selector->count(), 2);
@@ -865,7 +890,9 @@ class GuiTests : public QObject {
         QVERIFY(click("SaveBondVolume"));
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
         QVERIFY(QFile::exists(output));
-        QCOMPARE(BondImaging::loadV2(output).crystals.size(), 2);
+        const auto loaded = BondImaging::loadV2(output);
+        QCOMPARE(loaded.crystals.size(), 2);
+        QCOMPARE(loaded.diagnostics["geometry_source"].toString(), QStringLiteral("analytic"));
     }
 
     void bondReferenceMaps() {
@@ -1103,10 +1130,9 @@ class GuiTests : public QObject {
         auto *imaging = window.openImaging();
         auto *bond = window.openBondImaging();
         const auto expected = QDir(WorkspacePaths::root()).filePath("Data/kapton/target_kapton_55.nxs");
-        for (auto *workflow : {static_cast<QWidget *>(imaging), static_cast<QWidget *>(bond)}) {
-            QCOMPARE(workflow->findChild<QLineEdit *>("input.calibration_nxs")->text(), expected);
-            QCOMPARE(workflow->findChild<QLineEdit *>("acquisition.calibration_exposure_s")->text(), QStringLiteral("0.5"));
-        }
+        QCOMPARE(imaging->findChild<QLineEdit *>("input.calibration_nxs")->text(), expected);
+        QCOMPARE(imaging->findChild<QLineEdit *>("acquisition.calibration_exposure_s")->text(), QStringLiteral("0.5"));
+        QVERIFY(bond->findChild<QLineEdit *>("input.calibration_nxs")->text().isEmpty());
     }
 
     void packagedFoilWithoutLocalCalibration() {
@@ -1120,15 +1146,14 @@ class GuiTests : public QObject {
         MainWindow window;
         auto *imaging = window.openImaging();
         auto *bond = window.openBondImaging();
-        for (auto *workflow : {static_cast<QWidget *>(imaging), static_cast<QWidget *>(bond)}) {
-            const auto foil = workflow->findChild<QLineEdit *>("input.calibration_nxs")->text();
-            const auto roi = workflow->findChild<QLineEdit *>("input.roi_table")->text();
-            QCOMPARE(QFileInfo(foil).fileName(), QStringLiteral("target_kapton_55.calibration.h5"));
-            QCOMPARE(QFileInfo(roi).fileName(), QStringLiteral("target_kapton_55.roi.json"));
-            QVERIFY(QFileInfo(foil).isFile() && QFileInfo(roi).isFile());
-            QCOMPARE(workflow->findChild<QLineEdit *>("acquisition.calibration_exposure_s")->text(),
-                     QStringLiteral("0.5"));
-        }
+        const auto foil = imaging->findChild<QLineEdit *>("input.calibration_nxs")->text();
+        const auto roi = imaging->findChild<QLineEdit *>("input.roi_table")->text();
+        QCOMPARE(QFileInfo(foil).fileName(), QStringLiteral("target_kapton_55.calibration.h5"));
+        QCOMPARE(QFileInfo(roi).fileName(), QStringLiteral("target_kapton_55.roi.json"));
+        QVERIFY(QFileInfo(foil).isFile() && QFileInfo(roi).isFile());
+        QCOMPARE(imaging->findChild<QLineEdit *>("acquisition.calibration_exposure_s")->text(), QStringLiteral("0.5"));
+        QCOMPARE(bond->findChild<QLineEdit *>("input.roi_table")->text(), roi);
+        QVERIFY(bond->findChild<QLineEdit *>("input.calibration_nxs")->text().isEmpty());
     }
 
     void exportLegacyRoiFromMenu() {

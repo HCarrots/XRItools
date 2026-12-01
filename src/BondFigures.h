@@ -23,6 +23,10 @@ class BondFigures : public QWidget {
                  const QVector<SurfaceTriangle> &second, const QString &caption,
                  const std::array<QColor, 2> &colors = {});
     bool hasMesh() const;
+    void setDepthAxisLabel(const QString &label) {
+        m_depthAxisLabel = label;
+        update();
+    }
     void setDepthProfile(const QVector<double> &relativeSensitivity, int index, double lowThreshold);
     // Capture the mesh and view so frames can be rendered on a worker thread.
     std::function<QImage(double)> rotationFrames(const QSize &size) const;
@@ -54,6 +58,7 @@ class BondFigures : public QWidget {
     double m_min = 0, m_max = 1, m_yaw = -.7, m_pitch = .46, m_zoom = 1.;
     bool m_signed = false;
     QString m_label, m_caption, m_sectionLabel;
+    QString m_depthAxisLabel = QStringLiteral("X (mm)");
     QPointF m_lastMouse;
     QVector<double> m_depthProfile;
     int m_depthIndex = -1;

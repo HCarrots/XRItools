@@ -1,5 +1,6 @@
 #include "BondDirect.h"
 #include "ImagingIO.h"
+#include <QCache>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QCryptographicHash>
@@ -10,6 +11,8 @@
 #include <QRegularExpression>
 #include <QtMath>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QMutex>
 #include <algorithm>
 #include <cmath>
 
@@ -61,11 +64,13 @@ QJsonObject BondDirect::sourceRevision(const QJsonObject &config) {
     if (!geometry.isEmpty())
         sources["geometry_table"] = geometry;
     const bool reference = direct["geometry_source"] == "reference";
+    const bool fitMagnification = direct["analytic"].toObject()["fit_magnification"].toBool();
     QJsonObject result;
     for (auto i = sources.constBegin(); i != sources.constEnd(); ++i) {
         const QFileInfo file(i.value().toString());
         const bool optional = i.key() == "calibration_nxs" && !reference;
-        if (optional && i.value().toString().isEmpty())
+        if (optional && (i.value().toString().isEmpty() ||
+                         (!fitMagnification && !direct["validate_against_reference"].toBool())))
             continue;
         if (!file.isFile()) {
             if (optional) {
@@ -75,11 +80,11 @@ QJsonObject BondDirect::sourceRevision(const QJsonObject &config) {
             fail(message("找不到输入文件：%1。").arg(file.filePath()));
         }
         QJsonArray revision{file.absoluteFilePath(), file.size(), file.lastModified().toMSecsSinceEpoch()};
-        if (i.key() == "geometry_table") {
+        if (i.key() == "geometry_table" || i.key() == "roi_table") {
             QFile source(file.absoluteFilePath());
             QCryptographicHash hash(QCryptographicHash::Sha256);
             if (!source.open(QIODevice::ReadOnly) || !hash.addData(&source))
-                fail(message("无法读取晶体几何 TSV：%1。").arg(file.absoluteFilePath()));
+                fail(message("无法读取输入文件：%1。").arg(file.absoluteFilePath()));
             revision.append(QString::fromLatin1(hash.result().toHex()));
         }
         result[i.key()] = revision;
@@ -182,6 +187,8 @@ BondDirect::Optics BondDirect::crystalOptics(const QMap<QString, Optics> &table,
         optics.fwhm = direct["analytic"].toObject()["fwhm_px"].toDouble(NAN);
     if (!(optics.energy > 0. && std::isfinite(optics.energy)))
         fail(message("晶体 %1 缺少分析器能量。请补充几何 TSV 或设置全局分析器能量。").arg(key));
+    if (std::isfinite(optics.angle))
+        optics.cosTwoTheta = std::cos(qDegreesToRadians(optics.angle));
     if (std::isfinite(optics.q)) {
         // Elastic approximation: q² = 2 k² (1 - cos(2θ)), with ℏc in keV Å.
         const double k = optics.energy / 1.97327;
@@ -189,26 +196,67 @@ BondDirect::Optics BondDirect::crystalOptics(const QMap<QString, Optics> &table,
         const double cosine = 1. - qOverK * qOverK / 2.;
         if (!std::isfinite(cosine) || std::abs(cosine) > 1. + 1e-9)
             fail(message("晶体 %1 的 q 与分析器能量不自洽，无法反推散射角。").arg(key));
-        const double inferred = qRadiansToDegrees(std::acos(std::clamp(cosine, -1., 1.)));
+        const double clamped = std::clamp(cosine, -1., 1.);
+        const double inferred = qRadiansToDegrees(std::acos(clamped));
         if (std::isfinite(optics.angle) && std::abs(inferred - optics.angle) > 2.)
             fail(message("晶体 %1 的 q 换算角与 2θ 相差超过 2°。").arg(key));
-        if (std::isnan(optics.angle))
+        if (std::isnan(optics.angle)) {
             optics.angle = inferred;
+            optics.cosTwoTheta = clamped;
+        }
     }
     return optics;
 }
 
-double BondDirect::analyticSpeed(double angle, double magnification, double pitch) {
-    const double cosine = std::cos(qDegreesToRadians(angle));
-    return magnification * std::sqrt(std::max(0., 1. - cosine * cosine)) / pitch;
+double BondDirect::analyticSpeed(double cosTwoTheta, double magnification, double pitch) {
+    if (!std::isfinite(cosTwoTheta))
+        return NAN;
+    const double sinTwoTheta = std::sqrt(std::max(0., 1. - cosTwoTheta * cosTwoTheta));
+    return magnification * sinTwoTheta / pitch;
 }
 
-void BondDirect::resolveAnalyticSlopes(CrystalGeometry &crystal, double speed, double direction) {
+QByteArray BondDirect::analyticGeometryKey(const DirectSpatial &spatial, double magnification) {
+    const auto &config = spatial.config;
+    const auto direct = config["direct"].toObject();
+    const auto analytic = direct["analytic"].toObject();
+    const auto size = spatial.inputs.validation.sample.imageSize;
+    const auto &revisions = spatial.inputs.sourceRevision;
+    const auto digest = [&](const char *file) -> QJsonValue {
+        const auto record = revisions[file].toArray();
+        return record.isEmpty() ? QJsonValue{} : record.last();
+    };
+    // Only slopes are cached. Count-weighted anchors depend on the current sample.
+    const QJsonObject key{{"geometry_source", direct["geometry_source"]}, {"geometry_table", digest("geometry_table")},
+                          {"roi_table", digest("roi_table")}, {"roi", config["roi"]},
+                          {"detector_shape", QJsonArray{size.height(), size.width()}}, {"magnification", magnification},
+                          {"trajectory_angle_deg", analytic["trajectory_angle_deg"]},
+                          {"pitch", config["acquisition"].toObject()["detector_pixel_pitch_mm"]},
+                          {"analyzer_kev", direct["analyzer_kev"]}, {"q_inv_angstrom", direct["q_inv_angstrom"]}};
+    return QCryptographicHash::hash(QJsonDocument(key).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256);
+}
+
+void BondDirect::resolveAnalyticSlopes(CrystalGeometry &crystal, double speed, double direction,
+                                      const QByteArray &cacheKey) {
+    static QMutex mutex;
+    static QCache<QByteArray, QPointF> slopes(512);
+    const auto key = cacheKey.isEmpty() ? QByteArray{} : cacheKey + crystal.key.toUtf8();
+    if (!key.isEmpty()) {
+        const QMutexLocker lock(&mutex);
+        if (const auto *cached = slopes.object(key)) {
+            crystal.rowSlope = cached->y();
+            crystal.columnSlope = cached->x();
+            return;
+        }
+    }
     // Positive depth goes down the detector at 0°, right at 90°, and up at 180°.
     direction = std::remainder(direction, 360.);
     const double radians = qDegreesToRadians(direction);
     crystal.rowSlope = std::abs(direction) == 90. ? 0. : speed * std::cos(radians);
     crystal.columnSlope = (direction == 0. || std::abs(direction) == 180.) ? 0. : speed * std::sin(radians);
+    if (!key.isEmpty()) {
+        const QMutexLocker lock(&mutex);
+        slopes.insert(key, new QPointF(crystal.columnSlope, crystal.rowSlope));
+    }
 }
 
 void BondDirect::setAnchors(QVector<CrystalGeometry> &crystals, const DirectSpatial &spatial,
@@ -307,6 +355,8 @@ void BondDirect::setGrid(DirectSpatial &spatial, const QVector<CrystalGeometry> 
         fail(message("直接分箱所需内存超过 1 GiB。请减少晶体或扫描范围，或增大 X 分箱间距。"));
     spatial.crystals = crystals;
     spatial.firstXBin = first;
+    // Analytic and table depth is relative to the selected anchor (u = 0).
+    // x_origin_mm shifts the displayed axis without shifting its bins.
     spatial.x.resize(nx);
     for (int k = 0; k < nx; ++k) {
         spatial.x[k] = offset + (first + k) * step;

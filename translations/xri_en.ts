@@ -35,6 +35,18 @@
             <source>左键拖动旋转 · 滚轮缩放 · 双击复位</source>
             <translation>Left-drag to rotate · Scroll to zoom · Double-click to reset</translation>
         </message>
+        <message>
+            <source>Y (mm) · %1 · %2</source>
+            <translation>Y (mm) · %1 · %2</translation>
+        </message>
+        <message>
+            <source>%1 · %2 · %3</source>
+            <translation>%1 · %2 · %3</translation>
+        </message>
+        <message>
+            <source>相对灵敏度 · %1</source>
+            <translation>Relative sensitivity · %1</translation>
+        </message>
     </context>
     <context>
         <name>BondVolume</name>
@@ -232,6 +244,78 @@
         <message><source>所选通道未收敛，无法计算浓度比。</source><translation>A selected channel did not converge.</translation></message>
         <message><source>分母下限须为正且有限。</source><translation>The denominator floor must be positive and finite.</translation></message>
         <message><source>浓度比通道索引须为非负整数。</source><translation>Concentration channel indices must be nonnegative integers.</translation></message>
+        <message>
+            <source>无法读取输入文件：%1。</source>
+            <translation>Cannot read input file %1.</translation>
+        </message>
+        <message>
+            <source>晶体几何 TSV 第 %1 行无效：%2。</source>
+            <translation>Invalid crystal geometry TSV row %1 for %2.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的 q 与分析器能量不自洽，无法反推散射角。</source>
+            <translation>Crystal %1 has incompatible q and analyzer energy. Check the scattering angle inputs.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的 q 换算角与 2θ 相差超过 2°。</source>
+            <translation>For crystal %1, the angle inferred from q differs from 2θ by more than 2°.</translation>
+        </message>
+        <message>
+            <source>计算 ROI 质心</source>
+            <translation>Compute ROI centroids</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的 ROI 质心无法计算。请检查 ROI 计数，或选择其他锚点。</source>
+            <translation>Cannot compute the ROI centroid for crystal %1. Check the ROI counts or choose a different anchor.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的几何轨迹无效。</source>
+            <translation>Crystal %1 has an invalid geometry trajectory.</translation>
+        </message>
+        <message>
+            <source>X 分箱需有 2 至 4096 箱。请调整 X 分箱间距或 ROI 范围。</source>
+            <translation>X needs 2 to 4096 bins. Adjust the bin spacing or ROI extent.</translation>
+        </message>
+        <message>
+            <source>相对深度原点与分箱步长的数量级差异过大。</source>
+            <translation>The depth origin is too large for the bin spacing.</translation>
+        </message>
+        <message>
+            <source>参考扫描与解析参数没有可用于标定 M 的共同晶体。</source>
+            <translation>The reference scan and analytic parameters have no crystal in common for fitting M.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的显式斜率只能用于参数表模式。</source>
+            <translation>Use Slope Table mode to supply explicit slopes for crystal %1.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 缺少散射角。请提供 2θ，或提供 q 与分析器能量。</source>
+            <translation>Crystal %1 needs a scattering angle. Supply 2θ or q and analyzer energy.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的位移斜率无效。请检查散射角或参数表斜率。</source>
+            <translation>Crystal %1 has invalid displacement slopes. Check the scattering angle or table slopes.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的空间 FWHM 超出有效范围。</source>
+            <translation>Crystal %1 has an invalid spatial FWHM.</translation>
+        </message>
+        <message>
+            <source>晶体几何 TSV 路径冲突。请只填写 geometry_table。</source>
+            <translation>The crystal geometry TSV paths conflict. Specify geometry_table only.</translation>
+        </message>
+        <message>
+            <source>参考扫描模式需要薄膜 NeXus 文件。</source>
+            <translation>Reference Scan mode needs a foil NeXus file.</translation>
+        </message>
+        <message>
+            <source>直接分箱参数无效：%1。</source>
+            <translation>Invalid direct binning parameter %1.</translation>
+        </message>
+        <message>
+            <source>用参考扫描标定 M 时，请选择几何参考扫描。</source>
+            <translation>Select a geometry reference scan to fit M.</translation>
+        </message>
     </context>
     <context>
         <name>BondWorkspace</name>
@@ -1225,6 +1309,210 @@
             <translation>No isosurface at this threshold. Adjust the threshold.</translation>
         </message>
         <message><source>吸收修正</source><translation>Absorption correction</translation></message>
+        <message>
+            <source>解析几何</source>
+            <translation>Analytic Geometry</translation>
+        </message>
+        <message>
+            <source>几何参考扫描</source>
+            <translation>Geometry Reference Scan</translation>
+        </message>
+        <message>
+            <source>参数表</source>
+            <translation>Slope Table</translation>
+        </message>
+        <message>
+            <source>几何来源</source>
+            <translation>Geometry Source</translation>
+        </message>
+        <message>
+            <source>选择几何参考扫描</source>
+            <translation>Select Geometry Reference Scan</translation>
+        </message>
+        <message>
+            <source>与参考比较</source>
+            <translation>Compare with Reference</translation>
+        </message>
+        <message>
+            <source>放大率 M</source>
+            <translation>Magnification M</translation>
+        </message>
+        <message>
+            <source>分析器到探测器的距离 ÷ 样品到分析器的距离</source>
+            <translation>Analyzer-to-detector distance divided by sample-to-analyzer distance</translation>
+        </message>
+        <message>
+            <source>方向角 α / °</source>
+            <translation>Trajectory angle α (°)</translation>
+        </message>
+        <message>
+            <source>0° 沿行向下，90° 沿列向右，180° 沿行向上</source>
+            <translation>0° down the rows, 90° right along the columns, 180° up the rows</translation>
+        </message>
+        <message>
+            <source>用参考扫描标定 M</source>
+            <translation>Fit M from Reference</translation>
+        </message>
+        <message>
+            <source>ROI 计数质心</source>
+            <translation>ROI Count Centroid</translation>
+        </message>
+        <message>
+            <source>探测器中心</source>
+            <translation>Detector Center</translation>
+        </message>
+        <message>
+            <source>指定像素</source>
+            <translation>Specified Pixel</translation>
+        </message>
+        <message>
+            <source>深度锚点</source>
+            <translation>Depth Anchor</translation>
+        </message>
+        <message>
+            <source>锚点行 / px</source>
+            <translation>Anchor row (px)</translation>
+        </message>
+        <message>
+            <source>锚点列 / px</source>
+            <translation>Anchor column (px)</translation>
+        </message>
+        <message>
+            <source>相对深度原点 / mm</source>
+            <translation>Relative depth origin (mm)</translation>
+        </message>
+        <message>
+            <source>FWHM / px</source>
+            <translation>FWHM (px)</translation>
+        </message>
+        <message>
+            <source>相对深度以锚点为基准，再加上原点偏移。</source>
+            <translation>Relative depth is measured from the anchor and shifted by the origin offset.</translation>
+        </message>
+        <message>
+            <source>备用 q / Å⁻¹</source>
+            <translation>Fallback q (Å⁻¹)</translation>
+        </message>
+        <message>
+            <source>2θ / °</source>
+            <translation>2θ (°)</translation>
+        </message>
+        <message>
+            <source>位移 / px/mm</source>
+            <translation>Speed (px/mm)</translation>
+        </message>
+        <message>
+            <source>尺度 / mm/px</source>
+            <translation>Scale (mm/px)</translation>
+        </message>
+        <message>
+            <source>来源</source>
+            <translation>Source</translation>
+        </message>
+        <message>
+            <source>几何参考扫描（可选）</source>
+            <translation>Geometry Reference Scan (Optional)</translation>
+        </message>
+        <message>
+            <source>请输入有效数值（%1）。</source>
+            <translation>Enter a valid value for %1.</translation>
+        </message>
+        <message>
+            <source>X 分箱间距</source>
+            <translation>X bin spacing</translation>
+        </message>
+        <message>
+            <source>方向角 α</source>
+            <translation>Trajectory angle α</translation>
+        </message>
+        <message>
+            <source>混合模式</source>
+            <translation>Hybrid mode</translation>
+        </message>
+        <message>
+            <source>检查 M、2θ 和方向角 α 的符号。</source>
+            <translation>Check M, 2θ, and the sign of the trajectory angle α.</translation>
+        </message>
+        <message>
+            <source>一致</source>
+            <translation>Match</translation>
+        </message>
+        <message>
+            <source>不一致</source>
+            <translation>Mismatch</translation>
+        </message>
+        <message>
+            <source>未比对</source>
+            <translation>Unavailable</translation>
+        </message>
+        <message>
+            <source>ROI 投影的深度范围超出参考扫描实测范围。</source>
+            <translation>The projected ROI extends beyond the measured depth range of the reference scan.</translation>
+        </message>
+        <message>
+            <source>部分晶体的几何与参考扫描不一致。</source>
+            <translation>The geometry of some crystals differs from the reference scan.</translation>
+        </message>
+        <message>
+            <source>没有可与参考扫描比对的晶体。</source>
+            <translation>No crystals could be compared with the reference scan.</translation>
+        </message>
+        <message>
+            <source>几何警告</source>
+            <translation>Geometry Warning</translation>
+        </message>
+        <message>
+            <source>IXS 衬度分析失败</source>
+            <translation>IXS Contrast Analysis Failed</translation>
+        </message>
+        <message>
+            <source>FWHM 中位数 %1 mm</source>
+            <translation>Median FWHM %1 mm</translation>
+        </message>
+        <message>
+            <source>分辨率：未知（未提供 fwhm_px）</source>
+            <translation>Resolution unknown (fwhm_px not supplied)</translation>
+        </message>
+        <message>
+            <source>X 分箱间距 %1 mm · %2</source>
+            <translation>X bin spacing %1 mm · %2</translation>
+        </message>
+        <message>
+            <source> · 几何来源 %1</source>
+            <translation> · Geometry %1</translation>
+        </message>
+        <message>
+            <source> · 混合模式</source>
+            <translation> · Hybrid mode</translation>
+        </message>
+        <message>
+            <source> · M %1 · α %2°</source>
+            <translation> · M %1 · α %2°</translation>
+        </message>
+        <message>
+            <source> · 锚点 %1 · 原点 %2 mm</source>
+            <translation> · Anchor %1 · Origin %2 mm</translation>
+        </message>
+        <message>
+            <source>FWHM %1 mm</source>
+            <translation>FWHM %1 mm</translation>
+        </message>
+        <message>
+            <source>legacy · 旧格式（联合反演）</source>
+            <translation>legacy · Joint reconstruction</translation>
+        </message>
+        <message>
+            <source>相对深度 (mm)</source>
+            <translation>Relative depth (mm)</translation>
+        </message>
+        <message>
+            <source>%1 %2 · Y %3 · Z %4 mm · 原始谱含未收敛通道</source>
+            <translation>%1 %2 · Y %3 · Z %4 mm · Raw spectrum includes unconverged channels</translation>
+        </message>
+        <message>
+            <source>%1 %2 · Y %3 · Z %4 mm</source>
+            <translation>%1 %2 · Y %3 · Z %4 mm</translation>
+        </message>
     </context>
     <context>
         <name>ComptonProcessing</name>
@@ -1826,6 +2114,10 @@ Settings (outer to inner): %4</translation>
         <message>
             <source>%1循环顺序须包含所需的每个轴，且每个轴只出现一次。</source>
             <translation>The loop order for %1 must contain each required axis exactly once.</translation>
+        </message>
+        <message>
+            <source>三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。</source>
+            <translation>3D imaging needs a foil calibration scan. Select a foil NeXus file.</translation>
         </message>
     </context>
     <context>
@@ -2805,6 +3097,10 @@ Settings (outer to inner): %4</translation>
         <message><source>分析器能量 / keV</source><translation>Analyzer energy / keV</translation></message>
         <message><source>能量区间 / keV</source><translation>Energy windows / keV</translation></message>
         <message><source>单一能量损失要求所有采用晶体的分析器能量一致，否则请限制晶体或改用区间模式。</source><translation>Fixed energy loss requires a common analyzer energy. Restrict the crystals or select window mode.</translation></message>
+        <message>
+            <source>三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。</source>
+            <translation>3D imaging needs a foil calibration scan. Select a foil NeXus file.</translation>
+        </message>
     </context>
     <context>
         <name>ImagingIO</name>

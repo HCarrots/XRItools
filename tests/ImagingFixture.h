@@ -7,12 +7,15 @@ namespace ImagingFixture {
 inline QJsonObject create(const QString &directory, bool missing = false, bool reorderedRepeat = false,
                           bool energyOuter = false, bool spectral = false, bool spatial = false,
                           bool twoCrystals = false, int sampleEnergyPoints = 2,
-                          std::array<double, 2> foilEnergyRange = {1., 2.}, bool crystalElastic = false) {
+                          std::array<double, 2> foilEnergyRange = {1., 2.}, bool crystalElastic = false,
+                          bool integerFoilTrajectory = false) {
     if (!QDir().mkpath(directory))
         ImageUtil::fail("Cannot create imaging fixture directory");
     int height = 47, width = twoCrystals ? 38 : 19;
-    auto spot = [](double x, int row, int col) {
-        double u = (row - 23 - 10 * x) / 1.1, v = (col % 19 - 9 - .3 * x) / 1.3;
+    auto spot = [integerFoilTrajectory](double x, int row, int col) {
+        const double rowSlope = integerFoilTrajectory ? 8. : 10.;
+        const double colSlope = integerFoilTrajectory ? 4. : .3;
+        double u = (row - 23 - rowSlope * x) / 1.1, v = (col % 19 - 9 - colSlope * x) / 1.3;
         return 2000 * std::exp(-(u * u - .2 * u * v + v * v) / (2 * .99));
     };
     auto write = [](ImagingH5 &f, const QString &path, const QVector<double> &data) {

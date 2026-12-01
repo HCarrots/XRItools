@@ -1396,6 +1396,64 @@ std::shared_ptr<const BondInputs> BondImaging::prepareInputs(const QJsonObject &
     return out;
 }
 
+namespace {
+FoilModels referenceGeometry(const QJsonObject &config, const ImagingValidation &validation,
+                             const std::atomic_bool &stop, const Imaging::Progress &progress, QJsonObject &cache) {
+    auto foil = prepareFoil(config, validation, {}, stop, progress,
+                            Imaging::energyWeights(validation.calibration.axes[1]), true);
+    cache = foil.cache;
+    return cache["status"] == "uncached"
+               ? fitFoilModels(config, foil.selected, validation.calibration.axes[0], stop, progress)
+               : std::move(foil.models);
+}
+
+QJsonObject compareGeometry(const QVector<CrystalGeometry> &crystals, const FoilModels &fits,
+                            const QMap<QString, double> &referenceCosines, const QString &source,
+                            const QString &path, double magnification, double direction,
+                            double pitch, const std::atomic_bool &stop) {
+    QJsonObject rows;
+    qsizetype compared = 0;
+    bool mismatch = false;
+    for (const auto &crystal : crystals) {
+        cancel(stop);
+        QJsonObject row{{"key", crystal.key}, {"status", "unavailable"}};
+        const auto fit = fits.models.constFind(crystal.key);
+        if (fit != fits.models.cend()) {
+            // In reference mode, independently resolve the analytic form for comparison.
+            CrystalGeometry probe;
+            probe.rowSlope = crystal.rowSlope;
+            probe.columnSlope = crystal.columnSlope;
+            if (source == "reference") {
+                const double cosine = referenceCosines.value(crystal.key, NAN);
+                BondDirect::resolveAnalyticSlopes(probe, BondDirect::analyticSpeed(cosine, magnification, pitch),
+                                                 direction);
+            }
+            const double speed = std::hypot(probe.rowSlope, probe.columnSlope);
+            const double referenceSpeed = std::hypot(fit->rowSlope, fit->columnSlope);
+            if (speed > 0. && std::isfinite(speed) && referenceSpeed > 0. && std::isfinite(referenceSpeed)) {
+                const double ratio = speed / referenceSpeed;
+                const auto sign = [](double slope, double norm) {
+                    return std::abs(slope) <= 1e-12 * norm ? 0 : (slope > 0. ? 1 : -1);
+                };
+                const bool agrees = sign(probe.rowSlope, speed) == sign(fit->rowSlope, referenceSpeed) &&
+                                    sign(probe.columnSlope, speed) == sign(fit->columnSlope, referenceSpeed);
+                const bool ok = ratio >= .8 && ratio <= 1.2 && agrees;
+                mismatch |= !ok;
+                ++compared;
+                row[source == "table" ? "speed_table_px_per_mm" : "speed_analytic_px_per_mm"] = speed;
+                row["speed_reference_px_per_mm"] = referenceSpeed;
+                row["ratio"] = ratio;
+                row["sign_consistent"] = agrees;
+                row["status"] = ok ? "ok" : "mismatch";
+            }
+        }
+        rows[crystal.key] = row;
+    }
+    return {{"reference_file", path}, {"status", mismatch ? "mismatch" : compared ? "ok" : "unavailable"},
+            {"compared_crystals", qint64(compared)}, {"crystals", rows}};
+}
+}
+
 std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
     const BondInputs &inputs, const QJsonObject &settings, const std::atomic_bool &stop, Imaging::Progress progress) {
     auto model = std::make_shared<DirectSpatial>();
@@ -1408,6 +1466,10 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
     const auto direct = model->config["direct"].toObject();
     const auto source = direct["geometry_source"].toString();
     const bool reference = source == "reference";
+    if (!reference) {
+        scan.remove("calibration_nxs");
+        previous.remove("calibration_nxs");
+    }
     if (reference != (inputs.config["direct"].toObject()["geometry_source"] == "reference") ||
         scan != previous || model->config["acquisition"] != inputs.config["acquisition"] ||
         model->config["scan_loops"] != inputs.config["scan_loops"] || model->config["roi"] != inputs.config["roi"])
@@ -1423,21 +1485,72 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
                           {"anchor", reference ? QJsonValue("reference_intercept") : analytic["anchor"]}};
     if (!reference)
         model->diagnostics["x_origin_mm"] = analytic["x_origin_mm"];
-    if (source == "analytic") {
-        model->diagnostics["magnification"] = analytic["magnification"];
-        model->diagnostics["trajectory_angle_deg"] = analytic["trajectory_angle_deg"];
-    }
-
+    const auto referenceFile = model->config["input"].toObject()["calibration_nxs"].toString();
+    const bool fitMagnification = analytic["fit_magnification"].toBool();
+    const bool compareReference = direct["validate_against_reference"].toBool() && !referenceFile.isEmpty();
+    double magnification = analytic["magnification"].toDouble();
+    const double direction = analytic["trajectory_angle_deg"].toDouble();
     FoilModels fits;
+    QString referenceError;
     if (reference) {
-        auto foil = prepareFoil(model->config, validation, {}, stop, progress,
-                                Imaging::energyWeights(validation.calibration.axes[1]), true);
-        fits = foil.cache["status"] == "uncached"
-                   ? fitFoilModels(model->config, foil.selected, validation.calibration.axes[0], stop, progress)
-                   : std::move(foil.models);
+        QJsonObject cache;
+        fits = referenceGeometry(model->config, validation, stop, progress, cache);
         model->diagnostics["geometry_rejected"] = fits.rejected;
-        model->diagnostics["foil_calibration_cache"] = foil.cache;
+        model->diagnostics["foil_calibration_cache"] = cache;
+    } else if (fitMagnification || compareReference) {
+        try {
+            auto referenceConfig = model->config;
+            auto refDirect = direct;
+            auto refAnalytic = analytic;
+            refAnalytic["fit_magnification"] = false;
+            refDirect["analytic"] = refAnalytic;
+            refDirect["geometry_source"] = "reference";
+            referenceConfig["direct"] = refDirect;
+            const auto checkedReference = validate(referenceConfig, stop);
+            QJsonObject cache;
+            fits = referenceGeometry(referenceConfig, checkedReference, stop, progress, cache);
+            model->diagnostics["comparison_foil_cache"] = cache;
+        } catch (const std::exception &error) {
+            cancel(stop);
+            if (fitMagnification)
+                throw;
+            referenceError = QString::fromUtf8(error.what());
+        }
     }
+    if (fitMagnification) {
+        QVector<double> estimates;
+        QJsonObject perCrystal;
+        for (const auto &roi : validation.rois) {
+            cancel(stop);
+            const auto fit = fits.models.constFind(roi.key);
+            if (roi.excluded || fit == fits.models.cend())
+                continue;
+            const auto values = BondDirect::crystalOptics(optics, direct, roi.key);
+            const double sine = BondDirect::analyticSpeed(values.cosTwoTheta, 1., 1.);
+            if (!(sine > 0. && std::isfinite(sine)))
+                continue;
+            const double estimate = std::hypot(fit->rowSlope, fit->columnSlope) * pitch / sine;
+            if (estimate > 0. && std::isfinite(estimate)) {
+                estimates.append(estimate);
+                perCrystal[roi.key] = estimate;
+            }
+        }
+        if (estimates.isEmpty())
+            fail(QCoreApplication::translate("BondVolume", "参考扫描与解析参数没有可用于标定 M 的共同晶体。"));
+        magnification = percentile(estimates, 50.);
+        for (auto &estimate : estimates)
+            estimate = std::abs(estimate - magnification);
+        model->diagnostics["magnification_fit"] = QJsonObject{{"reference_file", referenceFile},
+            {"median", magnification}, {"mad", percentile(estimates, 50.)}, {"by_crystal", perCrystal}};
+    }
+    QByteArray cacheKey;
+    if (source == "analytic") {
+        model->diagnostics["magnification"] = magnification;
+        model->diagnostics["trajectory_angle_deg"] = direction;
+        cacheKey = BondDirect::analyticGeometryKey(*model, magnification);
+        model->diagnostics["analytic_geometry_key"] = QString::fromLatin1(cacheKey.toHex());
+    }
+    QMap<QString, double> referenceCosines;
     QVector<CrystalGeometry> crystals;
     for (const auto &roi : validation.rois) {
         cancel(stop);
@@ -1454,6 +1567,8 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
         if (source != "table" && (std::isfinite(values.row) || std::isfinite(values.column)))
             fail(QCoreApplication::translate("BondVolume", "晶体 %1 的显式斜率只能用于参数表模式。").arg(roi.key));
         if (reference) {
+            if (compareReference && std::abs(values.cosTwoTheta) < 1.)
+                referenceCosines.insert(roi.key, values.cosTwoTheta);
             const auto &fit = fits.models[roi.key];
             crystal.rowSlope = fit.rowSlope;
             crystal.columnSlope = fit.columnSlope;
@@ -1471,12 +1586,13 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
                 if (!std::isfinite(values.angle))
                     fail(QCoreApplication::translate("BondVolume", "晶体 %1 缺少散射角。请提供 2θ，或提供 q 与分析器能量。")
                              .arg(roi.key));
-                const double speed = BondDirect::analyticSpeed(values.angle, analytic["magnification"].toDouble(), pitch);
-                BondDirect::resolveAnalyticSlopes(crystal, speed, analytic["trajectory_angle_deg"].toDouble());
+                const double speed = BondDirect::analyticSpeed(values.cosTwoTheta, magnification, pitch);
+                BondDirect::resolveAnalyticSlopes(crystal, speed, direction, cacheKey);
             } else {
                 crystal.rowSlope = values.row;
                 crystal.columnSlope = values.column;
             }
+            // Use the same signed-slope norm as table mode so an exported slope pair preserves automatic bin spacing.
             const double speed = std::hypot(crystal.rowSlope, crystal.columnSlope);
             if (!(speed > 0. && std::isfinite(speed) && std::isfinite(1. / speed)))
                 fail(QCoreApplication::translate("BondVolume", "晶体 %1 的位移斜率无效。请检查散射角或参数表斜率。").arg(roi.key));
@@ -1491,6 +1607,13 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
     if (!reference)
         BondDirect::setAnchors(crystals, *model, stop, progress);
     BondDirect::setGrid(*model, crystals, stop);
+    if (compareReference && (!reference || !referenceCosines.isEmpty())) {
+        auto comparison = compareGeometry(crystals, fits, referenceCosines, source, referenceFile,
+                                          magnification, direction, pitch, stop);
+        if (!referenceError.isEmpty())
+            comparison["message"] = referenceError;
+        model->diagnostics["geometry_reference_comparison"] = comparison;
+    }
     BondDirect::checkSources(*model);
     if (progress)
         progress(QCoreApplication::translate("BondVolume", "晶体几何标定完成"), 100);

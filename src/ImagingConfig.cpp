@@ -762,7 +762,7 @@ QJsonObject Imaging::defaults() {
                                {"analytic", QJsonObject{{"magnification", 1.}, {"trajectory_angle_deg", 0.},
                                                         {"anchor", "roi_centroid"}, {"row_at_x0", QJsonValue()},
                                                         {"col_at_x0", QJsonValue()}, {"x_origin_mm", 0.},
-                                                        {"fwhm_px", QJsonValue()}}}}},
+                                                        {"fwhm_px", QJsonValue()}, {"fit_magnification", false}}}}},
         {"output", QJsonObject{{"save_diagnostics", true}, {"plots", true}, {"save_avizo", false}}}};
 }
 QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) {
@@ -982,6 +982,11 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
             if (!isNumber(value) || value.toDouble() <= 0.)
                 failField("direct.analytic." + QString(key));
         }
+        if (!analytic["fit_magnification"].isBool() ||
+            (analytic["fit_magnification"].toBool() && geometrySource != "analytic"))
+            failField("direct.analytic.fit_magnification");
+        if (analytic["fit_magnification"].toBool() && c["input"].toObject()["calibration_nxs"].toString().isEmpty())
+            fail(QCoreApplication::translate("BondVolume", "用参考扫描标定 M 时，请选择几何参考扫描。"));
         if (!direct["geometry_table"].isString() ||
             (geometrySource == "table" && direct["geometry_table"].toString().trimmed().isEmpty()))
             failField("direct.geometry_table");

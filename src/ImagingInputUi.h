@@ -50,7 +50,7 @@ inline void withSharedCalibrationCache(QJsonObject &config) {
     config["spatial_calibration"] = settings;
 }
 
-inline QJsonObject defaultConfiguration() {
+inline QJsonObject defaultConfiguration(bool loadFoil = true) {
     auto config = Imaging::defaults();
     const QString rawFoil = "Data/kapton/target_kapton_55.nxs";
     auto root = WorkspacePaths::root();
@@ -64,25 +64,28 @@ inline QJsonObject defaultConfiguration() {
     acquisition["calibration_exposure_s"] = .5;
     acquisition["sample_exposure_s"] = .5;
     if (!root.isEmpty()) {
-        input["calibration_nxs"] = QDir(root).filePath(rawFoil);
+        if (loadFoil)
+            input["calibration_nxs"] = QDir(root).filePath(rawFoil);
         const auto roi = QDir(root).filePath("ROI/config/legacy-v4.roi.json");
         if (QFileInfo(roi).isFile())
             input["roi_table"] = roi;
     } else if (!preset.isEmpty()) {
         const auto foil = QDir(preset).filePath("target_kapton_55.calibration.h5");
-        input["calibration_nxs"] = foil;
         input["roi_table"] = QDir(preset).filePath("target_kapton_55.roi.json");
-        try {
-            const ImagingH5 file(foil);
-            const auto metadata = QJsonDocument::fromJson(file.text("xri_prepared_foil").toUtf8()).object();
-            if (metadata["schema"] == "XRI.prepared-foil.v1") {
-                for (const auto &field : {"detector", "monitor", "calibration_exposure_s",
-                                          "foil_thickness_mm", "detector_pixel_pitch_mm"})
-                    acquisition[field] = metadata[field];
-                config["psf"] = metadata["psf"];
+        if (loadFoil) {
+            input["calibration_nxs"] = foil;
+            try {
+                const ImagingH5 file(foil);
+                const auto metadata = QJsonDocument::fromJson(file.text("xri_prepared_foil").toUtf8()).object();
+                if (metadata["schema"] == "XRI.prepared-foil.v1") {
+                    for (const auto &field : {"detector", "monitor", "calibration_exposure_s",
+                                              "foil_thickness_mm", "detector_pixel_pitch_mm"})
+                        acquisition[field] = metadata[field];
+                    config["psf"] = metadata["psf"];
+                }
+            } catch (const std::exception &) {
+                // Input validation reports any unreadable or invalid packaged file.
             }
-        } catch (const std::exception &) {
-            // Input validation reports any unreadable or invalid packaged file.
         }
     }
     config["input"] = input;
@@ -227,7 +230,8 @@ inline QWidget *absorptionControls(QMap<QString, QWidget *> &fields, const std::
 template <class AddText, class AddNumber>
 void build(QWidget *context, QVBoxLayout *ll, QVBoxLayout *rr, QMap<QString, QWidget *> &fields,
            const QStringList &availableFiles, const AddText &addText, const AddNumber &addNumber,
-           const std::function<void()> &changed, const std::function<void(const QString &)> &roiRequested) {
+           const std::function<void()> &changed, const std::function<void(const QString &)> &roiRequested,
+           bool showFoilFile = true) {
     auto files = new QGroupBox(QObject::tr("原始文件与ROI"));
     auto ff = new QFormLayout(files);
     auto fileField = [&](const QString &key, const QString &label, bool scan) {
@@ -261,7 +265,8 @@ void build(QWidget *context, QVBoxLayout *ll, QVBoxLayout *rr, QMap<QString, QWi
             });
         return l;
     };
-    fileField("input.calibration_nxs", QObject::tr("薄膜标定"), true);
+    if (showFoilFile)
+        fileField("input.calibration_nxs", QObject::tr("薄膜标定"), true);
     fileField("input.sample_nxs", QObject::tr("样品成像"), true);
     auto roiButtons = fileField("input.roi_table", QObject::tr("ROI 方案 / TSV"), false);
     auto selectRoi = new QPushButton(QObject::tr("选取ROI…"));
@@ -289,6 +294,7 @@ void build(QWidget *context, QVBoxLayout *ll, QVBoxLayout *rr, QMap<QString, QWi
     auto loopLayout = new QVBoxLayout(scanLoops);
     loopLayout->setContentsMargins(0, 0, 0, 0);
     auto loopTabs = new QTabWidget;
+    loopTabs->setObjectName("ImagingScanLoops");
     loopLayout->addWidget(loopTabs);
     auto addLoops = [context, changed, &fields, loopTabs](const QString &role, const QString &label,
                                                           const QStringList &axes) {

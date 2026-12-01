@@ -7,6 +7,7 @@
 #include <QWidget>
 #include <memory>
 
+class QFormLayout;
 class BondFigures;
 class QCheckBox;
 class QComboBox;
@@ -72,6 +73,8 @@ class BondWorkspace : public QWidget {
     QJsonObject configuration() const;
     QString outputPath();
     QWidget *createCalibrationPage();
+    void refreshGeometryControls();
+    QString depthAxisLabel() const;
     QWidget *createBinPage();
     void showValidation(const ImagingValidation &);
     void showGeometry();
@@ -136,6 +139,13 @@ class BondWorkspace : public QWidget {
     QLineEdit *m_sample = nullptr, *m_roi = nullptr, *m_output = nullptr,
               *m_background = nullptr, *m_normalization = nullptr, *m_xStep = nullptr,
               *m_qGeometry = nullptr, *m_defaultAnalyzer = nullptr;
+    QLineEdit *m_defaultQ = nullptr, *m_referenceFile = nullptr;
+    QComboBox *m_geometrySource = nullptr, *m_geometryAnchor = nullptr;
+    QFormLayout *m_geometryForm = nullptr;
+    QLabel *m_referenceFileLabel = nullptr, *m_relativeDepthNote = nullptr, *m_xPositionLabel = nullptr;
+    QLineEdit *m_magnification = nullptr, *m_trajectoryAngle = nullptr,
+              *m_anchorRow = nullptr, *m_anchorColumn = nullptr, *m_xOrigin = nullptr, *m_fwhmPixels = nullptr;
+    QCheckBox *m_compareGeometry = nullptr, *m_fitMagnification = nullptr;
     QDialog *m_comptonOptions = nullptr;
     QLineEdit *m_wideSpectrum = nullptr, *m_hfTable = nullptr, *m_composition = nullptr;
     std::array<QLineEdit *, 5> m_comptonWindows{};

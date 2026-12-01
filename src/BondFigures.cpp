@@ -277,7 +277,7 @@ void BondFigures::drawMontage(QPainter &p) {
         p.drawText(QRectF(bar.right() + 6, tickY - 8, 56, 16), Qt::AlignVCenter, PlotStyle::label(value, t));
     }
     p.drawText(QRectF(15, height() - 32, width() - 30, 30), Qt::AlignCenter,
-               tr("Y（横向）和 X（纵向） / mm    ·    %1").arg(m_label));
+               tr("Y (mm) · %1 · %2").arg(m_depthAxisLabel, m_label));
 }
 
 void BondFigures::drawSpectralSection(QPainter &p) {
@@ -439,7 +439,7 @@ void BondFigures::drawSpectralSection(QPainter &p) {
     p.setPen(Qt::black);
     p.drawText(QRectF(8, 8, width() - 16, 24), Qt::AlignCenter, m_sectionLabel);
     p.drawText(QRectF(8, height() - 45, width() - 16, 21), Qt::AlignCenter,
-               tr("%1（能量轴）    X (mm)（位置轴）    %2（高度）").arg(m_label, m_caption));
+               tr("%1 · %2 · %3").arg(m_label, m_depthAxisLabel, m_caption));
     p.setPen(QColor("#68717a"));
     p.drawText(QRectF(8, height() - 23, width() - 16, 18), Qt::AlignCenter,
                tr("左键拖动旋转 · 滚轮缩放 · 双击复位"));
@@ -522,7 +522,7 @@ void BondFigures::drawMesh(QPainter &p) {
             if (QLineF(start, end).length() > 95)
                 p.drawText(point + QPointF(3, 13), PlotStyle::label(v, ticks));
         }
-        p.drawText(end + QPointF(5, -7), QStringLiteral("%1 / mm").arg(QStringLiteral("XYZ").at(i)));
+        p.drawText(end + QPointF(5, -7), i == 0 ? m_depthAxisLabel : QStringLiteral("%1 / mm").arg(QStringLiteral("YZ").at(i - 1)));
     }
     p.drawText(QRectF(8, modelHeight - 30, width() - 16, 24), Qt::AlignCenter, m_caption);
     if (!inspect)
@@ -559,7 +559,7 @@ void BondFigures::drawMesh(QPainter &p) {
     p.drawText(QRectF(area.right() - 72, area.bottom() + 2, 80, 20), Qt::AlignRight,
                QString::number(x.last(), 'g', 5));
     p.drawText(QRectF(area.left(), area.bottom() + 1, area.width(), 23), Qt::AlignCenter,
-               tr("相对灵敏度 · X (mm) · 点击曲线选取深度"));
+               tr("相对灵敏度 · %1").arg(m_depthAxisLabel));
 }
 
 void BondFigures::mousePressEvent(QMouseEvent *event) {

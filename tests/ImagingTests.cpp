@@ -71,7 +71,8 @@ int main(int argc, char **argv) {
                 ImagingFixture::create(path);
                 return 0;
             }
-            auto config = Imaging::loadConfig(path);
+            QString bondOutput;
+            auto config = Imaging::loadConfig(path, command == "--prepare-ixs" ? &bondOutput : nullptr);
             if (command == "--validate") {
                 auto report = Imaging::validate(config, stop).report;
                 std::cout << QJsonDocument(report).toJson().constData();
@@ -367,7 +368,7 @@ int main(int argc, char **argv) {
             QFile table(tablePath);
             expect(table.open(QIODevice::WriteOnly) &&
                        table.write("key\tq_inv_angstrom\ttwo_theta_deg\tanalyzer_kev\n"
-                                   "1_test\t3\t\t12\n") > 0,
+                                   "1_test\t7.89\t\t12\n") > 0,
                    "write analytic geometry TSV");
             table.close();
             auto config = ImagingFixture::create(tmp.filePath("analytic"));
@@ -384,10 +385,11 @@ int main(int argc, char **argv) {
             const auto geometry = BondImaging::prepareGeometry(*inputs, config, stop);
             const auto &crystal = geometry->crystals.first();
             const double k = 12. / 1.97327;
-            const double cosine = 1. - 9. / (2. * k * k);
+            const double qOverK = crystal.qInvAngstrom / k;
+            const double cosine = 1. - qOverK * qOverK / 2.;
             const double speed = 1.2 * std::sqrt(1. - cosine * cosine) / .055;
-            expect(std::abs(crystal.rowSlope - speed) < 1e-12 && crystal.columnSlope == 0. &&
-                       std::abs(crystal.mmPerPixel - 1. / speed) < 1e-12,
+            expect(crystal.rowSlope == speed && crystal.columnSlope == 0. &&
+                       crystal.mmPerPixel == 1. / speed,
                    "analytic_speed_formula");
             const auto direct = BondImaging::run(config, stop);
             const auto selected = direct.select(0);
@@ -443,6 +445,114 @@ int main(int argc, char **argv) {
             expect(mirrored && peak == 3. && forward.crystals.first().rowSlope > 0. &&
                        backward.crystals.first().rowSlope < 0. && backward.crystals.first().columnSlope == 0.,
                    "sign_convention");
+        }
+        {
+            QTemporaryDir tmp;
+            auto config = ImagingFixture::create(tmp.filePath("comparison"), false, false, false, false, false,
+                                                 false, 2, {1., 2.}, false, true);
+            config["psf"] = QJsonObject{{"auto_select_model", false}};
+            const auto file = tmp.filePath("angle.tsv");
+            QFile table(file);
+            expect(table.open(QIODevice::WriteOnly) &&
+                       table.write("key\ttwo_theta_deg\tanalyzer_kev\n1_test\t90\t12\n") > 0,
+                   "write scattering angle fixture");
+            table.close();
+            const double pitch = .055;
+            const double trueMagnification = std::hypot(8., 4.) * pitch;
+            const double direction = std::atan2(4., 8.) * 180. / std::acos(-1.);
+            auto model = QJsonObject{{"magnification", trueMagnification}, {"trajectory_angle_deg", direction},
+                                     {"anchor", "explicit"}, {"row_at_x0", 23.}, {"col_at_x0", 9.},
+                                     {"fwhm_px", 2.5}};
+            auto direct = QJsonObject{{"geometry_source", "analytic"}, {"geometry_table", file}, {"analytic", model}};
+            config["direct"] = direct;
+            const auto volume = BondImaging::run(config, stop);
+            const auto comparison = volume.diagnostics["geometry_reference_comparison"].toObject();
+            const auto pair = comparison["crystals"].toObject()["1_test"].toObject();
+            expect(comparison["status"] == "ok" && pair["sign_consistent"].toBool() &&
+                       std::abs(pair["ratio"].toDouble() - 1.) < 1e-6 && volume.crystals.first().fwhmMm > 0.,
+                   "analytic_vs_reference");
+            const auto outputPath = tmp.filePath("compare.h5");
+            BondImaging::saveV2(outputPath, volume, stop);
+            for (const auto &name : {"input_validation.json", "summary.json"}) {
+                QFile report(tmp.filePath(QStringLiteral("compare_inputs/") + name));
+                expect(report.open(QIODevice::ReadOnly) &&
+                    QJsonDocument::fromJson(report.readAll()).object()["geometry_reference_comparison"] == comparison,
+                    name);
+            }
+
+            model["magnification"] = 1.;
+            model["fit_magnification"] = true;
+            direct["analytic"] = model;
+            config["direct"] = direct;
+            const auto fitted = BondImaging::run(config, stop);
+            const auto magnificationFit = fitted.diagnostics["magnification_fit"].toObject();
+            expect(fitted.diagnostics["geometry_source"] == "analytic" &&
+                       std::abs(fitted.diagnostics["magnification"].toDouble() - trueMagnification) < 1e-6 &&
+                       magnificationFit["by_crystal"].toObject().contains("1_test") && magnificationFit["mad"] == 0.,
+                   "m_fit");
+
+            model["fit_magnification"] = false;
+            model["magnification"] = trueMagnification;
+            model["trajectory_angle_deg"] = direction + 180.;
+            direct["analytic"] = model;
+            config["direct"] = direct;
+            const auto mismatch = BondImaging::run(config, stop);
+            expect(mismatch.diagnostics["geometry_reference_comparison"].toObject()["status"] == "mismatch" &&
+                       mismatch.rate.size() == 1,
+                   "misaligned reference comparison still produces analytic rates");
+
+            model["trajectory_angle_deg"] = direction;
+            direct["analytic"] = model;
+            config["direct"] = direct;
+            auto input = config["input"].toObject();
+            input["calibration_nxs"] = tmp.filePath("absent.nxs");
+            config["input"] = input;
+            const auto optional = BondImaging::run(config, stop);
+            expect(optional.diagnostics["geometry_reference_comparison"].toObject()["status"] == "unavailable" &&
+                       optional.rate == volume.rate,
+                   "unavailable optional reference leaves analytic rates unchanged");
+            input["calibration_nxs"] = "";
+            config["input"] = input;
+            const auto &crystal = volume.crystals.first();
+            QFile tableSlopes(tmp.filePath("slopes.tsv"));
+            const auto rows = QStringLiteral("key\tanalyzer_kev\trow_slope\tcol_slope\n1_test\t12\t%1\t%2\n")
+                .arg(crystal.rowSlope, 0, 'g', 17).arg(crystal.columnSlope, 0, 'g', 17).toUtf8();
+            expect(tableSlopes.open(QIODevice::WriteOnly) && tableSlopes.write(rows) == rows.size(),
+                   "write analytic slopes as a TSV");
+            tableSlopes.close();
+            auto explicitTable = direct;
+            explicitTable["geometry_source"] = "table";
+            explicitTable["geometry_table"] = tableSlopes.fileName();
+            config["direct"] = explicitTable;
+            const auto tabulated = BondImaging::run(config, stop);
+            expect(tabulated.diagnostics["geometry_source"] == "table" && volume.axes == tabulated.axes &&
+                       std::memcmp(volume.rate.first().constData(), tabulated.rate.first().constData(),
+                                   volume.rate.first().size() * sizeof(float)) == 0,
+                   "table_mode");
+
+            auto changedAcq = config["acquisition"].toObject();
+            changedAcq["foil_thickness_mm"] = .9;
+            changedAcq["sample_exposure_s"] = 1.;
+            config["acquisition"] = changedAcq;
+            config["direct"] = direct;
+            const auto shifted = BondImaging::run(config, stop);
+            expect(shifted.diagnostics["analytic_geometry_key"] == volume.diagnostics["analytic_geometry_key"],
+                   "analytic slope cache ignores exposure and foil thickness");
+
+            QFile inconsistent(tmp.filePath("inconsistent.tsv"));
+            expect(inconsistent.open(QIODevice::WriteOnly) &&
+                       inconsistent.write("key\tq_inv_angstrom\ttwo_theta_deg\tanalyzer_kev\n1_test\t3\t90\t12\n") > 0,
+                   "write inconsistent q and angle fixture");
+            inconsistent.close();
+            direct["geometry_table"] = inconsistent.fileName();
+            config["direct"] = direct;
+            QString error;
+            try {
+                BondImaging::run(config, stop);
+            } catch (const std::exception &e) {
+                error = QString::fromUtf8(e.what());
+            }
+            expect(error.contains("1_test") && error.contains(QStringLiteral("2°")), "q_angle_inconsistent");
         }
         {
             QTemporaryDir tmp;

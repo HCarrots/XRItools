@@ -24,6 +24,8 @@ using WorkspacePaths::Workflow;
 
 const QString volumes = QStringLiteral("XRI HDF5 (*.h5 *.hdf5)");
 enum MapMode { SingleEnergy, EnergyDifference, IntervalIntegral, Concentration };
+constexpr int crystalChoiceColumn = 6;
+constexpr int comparisonColumn = 10;
 
 class OptionalFloor : public QDoubleSpinBox {
   public:
@@ -57,6 +59,13 @@ QLabel *hint(const QString &text = {}) {
     policy.setVerticalPolicy(QSizePolicy::Maximum);
     label->setSizePolicy(policy);
     return label;
+}
+
+void showAlert(QWidget *parent, QMessageBox::Icon icon, const QString &title, const QString &text) {
+    auto *panel = new QMessageBox(icon, title, text, QMessageBox::Ok, parent);
+    panel->setAttribute(Qt::WA_DeleteOnClose);
+    panel->setWindowModality(Qt::NonModal);
+    panel->show();
 }
 
 QFormLayout *controlForm(QWidget *parent = nullptr) {
@@ -272,7 +281,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
                 status(tr("请先选择样品文件。"), true);
             else
                 emit roiRequested(file);
-        });
+        }, false);
     m_sample = static_cast<QLineEdit *>(m_inputs["input.sample_nxs"]);
     m_roi = static_cast<QLineEdit *>(m_inputs["input.roi_table"]);
     m_diagnostics = new QPlainTextEdit;
@@ -308,6 +317,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     auto voxelPreviewLayout = new QVBoxLayout(voxelPreview);
     voxelPreviewLayout->setContentsMargins(0, 0, 0, 0);
     m_volumeQuality = hint({});
+    m_volumeQuality->setObjectName("BondVolumeQuality");
     m_volumeFileStatus = hint();
     m_volumeFileStatus->setObjectName("BondVolumeFileStatus");
     m_volumeFileStatus->setTextFormat(Qt::PlainText);
@@ -342,7 +352,9 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     m_xControl = new QWidget;
     auto xRow = new QHBoxLayout(m_xControl);
     xRow->setContentsMargins(0, 0, 0, 0);
-    xRow->addWidget(new QLabel("X"));
+    m_xPositionLabel = new QLabel("X");
+    m_xPositionLabel->setObjectName("BondDepthLabel");
+    xRow->addWidget(m_xPositionLabel);
     xRow->addWidget(m_x);
     coordinates->addWidget(m_xControl);
     coordinates->addWidget(new QLabel("Y"));
@@ -598,7 +610,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         status(tr("正在取消…"));
     });
     connect(m_spatialTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
-        if (item->column() == 6)
+        if (item->column() == crystalChoiceColumn)
             updateBinEstimate();
     });
     connect(m_crystalChoice, &QComboBox::currentIndexChanged, this, &BondWorkspace::selectCrystal);
@@ -718,7 +730,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         if (!pending.second.isEmpty())
             useRoiDraft(pending.first, pending.second);
     });
-    auto initial = ImagingInputUi::defaultConfiguration();
+    auto initial = ImagingInputUi::defaultConfiguration(false);
     auto input = initial.value("input").toObject();
     if (!sample.isEmpty() && HdfFile::formatFromFileName(sample) != ScanFormat::Scan)
         input["sample_nxs"] = QFileInfo(sample).absoluteFilePath();
@@ -731,15 +743,65 @@ QWidget *BondWorkspace::createCalibrationPage() {
     auto *page = new QWidget;
     auto *layout = new QVBoxLayout(page);
     WorkflowUi::compact(layout);
-    auto *form = controlForm();
+    auto *form = m_geometryForm = controlForm();
+    m_geometrySource = new QComboBox;
+    m_geometrySource->setObjectName("BondGeometrySource");
+    m_geometrySource->addItem(tr("解析几何"), "analytic");
+    m_geometrySource->addItem(tr("几何参考扫描"), "reference");
+    m_geometrySource->addItem(tr("参数表"), "table");
+    form->addRow(tr("几何来源"), m_geometrySource);
+    auto *referencePicker = new QWidget;
+    auto *referenceRow = new QHBoxLayout(referencePicker);
+    referenceRow->setContentsMargins(0, 0, 0, 0);
+    m_referenceFile = new QLineEdit;
+    m_referenceFile->setObjectName("input.calibration_nxs");
+    m_inputs["input.calibration_nxs"] = m_referenceFile;
+    referenceRow->addWidget(m_referenceFile, 1);
+    auto *chooseReference = new QPushButton(tr("浏览…"));
+    referenceRow->addWidget(chooseReference);
+    m_referenceFileLabel = new QLabel;
+    m_referenceFileLabel->setBuddy(m_referenceFile);
+    form->addRow(m_referenceFileLabel, referencePicker);
+    connect(chooseReference, &QPushButton::clicked, this, [this] {
+        const auto path = WorkflowUi::selectSource(this, m_availableFiles, m_referenceFile->text(),
+                                                   tr("选择几何参考扫描"));
+        if (!path.isEmpty())
+            m_referenceFile->setText(path);
+    });
+    m_compareGeometry = new QCheckBox(tr("与参考比较"));
+    m_compareGeometry->setObjectName("BondCompareGeometry");
+    form->addRow(m_compareGeometry);
+    const auto field = [&](const QString &name, const QString &label) {
+        auto *edit = new QLineEdit;
+        edit->setObjectName(name);
+        form->addRow(label, edit);
+        connect(edit, &QLineEdit::textChanged, this, &BondWorkspace::invalidateGeometry);
+        return edit;
+    };
+    m_magnification = field("BondMagnification", tr("放大率 M"));
+    m_magnification->setToolTip(tr("分析器到探测器的距离 ÷ 样品到分析器的距离"));
+    m_trajectoryAngle = field("BondTrajectoryAngle", tr("方向角 α / °"));
+    m_trajectoryAngle->setToolTip(tr("0° 沿行向下，90° 沿列向右，180° 沿行向上"));
+    m_fitMagnification = new QCheckBox(tr("用参考扫描标定 M"));
+    m_fitMagnification->setObjectName("BondFitMagnification");
+    form->addRow(m_fitMagnification);
+    m_geometryAnchor = new QComboBox;
+    m_geometryAnchor->setObjectName("BondGeometryAnchor");
+    m_geometryAnchor->addItem(tr("ROI 计数质心"), "roi_centroid");
+    m_geometryAnchor->addItem(tr("探测器中心"), "detector_center");
+    m_geometryAnchor->addItem(tr("指定像素"), "explicit");
+    form->addRow(tr("深度锚点"), m_geometryAnchor);
+    m_anchorRow = field("BondAnchorRow", tr("锚点行 / px"));
+    m_anchorColumn = field("BondAnchorColumn", tr("锚点列 / px"));
+    m_xOrigin = field("BondXOrigin", tr("相对深度原点 / mm"));
+    m_fwhmPixels = field("BondFwhmPixels", tr("FWHM / px"));
+    m_relativeDepthNote = hint();
+    m_relativeDepthNote->setText(tr("相对深度以锚点为基准，再加上原点偏移。"));
+    form->addRow(m_relativeDepthNote);
     m_xStep = new QLineEdit;
     m_xStep->setObjectName("BondXStep");
     m_xStep->setPlaceholderText(tr("自动"));
     form->addRow(tr("X 分箱间距 / mm"), m_xStep);
-    auto *splat = new QComboBox;
-    splat->setObjectName("BondSplat");
-    splat->addItem(tr("三角权重"), "triangle");
-    form->addRow(tr("分箱权重"), splat);
     m_monitorNormalized = new QCheckBox(tr("I0 归一"));
     m_monitorNormalized->setObjectName("BondMonitorNormalized");
     form->addRow(m_monitorNormalized);
@@ -756,16 +818,21 @@ QWidget *BondWorkspace::createCalibrationPage() {
         if (!path.isEmpty())
             m_qGeometry->setText(path);
     });
-    m_defaultAnalyzer = new QLineEdit;
-    m_defaultAnalyzer->setObjectName("BondDefaultAnalyzer");
-    form->addRow(tr("备用分析器能量 / keV"), m_defaultAnalyzer);
-    layout->addLayout(form);
+    m_defaultAnalyzer = field("BondDefaultAnalyzer", tr("备用分析器能量 / keV"));
+    m_defaultQ = field("BondDefaultQ", tr("备用 q / Å⁻¹"));
+    auto *settings = new QWidget;
+    settings->setLayout(form);
+    auto *scroll = WorkflowUi::scrollBody(settings);
+    scroll->setMaximumHeight(400);
+    layout->addWidget(scroll, 2);
 
-    m_spatialTable = new QTableWidget(0, 7);
+    m_spatialTable = new QTableWidget(0, 11);
     m_spatialTable->setObjectName("BondSpatialCrystals");
     m_spatialTable->setHorizontalHeaderLabels({tr("晶体编号"), tr("q / Å⁻¹"), tr("分析器 / keV"),
-        tr("散射角 / °"), tr("FWHM / mm"), tr("轨迹 RMS / 像素"), tr("采用")});
-    m_spatialTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        tr("2θ / °"), tr("FWHM / mm"), tr("轨迹 RMS / 像素"), tr("采用"), tr("位移 / px/mm"),
+        tr("尺度 / mm/px"), tr("来源"), tr("与参考比较")});
+    m_spatialTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_spatialTable->setColumnHidden(comparisonColumn, true);
     m_spatialTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     layout->addWidget(m_spatialTable, 1);
     m_spatialStatus = hint();
@@ -773,6 +840,7 @@ QWidget *BondWorkspace::createCalibrationPage() {
     m_spatialDiagnostics = new QPlainTextEdit;
     m_spatialDiagnostics->setReadOnly(true);
     m_spatialDiagnostics->setMaximumHeight(105);
+    m_spatialDiagnostics->hide();
     layout->addWidget(m_spatialDiagnostics);
 
     m_calibrate = WorkflowUi::button("play", tr("几何标定"));
@@ -781,10 +849,65 @@ QWidget *BondWorkspace::createCalibrationPage() {
     m_nextAfterSpatial->setObjectName("ContinueBondGeometry");
     connect(m_calibrate, &QPushButton::clicked, this, &BondWorkspace::calibrate);
     connect(m_nextAfterSpatial, &QPushButton::clicked, this, [this] { selectStage(Bin); });
-    for (auto *edit : {m_xStep, m_qGeometry, m_defaultAnalyzer})
+    for (auto *edit : {m_xStep, m_qGeometry})
         connect(edit, &QLineEdit::textChanged, this, &BondWorkspace::invalidateGeometry);
-    connect(m_monitorNormalized, &QCheckBox::toggled, this, &BondWorkspace::invalidateGeometry);
+    for (auto *check : {m_monitorNormalized, m_compareGeometry, m_fitMagnification})
+        connect(check, &QCheckBox::toggled, this, [this] {
+            refreshGeometryControls();
+            invalidateGeometry();
+        });
+    connect(m_geometrySource, &QComboBox::currentIndexChanged, this, [this] {
+        refreshGeometryControls();
+        const bool reference = m_geometrySource->currentData().toString() == "reference";
+        if (m_checkedInputs && reference != (m_checkedInputs->config["direct"].toObject()["geometry_source"] == "reference")) {
+            const auto stage = Stage(m_tabs->currentIndex());
+            invalidateInputs();
+            selectStage(stage);
+        } else
+            invalidateGeometry();
+    });
+    connect(m_geometryAnchor, &QComboBox::currentIndexChanged, this, [this] {
+        refreshGeometryControls();
+        invalidateGeometry();
+    });
+    connect(m_referenceFile, &QLineEdit::textChanged, this, [this] {
+        refreshGeometryControls();
+        if (m_geometrySource->currentData().toString() == "reference") {
+            const auto stage = Stage(m_tabs->currentIndex());
+            invalidateInputs();
+            selectStage(stage);
+        } else
+            invalidateGeometry();
+    });
     return page;
+}
+
+void BondWorkspace::refreshGeometryControls() {
+    const auto source = m_geometrySource->currentData().toString();
+    const bool reference = source == "reference";
+    const bool analytic = source == "analytic";
+    const bool referenceOptions = reference || !m_referenceFile->text().trimmed().isEmpty();
+    const bool compare = reference && m_compareGeometry->isChecked();
+    const bool explicitAnchor = !reference && m_geometryAnchor->currentData().toString() == "explicit";
+    m_referenceFileLabel->setText(reference || (analytic && m_fitMagnification->isChecked())
+                                      ? tr("几何参考扫描") : tr("几何参考扫描（可选）"));
+    m_geometryForm->setRowVisible(m_compareGeometry, referenceOptions);
+    m_geometryForm->setRowVisible(m_magnification, analytic || compare);
+    m_geometryForm->setRowVisible(m_trajectoryAngle, analytic || compare);
+    m_geometryForm->setRowVisible(m_fitMagnification, analytic);
+    m_magnification->setEnabled(!analytic || !m_fitMagnification->isChecked());
+    for (auto *widget : {static_cast<QWidget *>(m_geometryAnchor), static_cast<QWidget *>(m_xOrigin),
+                         static_cast<QWidget *>(m_fwhmPixels), static_cast<QWidget *>(m_relativeDepthNote)})
+        m_geometryForm->setRowVisible(widget, !reference);
+    m_geometryForm->setRowVisible(m_anchorRow, explicitAnchor);
+    m_geometryForm->setRowVisible(m_anchorColumn, explicitAnchor);
+    for (const auto &key : {"acquisition.calibration_exposure_s", "acquisition.foil_thickness_mm"}) {
+        auto *field = m_inputs.value(key);
+        if (auto *form = qobject_cast<QFormLayout *>(field->parentWidget()->layout()))
+            form->setRowVisible(field, referenceOptions);
+    }
+    if (auto *loops = findChild<QTabWidget *>("ImagingScanLoops"))
+        loops->setTabVisible(1, referenceOptions);
 }
 
 QWidget *BondWorkspace::createBinPage() {
@@ -835,9 +958,9 @@ void BondWorkspace::refreshWorkflow() {
     const bool geometryReady = bool(m_spatial) && !selectedGeometry().isEmpty();
     m_previous->setVisible(step > Inputs);
     m_previous->setEnabled(!m_busy && step > Inputs);
-    m_checkInputs->setVisible(step == Inputs);
+    m_checkInputs->setVisible(step == Inputs || (step == Calibrate && !inputsReady));
     m_checkInputs->setEnabled(!m_busy);
-    m_calibrate->setVisible(step == Calibrate);
+    m_calibrate->setVisible(step == Calibrate && inputsReady);
     m_calibrate->setEnabled(!m_busy && inputsReady);
     m_nextAfterSpatial->setVisible(step == Calibrate);
     m_nextAfterSpatial->setEnabled(!m_busy && geometryReady);
@@ -929,6 +1052,8 @@ void BondWorkspace::status(const QString &text, bool error) {
     m_status->setText(text);
     m_status->setStyleSheet(error ? "color:#a02020" : "");
     emit statusChanged(text);
+    if (error && !m_stop.load())
+        showAlert(this, QMessageBox::Critical, tr("IXS 衬度分析失败"), text);
 }
 
 void BondWorkspace::launch(const QString &message, std::function<Work()> fn, bool io) {
@@ -1032,12 +1157,35 @@ void BondWorkspace::applyConfiguration(const QJsonObject &config) {
         ImagingInputUi::write(it.value(), config.value(keys[0]).toObject().value(keys[1]));
     }
     const auto direct = config.value("direct").toObject();
-    const auto step = config.value("grid").toObject().value("x_step_mm");
-    const auto analyzer = direct.value("analyzer_kev");
-    m_xStep->setText(step.isDouble() ? QString::number(step.toDouble(), 'g', 15) : QString{});
-    m_defaultAnalyzer->setText(analyzer.isDouble() ? QString::number(analyzer.toDouble(), 'g', 15) : QString{});
-    m_qGeometry->setText(direct.value("q_geometry").toString());
-    m_monitorNormalized->setChecked(direct.value("monitor_normalized").toBool(true));
+    const auto analytic = direct.value("analytic").toObject();
+    const auto setNumber = [](QLineEdit *edit, const QJsonValue &value, const QString &fallback = {}) {
+        const QSignalBlocker block(edit);
+        edit->setText(value.isDouble() ? QString::number(value.toDouble(), 'g', 17) : fallback);
+    };
+    const auto select = [](QComboBox *combo, const QJsonValue &value) {
+        const QSignalBlocker block(combo);
+        combo->setCurrentIndex(std::max(0, combo->findData(value.toString())));
+    };
+    setNumber(m_xStep, config.value("grid").toObject().value("x_step_mm"));
+    setNumber(m_defaultAnalyzer, direct["analyzer_kev"]);
+    setNumber(m_defaultQ, direct["q_inv_angstrom"]);
+    setNumber(m_magnification, analytic["magnification"], "1");
+    setNumber(m_trajectoryAngle, analytic["trajectory_angle_deg"], "0");
+    setNumber(m_anchorRow, analytic["row_at_x0"]);
+    setNumber(m_anchorColumn, analytic["col_at_x0"]);
+    setNumber(m_xOrigin, analytic["x_origin_mm"], "0");
+    setNumber(m_fwhmPixels, analytic["fwhm_px"]);
+    select(m_geometrySource, direct["geometry_source"]);
+    select(m_geometryAnchor, analytic["anchor"]);
+    {
+        const QSignalBlocker table(m_qGeometry), monitor(m_monitorNormalized),
+                             compare(m_compareGeometry), fit(m_fitMagnification);
+        m_qGeometry->setText(direct["geometry_table"].toString(direct["q_geometry"].toString()));
+        m_monitorNormalized->setChecked(direct["monitor_normalized"].toBool(true));
+        m_compareGeometry->setChecked(direct["validate_against_reference"].toBool(true));
+        m_fitMagnification->setChecked(analytic["fit_magnification"].toBool());
+    }
+    refreshGeometryControls();
     const auto folder = config.value("runtime").toObject().value("output_dir").toString();
     const auto sample = QFileInfo(m_sample->text()).completeBaseName();
     m_output->setText(folder.isEmpty() ? QString{} : QDir(folder).filePath(sample + "_bond.h5"));
@@ -1056,21 +1204,41 @@ QJsonObject BondWorkspace::configuration() const {
         group[keys[1]] = ImagingInputUi::read(it.value(), it.key());
         c[keys[0]] = group;
     }
-    auto positive = [](const QLineEdit *edit, const QString &error) -> QJsonValue {
-        const auto text = edit->text().trimmed();
-        if (text.isEmpty())
-            return {};
+    const auto number = [this](const QLineEdit *edit, const QString &field, const QJsonValue &fallback = {}) -> QJsonValue {
+        const auto raw = edit->text().trimmed();
+        if (raw.isEmpty())
+            return fallback;
         bool ok = false;
-        const double value = text.toDouble(&ok);
-        if (!ok || !(value > 0. && std::isfinite(value)))
-            ImageUtil::fail(error);
+        const double value = raw.toDouble(&ok);
+        if (!ok || !std::isfinite(value))
+            ImageUtil::fail(tr("请输入有效数值（%1）。").arg(field));
         return value;
     };
     auto direct = c["direct"].toObject(), grid = c["grid"].toObject();
-    grid["x_step_mm"] = positive(m_xStep, tr("X 分箱间距须为正数。"));
-    direct["analyzer_kev"] = positive(m_defaultAnalyzer, tr("分析器能量须为正数。"));
-    direct["q_geometry"] = m_qGeometry->text().trimmed();
+    const auto source = m_geometrySource->currentData().toString();
+    grid["x_step_mm"] = number(m_xStep, tr("X 分箱间距"));
+    direct["analyzer_kev"] = number(m_defaultAnalyzer, tr("分析器能量"));
+    direct["q_inv_angstrom"] = number(m_defaultQ, "q");
+    direct.remove("q_geometry");
+    direct["geometry_source"] = source;
+    direct["geometry_table"] = m_qGeometry->text().trimmed();
     direct["monitor_normalized"] = m_monitorNormalized->isChecked();
+    direct["validate_against_reference"] = m_compareGeometry->isChecked();
+    const auto anchor = m_geometryAnchor->currentData().toString();
+    auto analytic = direct["analytic"].toObject();
+    analytic["fit_magnification"] = source == "analytic" && m_fitMagnification->isChecked();
+    if (source == "analytic" || (source == "reference" && m_compareGeometry->isChecked())) {
+        analytic["magnification"] = number(m_magnification, tr("放大率 M"), 1.);
+        analytic["trajectory_angle_deg"] = number(m_trajectoryAngle, tr("方向角 α"), 0.);
+    }
+    if (source != "reference") {
+        analytic["anchor"] = anchor;
+        analytic["row_at_x0"] = anchor == "explicit" ? number(m_anchorRow, tr("锚点行 / px")) : QJsonValue{};
+        analytic["col_at_x0"] = anchor == "explicit" ? number(m_anchorColumn, tr("锚点列 / px")) : QJsonValue{};
+        analytic["x_origin_mm"] = number(m_xOrigin, tr("相对深度原点 / mm"), 0.);
+        analytic["fwhm_px"] = number(m_fwhmPixels, tr("FWHM / px"));
+    }
+    direct["analytic"] = analytic;
     c["grid"] = grid;
     c["direct"] = direct;
     auto runtime = c["runtime"].toObject();
@@ -1235,21 +1403,50 @@ void BondWorkspace::showGeometry() {
     m_spatialTable->setRowCount(0);
     m_spatialStatus->clear();
     m_spatialDiagnostics->clear();
+    m_spatialDiagnostics->hide();
+    m_spatialTable->setColumnHidden(comparisonColumn, true);
     m_channelStatus->clear();
     if (!m_spatial)
         return;
     const auto &crystals = m_spatial->crystals;
-    const auto rejected = m_spatial->diagnostics["geometry_rejected"].toObject();
+    const auto &diagnostics = m_spatial->diagnostics;
+    const auto source = diagnostics["geometry_source"].toString();
+    const auto comparison = diagnostics["geometry_reference_comparison"].toObject();
+    const auto rows = comparison["crystals"].toObject();
+    const auto rejected = diagnostics["geometry_rejected"].toObject();
+    const auto sourceLabel = diagnostics.contains("magnification_fit") ? tr("混合模式")
+        : m_geometrySource->itemText(m_geometrySource->findData(source));
+    const auto display = [](double value) { return std::isfinite(value) ? compact(value) : QStringLiteral("—"); };
+    m_spatialTable->setColumnHidden(comparisonColumn, rows.isEmpty());
     m_spatialTable->setRowCount(int(crystals.size() + rejected.size()));
+    const auto checkHint = tr("检查 M、2θ 和方向角 α 的符号。");
     for (int row = 0; row < crystals.size(); ++row) {
         const auto &g = crystals[row];
-        const QStringList columns{g.key, compact(g.qInvAngstrom), compact(g.analyzerKev), compact(g.angleDeg),
-                                  compact(g.fwhmMm), compact(g.trajectoryRms)};
+        const QStringList columns{g.key, display(g.qInvAngstrom), display(g.analyzerKev), display(g.angleDeg),
+                                  display(g.fwhmMm), display(g.trajectoryRms), {},
+                                  display(std::hypot(g.rowSlope, g.columnSlope)), display(g.mmPerPixel), sourceLabel};
         for (int col = 0; col < columns.size(); ++col)
-            m_spatialTable->setItem(row, col, new QTableWidgetItem(columns[col]));
+            if (col != crystalChoiceColumn)
+                m_spatialTable->setItem(row, col, new QTableWidgetItem(columns[col]));
         auto *choice = new QTableWidgetItem;
         choice->setCheckState(Qt::Checked);
-        m_spatialTable->setItem(row, 6, choice);
+        m_spatialTable->setItem(row, crystalChoiceColumn, choice);
+        if (!rows.isEmpty()) {
+            const auto result = rows[g.key].toObject();
+            const auto status = result["status"].toString();
+            const bool available = status == "ok" || status == "mismatch";
+            const auto percent = 100. * (result["ratio"].toDouble() - 1.);
+            const auto deviation = (percent > 0. ? QStringLiteral("+") : QString{}) + QString::number(percent, 'f', 1);
+            auto *badge = new QTableWidgetItem(available
+                ? QStringLiteral("%1 (%2%)").arg(status == "ok" ? tr("一致") : tr("不一致"), deviation)
+                : tr("未比对"));
+            if (status == "mismatch") {
+                badge->setBackground(QColor("#ffe9ad"));
+                badge->setForeground(QColor("#472d00"));
+                badge->setToolTip(checkHint);
+            }
+            m_spatialTable->setItem(row, comparisonColumn, badge);
+        }
     }
     int row = int(crystals.size());
     for (auto i = rejected.constBegin(); i != rejected.constEnd(); ++i) {
@@ -1257,7 +1454,21 @@ void BondWorkspace::showGeometry() {
         name->setToolTip(i.value().toString());
         m_spatialTable->setItem(row++, 0, name);
     }
-    m_spatialDiagnostics->setPlainText(QString::fromUtf8(QJsonDocument(rejected).toJson()));
+    if (!rejected.isEmpty()) {
+        m_spatialDiagnostics->setPlainText(QString::fromUtf8(QJsonDocument(rejected).toJson()));
+        m_spatialDiagnostics->show();
+    }
+    QStringList warnings;
+    if (diagnostics["x_outside_reference"].toBool())
+        warnings << tr("ROI 投影的深度范围超出参考扫描实测范围。");
+    if (comparison["status"] == "mismatch")
+        warnings << tr("部分晶体的几何与参考扫描不一致。") + checkHint;
+    if (comparison["status"] == "unavailable") {
+        const auto detail = comparison["message"].toString();
+        warnings << (detail.isEmpty() ? tr("没有可与参考扫描比对的晶体。") : detail);
+    }
+    if (!warnings.isEmpty())
+        showAlert(this, QMessageBox::Warning, tr("几何警告"), warnings.join('\n'));
     updateBinEstimate();
 }
 
@@ -1265,7 +1476,7 @@ QVector<CrystalGeometry> BondWorkspace::selectedGeometry() const {
     QVector<CrystalGeometry> crystals;
     if (m_spatial)
         for (qsizetype row = 0; row < m_spatial->crystals.size(); ++row) {
-            const auto *choice = m_spatialTable->item(int(row), 6);
+            const auto *choice = m_spatialTable->item(int(row), crystalChoiceColumn);
             if (choice && choice->checkState() == Qt::Checked)
                 crystals.append(m_spatial->crystals[row]);
         }
@@ -1282,9 +1493,11 @@ void BondWorkspace::updateBinEstimate() {
             m_channelStatus->setText(tr("计数率数组 %1 MiB · 预计峰值 %2 MiB")
                 .arg(compact(double(geometry.rateBytes) / 1048576.),
                      compact(geometry.diagnostics["estimated_peak_bytes"].toDouble() / 1048576.)));
-            m_spatialStatus->setText(tr("X 分箱间距 %1 mm · 薄膜 FWHM 中位数 %2 mm")
-                .arg(compact(geometry.diagnostics["x_bin_mm"].toDouble()),
-                     compact(geometry.diagnostics["resolution_fwhm_mm_median"].toDouble())));
+            const auto fwhm = geometry.diagnostics["resolution_fwhm_mm_median"];
+            const auto resolution = fwhm.isDouble() ? tr("FWHM 中位数 %1 mm").arg(compact(fwhm.toDouble()))
+                                                   : tr("分辨率：未知（未提供 fwhm_px）");
+            m_spatialStatus->setText(tr("X 分箱间距 %1 mm · %2")
+                                         .arg(compact(geometry.diagnostics["x_bin_mm"].toDouble()), resolution));
         } catch (const std::exception &error) {
             m_channelStatus->setText(QString::fromUtf8(error.what()));
         }
@@ -1430,14 +1643,40 @@ void BondWorkspace::installVolume(BondVolume volume) {
                                    .at(m_crystalChoice->currentIndex()).toDouble();
         if (discarded > 0.)
             summary += tr(" · 越界丢弃 %1 计数").arg(compact(discarded));
+        const auto source = m_volume.diagnostics["geometry_source"].toString("legacy");
+        const auto sourceIndex = m_geometrySource->findData(source);
+        summary += tr(" · 几何来源 %1").arg(sourceIndex < 0 ? source : m_geometrySource->itemText(sourceIndex));
+        if (source == "analytic") {
+            const auto &info = m_volume.diagnostics;
+            if (info.contains("magnification_fit"))
+                summary += tr(" · 混合模式");
+            summary += tr(" · M %1 · α %2°").arg(compact(info["magnification"].toDouble()),
+                                               compact(info["trajectory_angle_deg"].toDouble()));
+        }
+        if (source == "analytic" || source == "table") {
+            const auto &info = m_volume.diagnostics;
+            const auto anchor = m_geometryAnchor->findData(info["anchor"].toString());
+            const auto fwhm = m_direct->crystals[m_crystalChoice->currentIndex()].fwhmMm;
+            summary += tr(" · 锚点 %1 · 原点 %2 mm").arg(m_geometryAnchor->itemText(anchor),
+                                                        compact(info["x_origin_mm"].toDouble()));
+            summary += QStringLiteral(" · ") + (std::isfinite(fwhm) ? tr("FWHM %1 mm").arg(compact(fwhm))
+                                                                     : tr("分辨率：未知（未提供 fwhm_px）"));
+        }
         m_volumeQuality->setText(summary);
     } else {
-        m_volumeQuality->setText(tr("旧格式（联合反演）"));
+        m_volumeQuality->setText(tr("legacy · 旧格式（联合反演）"));
     }
+    const auto xLabel = depthAxisLabel();
+    m_xPositionLabel->setText(xLabel);
+    m_slice->setAxisLabels(tr("Y (mm)"), xLabel);
+    for (auto *figure : {m_spectralFigure, m_montage, m_surface})
+        figure->setDepthAxisLabel(xLabel);
     m_referenceZ->setRange(0, int(m_volume.axes[3].size()) - 1);
     m_referenceZ->setValue(m_z->value());
-    for (auto *map : m_referenceMaps)
+    for (auto *map : m_referenceMaps) {
+        map->setAxisLabels(xLabel, tr("Y / mm"));
         map->setData({});
+    }
     m_referenceSpectra->setCurves({}, tr("D · 分区平均谱与参考谱"));
     refreshWorkflow();
     selectStage(Volume);
@@ -1445,6 +1684,10 @@ void BondWorkspace::installVolume(BondVolume volume) {
     syncViewControls();
     refreshVoxel();
     refreshMap();
+}
+
+QString BondWorkspace::depthAxisLabel() const {
+    return m_volume.diagnostics["x_coordinate"] == "relative" ? tr("相对深度 (mm)") : tr("X (mm)");
 }
 
 QVector<QVector<double>> BondWorkspace::spatialAxes() const {
@@ -1564,11 +1807,11 @@ void BondWorkspace::refreshVoxel(bool refreshSection, bool refreshSlice) {
     }
     if (!showingProcessed() && std::any_of(m_volume.converged.cbegin(), m_volume.converged.cend(),
                                            [](bool valid) { return !valid; }))
-        m_voxelInfo->setText(tr("X %1 · Y %2 · Z %3 mm    原始谱含未收敛通道，详见重建诊断")
-                                 .arg(compact(x[ix]), compact(y[iy]), compact(z[iz])));
+        m_voxelInfo->setText(tr("%1 %2 · Y %3 · Z %4 mm · 原始谱含未收敛通道")
+                                 .arg(depthAxisLabel(), compact(x[ix]), compact(y[iy]), compact(z[iz])));
     else
-        m_voxelInfo->setText(tr("X %1 · Y %2 · Z %3 mm    点击切片可选取体素")
-                                 .arg(compact(x[ix]), compact(y[iy]), compact(z[iz])));
+        m_voxelInfo->setText(tr("%1 %2 · Y %3 · Z %4 mm")
+                                 .arg(depthAxisLabel(), compact(x[ix]), compact(y[iy]), compact(z[iz])));
     curves.append({showingProcessed() ? tr("处理后") : tr("原始谱"), e, current, QColor("#0072b2")});
     m_spectrum->setCurves(curves, tr("体素谱"), energyLabel(), intensityLabel());
     if (!refreshSection)

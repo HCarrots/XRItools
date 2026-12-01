@@ -142,6 +142,15 @@ void intermediate(const QString &directory, const DirectVolume &v) {
     sample.write("dose", cells, v.dose.constData());
     sample.attributes("dwell", {{"units", "s"}, {"axis_order", "E,Y,Z"}});
     sample.attributes("dose", {{"axis_order", "E,Y,Z"}, {"definition", "sum(exposure_s * I0)"}});
+    auto summary = v.diagnostics;
+    auto validation = summary.take("input_validation").toObject();
+    summary.remove("foil_input");
+    for (const auto &key : {"geometry_source", "x_outside_reference", "geometry_reference_comparison", "magnification_fit"})
+        if (summary.contains(key))
+            validation[key] = summary[key];
+    const QDir output(directory);
+    saveJson(output.filePath("input_validation.json"), validation);
+    saveJson(output.filePath("summary.json"), summary);
 }
 }
 
