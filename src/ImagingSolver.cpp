@@ -1,4 +1,5 @@
 #include "ImagingIO.h"
+#include "Compute.h"
 #include <Eigen/Eigenvalues>
 #include <algorithm>
 #include <cmath>
@@ -58,22 +59,29 @@ struct Resolved {
         target /= lipschitz;
         reduced = count * 2 < h.rows();
     }
-    ImageMatrix product(const ImageMatrix &value) const {
+    void product(ImageMatrix &out, const ImageMatrix &value, ImageMatrix &small) const {
         if (!pairs.isEmpty()) {
-            ImageMatrix out=ImageMatrix::Zero(value.rows(),value.cols());
-            for (const auto &[i,j,k] : pairs) {
-                out.row(i).array() += matrix.row(k).array()*value.row(j).array();
-                if (i!=j)
-                    out.row(j).array() += matrix.row(k).array()*value.row(i).array();
-            }
-            return out;
-        }
-        if (reduced) {
-            ImageMatrix small = basis.transpose() * value;
+            const auto cols = value.cols();
+            const auto blocks = (cols + 63) / 64;
+            // Row-pair additions retain their original order within every disjoint set of sites.
+            Compute::forBlocks(blocks, [&](qsizetype block) {
+                const auto start = Eigen::Index(block) * 64;
+                const auto width = std::min<Eigen::Index>(64, cols - start);
+                auto dest = out.middleCols(start, width);
+                dest.setZero();
+                for (const auto &[i, j, k] : pairs) {
+                    const auto coefficients = matrix.row(k).segment(start, width).array();
+                    dest.row(i).array() += coefficients * value.row(j).segment(start, width).array();
+                    if (i != j)
+                        dest.row(j).array() += coefficients * value.row(i).segment(start, width).array();
+                }
+            });
+        } else if (reduced) {
+            small.noalias() = basis.transpose() * value;
             small.array().colwise() *= spectrum.array();
-            return basis * small;
-        }
-        return matrix * value;
+            out.noalias() = basis * small;
+        } else
+            out.noalias() = matrix * value;
     }
 };
 } // namespace
@@ -87,16 +95,19 @@ ImageMatrix Imaging::nnls(const ImageMatrix &h, const ImageMatrix &b, int maxIte
         current.minCoeff() < 0)
         fail("Invalid initial NNLS density");
     ImageMatrix extrapolated = current;
+    ImageMatrix product(b.rows(), b.cols()), small;
     double acceleration = 1;
     *info = {};
     double targetNorm = terms.target.norm();
     for (int iteration = 1; iteration <= maxIterations; ++iteration) {
         if (iteration % 20 == 1)
             cancel(stop);
-        ImageMatrix updated = (extrapolated - terms.product(extrapolated) + terms.target).cwiseMax(0.);
+        terms.product(product, extrapolated, small);
+        ImageMatrix updated = (extrapolated - product + terms.target).cwiseMax(0.);
         info->iterations = iteration;
         if (iteration % 20 == 0 || iteration == 1 || iteration == maxIterations) {
-            ImageMatrix g = terms.product(updated) - terms.target;
+            terms.product(product, updated, small);
+            ImageMatrix g = product - terms.target;
             ImageMatrix projected = updated - (updated - g).cwiseMax(0.);
             info->kkt = projected.norm() / std::max({updated.norm(), targetNorm, 1e-15});
             if (info->kkt < tolerance) {
@@ -124,42 +135,44 @@ std::array<ImageMatrix, 3> Imaging::gradient(const ImageMatrix &rho, int ny, int
     std::array<ImageMatrix, 3> g;
     for (auto &m : g)
         m = ImageMatrix::Zero(rho.rows(), rho.cols());
-    for (int x = 0; x < rho.rows(); ++x)
-        for (int y = 0; y < ny; ++y)
-            for (int z = 0; z < nz; ++z) {
-                int c = y * nz + z;
+    Compute::forBlocks((rho.rows() + 7) / 8, [&](qsizetype block) {
+        const Eigen::Index last = std::min<Eigen::Index>(rho.rows(), block * 8 + 8);
+        for (Eigen::Index x = block * 8; x < last; ++x)
+            for (int c = 0; c < ny * nz; ++c) {
                 if (x + 1 < rho.rows())
                     g[0](x, c) = (rho(x + 1, c) - rho(x, c)) / spacing[0];
-                if (y + 1 < ny)
+                if (c + nz < ny * nz)
                     g[1](x, c) = (rho(x, c + nz) - rho(x, c)) / spacing[1];
-                if (z + 1 < nz)
+                if ((c + 1) % nz)
                     g[2](x, c) = (rho(x, c + 1) - rho(x, c)) / spacing[2];
             }
+    });
     return g;
 }
 ImageMatrix Imaging::adjoint(const std::array<ImageMatrix, 3> &g, int ny, int nz,
                              const std::array<double, 3> &spacing) {
     ImageMatrix out = ImageMatrix::Zero(g[0].rows(), g[0].cols());
-    for (int x = 0; x < out.rows(); ++x)
-        for (int y = 0; y < ny; ++y)
-            for (int z = 0; z < nz; ++z) {
-                int c = y * nz + z;
-                if (x + 1 < out.rows()) {
-                    double v = g[0](x, c) / spacing[0];
-                    out(x, c) -= v;
-                    out(x + 1, c) += v;
-                }
-                if (y + 1 < ny) {
-                    double v = g[1](x, c) / spacing[1];
-                    out(x, c) -= v;
-                    out(x, c + nz) += v;
-                }
-                if (z + 1 < nz) {
-                    double v = g[2](x, c) / spacing[2];
-                    out(x, c) -= v;
-                    out(x, c + 1) += v;
-                }
+    Compute::forBlocks((out.rows() + 7) / 8, [&](qsizetype block) {
+        const Eigen::Index last = std::min<Eigen::Index>(out.rows(), block * 8 + 8);
+        for (Eigen::Index x = block * 8; x < last; ++x)
+            for (int c = 0; c < ny * nz; ++c) {
+                // Gather contributions in the old scatter traversal order for this one cell.
+                double value = 0.;
+                if (x > 0)
+                    value += g[0](x - 1, c) / spacing[0];
+                if (c >= nz)
+                    value += g[1](x, c - nz) / spacing[1];
+                if (c % nz)
+                    value += g[2](x, c - 1) / spacing[2];
+                if (x + 1 < out.rows())
+                    value -= g[0](x, c) / spacing[0];
+                if (c + nz < ny * nz)
+                    value -= g[1](x, c) / spacing[1];
+                if ((c + 1) % nz)
+                    value -= g[2](x, c) / spacing[2];
+                out(x, c) = value;
             }
+    });
     return out;
 }
 ImageMatrix Imaging::tv(const ImageMatrix &h, const ImageMatrix &b, int ny, int nz,
@@ -184,12 +197,14 @@ ImageMatrix Imaging::tv(const ImageMatrix &h, const ImageMatrix &b, int ny, int 
     std::array<ImageMatrix, 3> dual;
     for (auto &m : dual)
         m = ImageMatrix::Zero(b.rows(), b.cols());
+    ImageMatrix product(b.rows(), b.cols()), small;
     *info = {};
     for (int iteration = 1; iteration <= maxIterations; ++iteration) {
         if (iteration % 20 == 1)
             cancel(stop);
+        terms.product(product, rho, small);
         ImageMatrix next =
-            (rho - tau * (terms.product(rho) - terms.target + adjoint(dual, ny, nz, spacing))).cwiseMax(0.);
+            (rho - tau * (product - terms.target + adjoint(dual, ny, nz, spacing))).cwiseMax(0.);
         auto g = gradient(2 * next - rho, ny, nz, spacing);
         std::array<ImageMatrix, 3> newDual;
         for (int a = 0; a < 3; ++a)

@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
                 phases[it.key()] = phase;
             }
             QJsonObject result{{"threads", report["threads"]}, {"repeats", repeat}, {"timings", phases}};
-            for (const auto &key : {"nnls_iterations", "tv_iterations", "gain_iterations"})
+            for (const auto &key : {"nnls_final_iterations", "tv_iterations", "gain_fit_iterations"})
                 if (report.contains(key))
                     result[key] = report[key];
             std::cout << QJsonDocument(result).toJson().constData();
@@ -860,6 +860,33 @@ int main(int argc, char **argv) {
         double right = (volume.array() * Imaging::adjoint(dual, 2, 3, spacing).array()).sum();
         expect(std::abs(left - right) < 1e-10,
                "TV gradient and adjoint satisfy boundary inner-product identity");
+        {
+            constexpr int rows = 17, columns = 130;
+            ImageMatrix packed = ImageMatrix::Zero(rows * (rows + 1) / 2, columns), rhs(rows, columns);
+            for (int i = 0, pair = 0; i < rows; ++i)
+                for (int j = i; j < rows; ++j, ++pair) {
+                    if (i == j)
+                        packed.row(pair).setConstant(2. + i * .03125);
+                    else if (j == i + 1)
+                        packed.row(pair).setConstant(.125);
+                }
+            for (Eigen::Index i = 0; i < rhs.size(); ++i)
+                rhs.data()[i] = .2 + std::abs(std::sin(.017 * i));
+            const auto calculate = [&](int threads) {
+                Compute::Run run(QJsonObject{{"threads", threads}}, stop);
+                ImagingSolverInfo nnlsInfo, tvInfo;
+                auto nnls = Imaging::nnls(packed, rhs, 200, 1e-10, stop, &nnlsInfo);
+                auto tv = Imaging::tv(packed, rhs, 10, 13, {.5, .6, .7}, .02, 100, 1e-8, nnls, stop, &tvInfo);
+                return std::make_pair(std::move(nnls), std::move(tv));
+            };
+            const auto one = calculate(1), eight = calculate(8);
+            const auto equal = [](const ImageMatrix &a, const ImageMatrix &b) {
+                return a.rows() == b.rows() && a.cols() == b.cols() &&
+                    std::memcmp(a.data(), b.data(), size_t(a.size()) * sizeof(double)) == 0;
+            };
+            expect(equal(one.first, eight.first) && equal(one.second, eight.second),
+                   "nnls_block_equivalence: weighted 64-column products and coupled TV are bitwise invariant");
+        }
         QTemporaryDir temp;
         auto config = ImagingFixture::create(temp.path());
         auto validation = Imaging::validate(config, stop);
