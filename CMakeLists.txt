@@ -25,6 +25,7 @@ get_filename_component(XRI_QT_TOOLS_DIR "${XRI_QT_MOC}" DIRECTORY)
 find_program(XRI_LRELEASE NAMES lrelease-qt6 lrelease6 lrelease
     HINTS "${XRI_QT_TOOLS_DIR}" "${XRI_QT_TOOLS_DIR}/../bin" REQUIRED)
 find_package(HDF5 REQUIRED COMPONENTS C HL)
+find_package(TBB REQUIRED COMPONENTS tbb)
 set(XRI_FOIL_PRESET_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/calibration/target_kapton_55.calibration.h5"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/calibration/target_kapton_55.roi.json")
@@ -42,7 +43,7 @@ target_compile_definitions(xri_imaging PUBLIC EIGEN_MPL2_ONLY)
 if(WIN32)
     target_compile_definitions(xri_imaging PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
-target_link_libraries(xri_imaging PUBLIC Qt6::Widgets ${HDF5_LIBRARIES} ${HDF5_HL_LIBRARIES})
+target_link_libraries(xri_imaging PUBLIC Qt6::Widgets ${HDF5_LIBRARIES} ${HDF5_HL_LIBRARIES} TBB::tbb)
 if(MSVC)
     target_compile_options(xri_imaging PRIVATE /utf-8 /W4)
 endif()
