@@ -34,7 +34,7 @@ foreach(preset_file IN LISTS XRI_FOIL_PRESET_FILES)
     get_filename_component(preset_name "${preset_file}" NAME)
     configure_file("${preset_file}" "calibration/${preset_name}" COPYONLY)
 endforeach()
-add_library(xri_imaging STATIC src/Imaging.h src/ImagingIO.h src/ImagingIO.cpp src/BondVolume.cpp src/BondVolume.h
+add_library(xri_imaging STATIC src/Save.cpp src/Save.h src/Imaging.h src/ImagingIO.h src/ImagingIO.cpp src/BondVolume.cpp src/BondVolume.h
     src/BondDirect.cpp src/BondDirect.h src/BondDirectIO.cpp
     src/Absorption.h src/Absorption.cpp src/AnalyzerGeometry.h src/AnalyzerGeometry.cpp
     src/SpectralMask.cpp src/SpectralMask.h src/Spectroscopy.cpp src/Spectroscopy.h
@@ -178,6 +178,7 @@ if(BUILD_TESTING)
         target_compile_options(xri_save_golden PRIVATE /utf-8)
     endif()
     add_test(NAME save_golden COMMAND xri_save_golden "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/save-layout.json")
+    add_test(NAME save_primitives COMMAND xri_save_golden --primitives)
     set_tests_properties(save_golden PROPERTIES TIMEOUT 120)
     set_tests_properties(imaging_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     set_tests_properties(hdf_regression gui_regression spectroscopy_regression PROPERTIES TIMEOUT 120)

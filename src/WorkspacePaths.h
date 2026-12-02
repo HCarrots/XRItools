@@ -1,12 +1,10 @@
 #pragma once
 
-#include <QString>
-
-class QWidget;
+#include "Save.h"
 
 namespace WorkspacePaths {
-enum class Workflow { Roi, Spectroscopy, Imaging, Ixs };
-enum class Kind { Config, Result };
+using SavePaths::Workflow;
+using SavePaths::Kind;
 
 QString root();
 void setRoot(const QString &path);

@@ -9,7 +9,6 @@
 #include "WorkflowUi.h"
 #include "WorkspacePaths.h"
 #include <QMetaMethod>
-#include <QSaveFile>
 #include <QtEndian>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtWidgets>
@@ -757,7 +756,7 @@ void ImagingDialog::buildUi() {
                                                  fieldValue(config, "input.sample_nxs").toString(),
                                                  tr("保存成像配置"), "imaging.config.json", "JSON (*.json)");
             if (!path.isEmpty()) {
-                ImageUtil::saveJson(path, config);
+                ConfigDoc::save(path, ConfigDoc::Type::ImagingConfig, config);
                 status(tr("配置已保存：%1").arg(path));
             }
         } catch (const std::exception &e) {
@@ -1563,35 +1562,35 @@ void ImagingDialog::saveModelGif() {
     m_watcher.setFuture(QtConcurrent::run(
         [this, path, render = std::move(render), period, frames](QPromise<Work> &promise) {
             promise.setProgressRange(0, frames);
-            QSaveFile file(path);
-            auto save = [&] {
-                if (m_cancel.load() || !file.open(QIODevice::WriteOnly))
-                    return false;
-                auto frame = render(0.);
-                AnimatedGif gif(file, frame);
-                int elapsed = 0;
-                for (int i = 0; i < frames; ++i) {
-                    if (m_cancel.load())
-                        return false;
-                    if (i > 0)
-                        frame = render(double(elapsed) / period);
-                    // Sample the angle at the same centisecond times stored in the GIF.
-                    const int next = qRound(double((i + 1) * period) / frames);
-                    if (!gif.append(frame, next - elapsed))
-                        return false;
-                    elapsed = next;
-                    promise.setProgressValue(i + 1);
-                }
-                return gif.finish() && !m_cancel.load() && file.commit();
-            };
             Work work;
             try {
-                if (save())
-                    work.gifPath = path;
-                else if (!m_cancel.load())
-                    work.error = tr("无法保存旋转 GIF（%1）。").arg(file.errorString());
+                FileCommit::commitFile(path, [&](const QString &staged) {
+                    ImageUtil::cancel(m_cancel);
+                    QFile file(staged);
+                    if (!file.open(QIODevice::WriteOnly))
+                        ImageUtil::fail(file.errorString());
+                    auto frame = render(0.);
+                    AnimatedGif gif(file, frame);
+                    int elapsed = 0;
+                    for (int i = 0; i < frames; ++i) {
+                        ImageUtil::cancel(m_cancel);
+                        if (i > 0)
+                            frame = render(double(elapsed) / period);
+                        // Sample the angle at the same centisecond times stored in the GIF.
+                        const int next = qRound(double((i + 1) * period) / frames);
+                        if (!gif.append(frame, next - elapsed))
+                            ImageUtil::fail(file.errorString());
+                        elapsed = next;
+                        promise.setProgressValue(i + 1);
+                    }
+                    if (!gif.finish() || !file.flush())
+                        ImageUtil::fail(file.errorString());
+                    ImageUtil::cancel(m_cancel);
+                });
+                work.gifPath = path;
             } catch (const std::exception &e) {
-                work.error = tr("无法保存旋转 GIF（%1）。").arg(QString::fromUtf8(e.what()));
+                if (!m_cancel.load())
+                    work.error = tr("无法保存旋转 GIF（%1）。").arg(QString::fromUtf8(e.what()));
             }
             promise.addResult(std::move(work));
         }));
@@ -1662,13 +1661,10 @@ bool ImagingDialog::loadResult(const QString &directory) {
         return false;
     try {
         ImagingResult result;
-        result.directory = QFileInfo(directory).absoluteFilePath();
-        QFile state(result.directory + "/run_status.json");
-        if (state.open(QIODevice::ReadOnly) &&
-            !QJsonDocument::fromJson(state.readAll()).object()["completed"].toBool())
-            ImageUtil::fail("This output is marked incomplete; inspect run.log and intermediate files "
-                            "instead of treating it as a completed reconstruction");
-        ImagingH5 f(result.directory + "/reconstruction.h5");
+        const auto layout = RunDirectory::open(directory, "imaging", "run_status.json");
+        result.directory = layout.directory;
+        const auto primary = layout.path("reconstruction.h5");
+        ImagingH5 f(primary);
         for (auto name : {"x_mm", "y_mm", "z_mm"}) {
             auto axis = f.read(name);
             if (axis.isEmpty())
@@ -1688,27 +1684,29 @@ bool ImagingDialog::loadResult(const QString &directory) {
                 ImageUtil::fail("Result density must be finite/nonnegative");
             return rho;
         };
-        result.primary = read(result.directory + "/reconstruction.h5");
-        result.nnls = read(result.directory + "/reconstruction_nnls.h5");
-        if (QFileInfo::exists(result.directory + "/reconstruction_tv.h5"))
-            result.tv = read(result.directory + "/reconstruction_tv.h5");
+        result.primary = read(primary);
+        result.nnls = read(layout.path("reconstruction_nnls.h5"));
+        const auto tv = layout.path("reconstruction_tv.h5", false);
+        if (!tv.isEmpty())
+            result.tv = read(tv);
         result.sensitivity = f.read("sensitivity_x");
         result.eigenvalues = f.read("gram_eigenvalues");
-        QFile summary(result.directory + "/summary.json");
+        QFile summary(layout.path("summary.json"));
         if (!summary.open(QIODevice::ReadOnly))
             ImageUtil::fail("Cannot read imaging summary");
         result.summary = QJsonDocument::fromJson(summary.readAll()).object();
         if (result.summary.isEmpty())
             ImageUtil::fail("Invalid imaging summary");
-        QFile psf(result.directory + "/psf_models.json");
-        if (psf.open(QIODevice::ReadOnly)) {
+        const auto psfPath = layout.path("psf_models.json", false);
+        QFile psf(psfPath);
+        if (!psfPath.isEmpty() && psf.open(QIODevice::ReadOnly)) {
             auto models = QJsonDocument::fromJson(psf.readAll()).object();
             result.models = models["models"].toObject();
             result.rejected = models["rejected"].toObject();
         }
-        const auto savedConfig = result.directory + "/config.resolved.json";
-        if (QFileInfo::exists(savedConfig)) {
-            auto settings = Imaging::loadConfig(savedConfig);
+        const auto savedConfig = layout.path("config.resolved.json", false);
+        if (!savedConfig.isEmpty()) {
+            auto settings = Imaging::loadConfig(savedConfig, nullptr, layout.legacy);
             auto input = settings["input"].toObject();
             bool same = m_validation.report["sample"].toObject()["source_file"].toString() ==
                             input["sample_nxs"].toString() &&

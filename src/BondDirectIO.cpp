@@ -6,7 +6,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QSet>
-#include <QTemporaryDir>
+#include "Save.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -176,14 +176,8 @@ void BondImaging::saveV2(const QString &path, const DirectVolume &v, const std::
     const QFileInfo target(path);
     const auto inputs = target.dir().filePath(target.completeBaseName() + "_inputs");
     const bool withInputs = v.diagnostics.contains("input_validation") || v.diagnostics.contains("foil_input");
-    if (target.exists() || (withInputs && QFileInfo::exists(inputs)))
-        fail(message("结果或中间文件已存在，请选择新文件名。"));
-    QTemporaryDir stage(target.dir().filePath(".xri-direct-XXXXXX"));
-    if (!stage.isValid())
-        fail(message("无法在输出目录建立临时文件。"));
-    const auto staged = stage.filePath("volume.h5");
-    const auto stagedInputs = stage.filePath("inputs");
-    {
+    RunDirectory::commitBundle(path, inputs, "ixs", [&](const QString &staged, const QString &stagedInputs) {
+      {
         ImagingH5 hd(staged, true);
         hd.writeFloatVolume(root + "rate", dims, v.rate, stop);
         for (qsizetype i = 0; i < axisNames.size(); ++i)
@@ -224,17 +218,11 @@ void BondImaging::saveV2(const QString &path, const DirectVolume &v, const std::
         hd.attributes(root + "rate", attributes);
         hd.attributes(root + "dwell", {{"units", "s"}, {"axis_order", "E,Y,Z"}});
         hd.attributes(root + "dose", {{"axis_order", "E,Y,Z"}, {"definition", "sum(exposure_s * I0)"}});
-    }
-    if (withInputs)
-        intermediate(stagedInputs, v);
-    cancel(stop);
-    if (withInputs && !QDir().rename(stagedInputs, inputs))
-        fail(message("无法提交直接分箱中间文件。"));
-    if (!QFile::rename(staged, target.absoluteFilePath())) {
+      }
         if (withInputs)
-            QDir().rename(inputs, stagedInputs);
-        fail(message("无法提交四维结果文件。"));
-    }
+            intermediate(stagedInputs, v);
+        cancel(stop);
+    }, &stop);
 }
 
 DirectVolume BondImaging::loadV2(const QString &path) {
@@ -244,6 +232,10 @@ DirectVolume BondImaging::loadV2(const QString &path) {
 
 DirectVolume BondImaging::loadV2(const QString &path, const std::atomic_bool &stop) {
     cancel(stop);
+    const QFileInfo input(path);
+    const auto manifest = input.completeBaseName() + "_inputs/" + RunDirectory::manifestName();
+    const auto layout = RunDirectory::openAt(input.absolutePath(), manifest, "ixs");
+    layout.path(input.fileName());
     const auto node = HdfFile::inspect(path, root + "rate");
     const auto &dims = node.dims;
     const quint64 one = validateShape(dims);

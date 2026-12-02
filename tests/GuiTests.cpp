@@ -687,7 +687,7 @@ class GuiTests : public QObject {
         QVERIFY(config.open(QIODevice::ReadOnly));
         const auto grouped = QJsonDocument::fromJson(config.readAll()).object();
         config.close();
-        QCOMPARE(grouped.value("version").toInt(), 2);
+        QCOMPARE(grouped.value("version").toInt(), 4);
         const auto groupRecords = grouped.value("groups").toArray();
         QCOMPARE(groupRecords.at(0).toObject().value("target_edge").toObject().value("element").toString(),
                  QStringLiteral("O"));
@@ -721,7 +721,7 @@ class GuiTests : public QObject {
         QVERIFY(restored.importConfiguration(clearedPath));
         QVERIFY(restoredShells->text().isEmpty());
         auto legacy = groupRecords.first().toObject();
-        legacy["schema"] = grouped.value("schema");
+        legacy["schema"] = "xri-spectroscopy-config";
         legacy["version"] = 1;
         auto parameters = legacy.value("parameters").toObject();
         parameters.remove("compton_measured");
@@ -835,7 +835,7 @@ class GuiTests : public QObject {
         QFile configFile(configPath);
         QVERIFY(configFile.open(QIODevice::ReadOnly));
         const auto config = QJsonDocument::fromJson(configFile.readAll()).object();
-        QCOMPARE(config.value("version").toInt(), 3);
+        QCOMPARE(config.value("version").toInt(), 4);
         const auto savedGroups = config.value("groups").toArray();
         QCOMPARE(savedGroups.size(), 4);
         for (int i = 0; i < savedGroups.size(); ++i) {
@@ -1676,7 +1676,7 @@ class GuiTests : public QObject {
         QVERIFY(QDir(temp.path()).mkdir("sample_legacy_roi"));
 
         QSettings settings;
-        const QString sourceKey = "roi/jsonExportSourceDirectory", outputKey = "roi/textExportDirectory";
+        const QString sourceKey = "paths/last/roi-schema", outputKey = "paths/last/roi-output";
         const auto lastSource = settings.value(sourceKey), lastOutput = settings.value(outputKey);
         const bool nonNative = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
         const auto restorePreferences = qScopeGuard([&] {

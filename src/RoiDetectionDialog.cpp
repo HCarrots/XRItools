@@ -12,9 +12,8 @@
 #include <QJsonObject>
 #include <QMessageBox>
 #include <QMouseEvent>
-#include <QSaveFile>
 #include <QSet>
-#include <QSettings>
+#include "Save.h"
 #include <QStandardPaths>
 #include <climits>
 #include <cmath>
@@ -109,7 +108,6 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
         });
         return edit;
     };
-    QSettings settings;
     const auto defaultPython = QStandardPaths::findExecutable(
 #ifdef Q_OS_WIN
         "python"
@@ -121,7 +119,7 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     auto modelForm = new QFormLayout(modelSettings);
     WorkflowUi::compact(modelForm);
     m_python = fileRow(modelForm, tr("Python 环境"),
-                       settings.value("roiDetection/python", defaultPython).toString(), tr("所有文件 (*)"));
+                       StateStore::value(StateStore::Key::Python, defaultPython).toString(), tr("所有文件 (*)"));
     m_python->setObjectName("SpotRoiPython");
     const QDir appDirectory(QCoreApplication::applicationDirPath());
     auto defaultWeights = appDirectory.filePath("models/roi-maskrcnn.pt");
@@ -130,7 +128,7 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
         defaultWeights = appDirectory.absoluteFilePath("../share/xri-tools/models/roi-maskrcnn.pt");
 #endif
     m_weights =
-        fileRow(modelForm, tr("模型权重"), settings.value("roiDetection/weights", defaultWeights).toString(),
+        fileRow(modelForm, tr("模型权重"), StateStore::value(StateStore::Key::Weights, defaultWeights).toString(),
                 tr("XRI Mask R-CNN (*.pt);;所有文件 (*)"));
     m_weights->setObjectName("SpotRoiWeights");
     auto choices = new QHBoxLayout;
@@ -338,9 +336,8 @@ void RoiDetectionDialog::run() {
         UiTheme::setStatus(m_message, tr("无法载入 Mask R-CNN 推理脚本。"), UiTheme::Tone::Error);
         return;
     }
-    QSettings settings;
-    settings.setValue("roiDetection/python", python);
-    settings.setValue("roiDetection/weights", weights);
+    StateStore::set(StateStore::Key::Python, python);
+    StateStore::set(StateStore::Key::Weights, weights);
     m_result.clear();
     m_overlay = {};
     m_table->setRowCount(0);
@@ -423,11 +420,12 @@ void RoiDetectionDialog::exportResult() {
                                                tr("导出掩膜与参数"), "spot-rois.json", tr("JSON (*.json)"));
     if (path.isEmpty())
         return;
-    QSaveFile file(path);
-    if (file.open(QIODevice::WriteOnly) && file.write(m_result) == m_result.size() && file.commit())
+    try {
+        FileCommit::commitFile(path, [&](const QString &staged) { FileCommit::writeBytes(staged, m_result); });
         UiTheme::setStatus(m_message, tr("已保存掩膜与参数到 %1").arg(path));
-    else
-        UiTheme::setStatus(m_message, tr("保存失败。%1").arg(file.errorString()), UiTheme::Tone::Error);
+    } catch (const std::exception &error) {
+        UiTheme::setStatus(m_message, tr("保存失败。%1").arg(QString::fromUtf8(error.what())), UiTheme::Tone::Error);
+    }
 }
 
 void RoiDetectionDialog::loadResultForMatching() {
@@ -801,10 +799,10 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
                     return;
                 }
                 const auto scheme = output.serialize(source, state->sizes);
-                QSaveFile destination(path);
-                if (!destination.open(QIODevice::WriteOnly) || destination.write(scheme) != scheme.size() ||
-                    !destination.commit()) {
-                    status->setText(tr("无法保存方案。%1").arg(destination.errorString()));
+                try {
+                    FileCommit::writeBytes(path, scheme);
+                } catch (const std::exception &error) {
+                    status->setText(tr("无法保存方案。%1").arg(QString::fromUtf8(error.what())));
                     return;
                 }
                 UiTheme::setStatus(m_message, tr("已保存ROI 方案：%1（手动匹配 %2 个，待设置 %3 个）")

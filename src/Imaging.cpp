@@ -20,8 +20,7 @@
 #include <QLockFile>
 #include <QPainter>
 #include <QPainterPath>
-#include <QSaveFile>
-#include <QTemporaryDir>
+#include "Save.h"
 #include <QtEndian>
 #include <algorithm>
 #include <cstring>
@@ -366,7 +365,8 @@ void applyBackground(RoiData &r) {
     }
 }
 void sample(const QJsonObject &c, const ImagingValidation &v, QVector<RoiData> &selected,
-            const QString &directory, const std::atomic_bool &stop, Imaging::Progress progress) {
+            const QString &directory, const QString &destination, const std::atomic_bool &stop,
+            Imaging::Progress progress) {
     const auto &g = v.sample;
     auto acq = c["acquisition"].toObject();
     int ny = int(g.axes[0].size()), nz = int(g.axes[1].size()), ne = int(g.axes[2].size()),
@@ -413,7 +413,7 @@ void sample(const QJsonObject &c, const ImagingValidation &v, QVector<RoiData> &
     out.attributes("/",
                    {{"schema", "XRI.inputs.v1"},
                     {"source_file", g.file},
-                    {"calibration_file", directory + "/calibration.h5"},
+                    {"calibration_file", destination + "/calibration.h5"},
                     {"exposure_s", acq["sample_exposure_s"]},
                     {"monitor", acq["monitor"]},
                     {"expected_frames", ny * nz * ne},
@@ -677,43 +677,37 @@ PreparedFoil prepareFoil(const QJsonObject &c, const ImagingValidation &v, const
             prepared = load();
         } catch (const std::exception &) {
             cancel(stop);
-            QTemporaryDir obsolete(cacheRoot.filePath(".invalid-XXXXXX"));
-            if (!obsolete.isValid() || !cacheRoot.rename(cache, obsolete.filePath("data")))
-                throw;
+            FileCommit::removeInvalidDirectory(cache);
             reused = false;
         }
     }
     if (!reused) {
-        QTemporaryDir staging(cacheRoot.filePath(".building-XXXXXX"));
-        if (!staging.isValid())
-            fail("Cannot stage foil calibration cache: " + staging.errorString());
-        const auto cacheProgress = [&](const QString &text, int percent) {
-            if (log)
-                log(text, std::min(percent, 24));
-        };
-        auto selected = calibration(c, v.calibration, cacheRois, staging.path(), stop, cacheProgress,
-                                    Imaging::energyWeights(v.calibration.axes[1]));
-        const auto fitted = fitFoilModels(c, selected, v.calibration.axes[0], stop, cacheProgress);
-        cancel(stop);
-        {
-            ImagingH5 output(staging.filePath("psf.h5"), true);
-            QJsonObject models;
-            const double pitch = c["acquisition"].toObject()["detector_pixel_pitch_mm"].toDouble();
-            for (auto it = fitted.models.cbegin(); it != fitted.models.cend(); ++it) {
-                models[it.key()] = it->json(pitch);
-                if (it->kind == ImagingPsf::Empirical)
-                    writeMatrix(output, "templates/" + it.key(), it->templateResiduals);
+        FileCommit::commitDirectory(cache, [&](const QString &stage) {
+            const auto cacheProgress = [&](const QString &text, int percent) {
+                if (log)
+                    log(text, std::min(percent, 24));
+            };
+            auto selected = calibration(c, v.calibration, cacheRois, stage, stop, cacheProgress,
+                                        Imaging::energyWeights(v.calibration.axes[1]));
+            const auto fitted = fitFoilModels(c, selected, v.calibration.axes[0], stop, cacheProgress);
+            cancel(stop);
+            {
+                ImagingH5 output(QDir(stage).filePath("psf.h5"), true);
+                QJsonObject models;
+                const double pitch = c["acquisition"].toObject()["detector_pixel_pitch_mm"].toDouble();
+                for (auto it = fitted.models.cbegin(); it != fitted.models.cend(); ++it) {
+                    models[it.key()] = it->json(pitch);
+                    if (it->kind == ImagingPsf::Empirical)
+                        writeMatrix(output, "templates/" + it.key(), it->templateResiduals);
+                }
+                output.writeText("manifest", QString::fromUtf8(QJsonDocument(
+                    QJsonObject{{"key", key}, {"models", models}, {"rejected", fitted.rejected}})
+                                                                   .toJson(QJsonDocument::Compact)));
             }
-            output.writeText("manifest", QString::fromUtf8(QJsonDocument(
-                QJsonObject{{"key", key}, {"models", models}, {"rejected", fitted.rejected}})
-                                                               .toJson(QJsonDocument::Compact)));
-        }
-        cancel(stop);
-        if (key != foilCacheKey(c, v.calibration, cacheRois))
-            fail("Foil scan changed during calibration");
-        if (!cacheRoot.rename(staging.path(), cache))
-            fail("Cannot publish foil calibration cache: " + cache);
-        staging.setAutoRemove(false);
+            cancel(stop);
+            if (key != foilCacheKey(c, v.calibration, cacheRois))
+                fail("Foil scan changed during calibration");
+        });
         prepared = load();
     } else if (log) {
         log(QCoreApplication::translate("Imaging", "已载入薄膜标定缓存，复用光斑响应和空间模型。"), 24);
@@ -920,34 +914,33 @@ void exportAvizo(const QString &path, const ImagingResult &result, const std::at
                                        "@1\n")
                             .arg(nx).arg(ny).arg(nz).arg(bounds.join(' ')).toLatin1();
     cancel(stop);
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(header) != header.size())
-        fail(QCoreApplication::translate("Imaging", "无法写入 Avizo 文件 %1。%2").arg(path, file.errorString()));
+    FileCommit::replaceFile(path, [&](QIODevice &file) {
+        if (file.write(header) != header.size())
+            fail(QCoreApplication::translate("Imaging", "无法写入 Avizo 文件 %1。%2").arg(path, file.errorString()));
 
-    // AmiraMesh stores X contiguously. XRI stores Z contiguously within each X plane.
-    const qsizetype rowsPerBlock = 16384 / nx;
-    QVector<quint32> block(nx * rowsPerBlock);
-    for (qsizetype z = 0; z < nz; ++z) {
-        for (qsizetype firstY = 0; firstY < ny; firstY += rowsPerBlock) {
-            cancel(stop);
-            const qsizetype endY = std::min(ny, firstY + rowsPerBlock);
-            qsizetype index = 0;
-            for (qsizetype y = firstY; y < endY; ++y) {
-                for (qsizetype x = 0; x < nx; ++x) {
-                    const float value = float(result.primary(x, y * nz + z));
-                    quint32 bits;
-                    std::memcpy(&bits, &value, sizeof(bits));
-                    block[index++] = qToLittleEndian(bits);
+        // AmiraMesh stores X contiguously. XRI stores Z contiguously within each X plane.
+        const qsizetype rowsPerBlock = 16384 / nx;
+        QVector<quint32> block(nx * rowsPerBlock);
+        for (qsizetype z = 0; z < nz; ++z) {
+            for (qsizetype firstY = 0; firstY < ny; firstY += rowsPerBlock) {
+                cancel(stop);
+                const qsizetype endY = std::min(ny, firstY + rowsPerBlock);
+                qsizetype index = 0;
+                for (qsizetype y = firstY; y < endY; ++y) {
+                    for (qsizetype x = 0; x < nx; ++x) {
+                        const float value = float(result.primary(x, y * nz + z));
+                        quint32 bits;
+                        std::memcpy(&bits, &value, sizeof(bits));
+                        block[index++] = qToLittleEndian(bits);
+                    }
                 }
+                const qint64 bytes = index * qint64(sizeof(quint32));
+                if (file.write(reinterpret_cast<const char *>(block.constData()), bytes) != bytes)
+                    fail(QCoreApplication::translate("Imaging", "无法写入 Avizo 文件 %1。%2").arg(path, file.errorString()));
             }
-            const qint64 bytes = index * qint64(sizeof(quint32));
-            if (file.write(reinterpret_cast<const char *>(block.constData()), bytes) != bytes)
-                fail(QCoreApplication::translate("Imaging", "无法写入 Avizo 文件 %1。%2").arg(path, file.errorString()));
         }
-    }
-    cancel(stop);
-    if (!file.commit())
-        fail(QCoreApplication::translate("Imaging", "无法保存 Avizo 文件 %1。%2").arg(path, file.errorString()));
+        cancel(stop);
+    });
 }
 
 QImage diagnosticImage(const ImagingResult &result) {
@@ -1187,7 +1180,7 @@ QVector<RoiData> readFoilResponses(const ImagingH5 &inputs, const QVector<double
 
 QJsonObject Imaging::comparePsfModels(const QString &dir, const std::atomic_bool &stop, Progress progress) {
     cancel(stop);
-    const auto c = loadConfig(dir + "/config.resolved.json");
+    const auto c = loadConfig(dir + "/config.resolved.json", nullptr, true);
     auto settings = c["psf"].toObject();
     settings["auto_select_model"] = true;
     const double pitch = c["acquisition"].toObject()["detector_pixel_pitch_mm"].toDouble();
@@ -1216,7 +1209,7 @@ QJsonObject Imaging::comparePsfModels(const QString &dir, const std::atomic_bool
 }
 
 QJsonObject Imaging::validateBoundaries(const QString &dir, const std::atomic_bool &stop, Progress progress) {
-    const auto c = loadConfig(dir + "/config.resolved.json");
+    const auto c = loadConfig(dir + "/config.resolved.json", nullptr, true);
     ImagingH5 input(dir + "/tomography_inputs.h5"), volume(dir + "/reconstruction.h5");
     QVector<QVector<double>> axes{volume.read("x_mm"), volume.read("y_mm"), volume.read("z_mm")};
     for (const auto &axis : axes)
@@ -1283,7 +1276,7 @@ QJsonObject Imaging::validateBoundaries(const QString &dir, const std::atomic_bo
 
 QJsonObject Imaging::validateDepth(const QString &dir, const std::atomic_bool &stop, Progress progress) {
     cancel(stop);
-    const auto c = loadConfig(dir + "/config.resolved.json");
+    const auto c = loadConfig(dir + "/config.resolved.json", nullptr, true);
     ImagingH5 inputs(dir + "/tomography_inputs.h5");
     ImagingValidation grid;
     const auto foil = inputs.read("x_mm");
@@ -1689,29 +1682,27 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
     if (progress)
         progress(QCoreApplication::translate("Imaging", "校验扫描计划、坐标、I0 与 ROI"), 0);
     auto validation = validate(c, stop);
-    auto directory = c["runtime"].toObject()["output_dir"].toString();
-    if (QFileInfo::exists(directory))
-        fail("Output directory exists; no overwrite/resume: " + directory);
-    if (!QDir().mkpath(directory))
-        fail("Cannot create imaging output directory");
-    auto log = [&](const QString &message, int percent) {
-        cancel(stop);
-        QFile file(directory + "/run.log");
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Append))
-            fail("Cannot append imaging run log");
-        auto line = QDateTime::currentDateTime().toString("HH:mm:ss ") + message + "\n";
-        file.write(line.toUtf8());
-        if (progress)
-            progress(message, percent);
-    };
-    try {
+    const auto destination = c["runtime"].toObject()["output_dir"].toString();
+    ImagingResult result;
+    RunDirectory::commit(destination, "imaging", [&](const QString &directory) {
+        const auto log = [&](const QString &message, int percent) {
+            cancel(stop);
+            QFile file(directory + "/run.log");
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Append))
+                fail("Cannot append imaging run log");
+            const auto line = QDateTime::currentDateTime().toString("HH:mm:ss ") + message + "\n";
+            if (file.write(line.toUtf8()) != line.toUtf8().size())
+                fail("Cannot write imaging run log");
+            if (progress)
+                progress(message, percent);
+        };
         QJsonObject timings;
         const auto threadWarning = run.warning();
         if (!threadWarning.isEmpty()) {
             timings["thread_limit"] = QJsonObject{{"warning", threadWarning}};
             log(threadWarning, 0);
         }
-        saveJson(directory + "/config.resolved.json", savedConfiguration(c));
+        ConfigDoc::save(directory + "/config.resolved.json", ConfigDoc::Type::ImagingResolved, savedConfiguration(c));
         saveJson(directory + "/input_validation.json", validation.report);
         const auto &band = validation.energyBand;
         if (!band.notice.isEmpty())
@@ -1765,10 +1756,9 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
                     .arg(verification["comparable_roi_count"].toInt()), 24);
         log("2/6 Integrating sample images on the sample energy grid", 25);
         Bench::Phase samplePhase(&timings, "sample");
-        sample(c, validation, selected, directory, stop, progress);
+        sample(c, validation, selected, directory, destination, stop, progress);
         samplePhase.finish();
         log(QCoreApplication::translate("Imaging", "3/6 准备晶体光斑模型和质心轨迹"), 46);
-        ImagingResult result;
         result.directory = directory;
         const auto *preparedModels = prepared.cache["status"] == "uncached" ? nullptr : &prepared.models;
         auto solution = solveSpatial(c, validation, selected, result, stop, log, {}, nullptr, preparedModels, &timings);
@@ -1947,13 +1937,13 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
             metadata["tv_lambda"] = beta;
         }
         Bench::Phase exportPhase(&timings, "export_volume", qint64(result.primary.size()) * sizeof(double));
-        exportVolume(directory + "/reconstruction.h5", result.primary, result.axes, directory, method,
+        exportVolume(directory + "/reconstruction.h5", result.primary, result.axes, destination, method,
                      metadata, result.sensitivity, result.eigenvalues);
-        exportVolume(directory + "/reconstruction_nnls.h5", rho, result.axes, directory,
+        exportVolume(directory + "/reconstruction_nnls.h5", rho, result.axes, destination,
                      varianceFloors.isEmpty() ? "joint NNLS" : "variance-weighted joint NNLS",
                      metadata, result.sensitivity, result.eigenvalues);
         if (result.tv.size())
-            exportVolume(directory + "/reconstruction_tv.h5", result.tv, result.axes, directory,
+            exportVolume(directory + "/reconstruction_tv.h5", result.tv, result.axes, destination,
                          varianceFloors.isEmpty() ? "fixed-gain TV" : "variance-weighted fixed-gain TV",
                          metadata, result.sensitivity, result.eigenvalues);
         {
@@ -2018,14 +2008,8 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
         result.summary["timings"] = timings;
         result.summary["threads"] = run.threads();
         saveJson(directory + "/summary.json", result.summary);
-        log("Completed: " + directory + "/reconstruction.h5", 100);
-        return result;
-    } catch (const std::exception &e) {
-        QFile file(directory + "/run.log");
-        if (file.open(QIODevice::WriteOnly | QIODevice::Append))
-            file.write((QString("FAILED: ") + QString::fromUtf8(e.what()) + "\n").toUtf8());
-        saveJson(directory + "/run_status.json",
-                 {{"completed", false}, {"cancelled", stop.load()}, {"error", QString::fromUtf8(e.what())}});
-        throw;
-    }
+        log("Completed: " + destination + "/reconstruction.h5", 100);
+    }, &stop);
+    result.directory = destination;
+    return result;
 }

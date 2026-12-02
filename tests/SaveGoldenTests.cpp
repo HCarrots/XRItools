@@ -1,5 +1,6 @@
 #include "BondVolume.h"
 #include "ImagingFixture.h"
+#include "Save.h"
 #include "SpectrumFixture.h"
 #include "SpectrumProcessing.h"
 #include <QCoreApplication>
@@ -7,6 +8,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSet>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <iostream>
 
@@ -138,6 +141,127 @@ QJsonObject comparable(QJsonObject fingerprints) {
     return fingerprints;
 }
 
+void checkManifestsAndStrip(QJsonObject &actual) {
+    const QMap<QString, QString> manifests{{"imaging", "run.json"}, {"ixs", "volume_inputs/run.json"},
+                                          {"spectroscopy", "run.json"}};
+    for (auto entry = manifests.cbegin(); entry != manifests.cend(); ++entry) {
+        auto files = actual[entry.key()].toObject();
+        const auto manifest = files.take(entry.value()).toObject();
+        const auto keys = manifest["keys"].toArray();
+        require(manifest["schemas"].toArray().contains("/schema=" + ConfigDoc::schema(ConfigDoc::Type::Run)) &&
+                    keys.contains("/status") && keys.contains("/artifacts/[]/sha256") &&
+                    keys.contains("/artifacts/[]/bytes") && keys.contains("/artifacts/[]/path"),
+                "Missing or incomplete result manifest for " + entry.key());
+        actual[entry.key()] = files;
+    }
+}
+
+QJsonObject permittedChanges(QJsonObject expected) {
+    // The resolved config gained its schema envelope. Its physical payload stays as captured in P0.
+    auto imaging = expected["imaging"].toObject();
+    auto resolved = imaging["config.resolved.json"].toObject();
+    auto keys = resolved["keys"].toVariant().toStringList();
+    keys.append({"/schema", "/version"});
+    keys.sort();
+    resolved["keys"] = QJsonArray::fromStringList(keys);
+    resolved["schemas"] = QJsonArray{"/schema=" + ConfigDoc::schema(ConfigDoc::Type::ImagingResolved)};
+    resolved["normalized_bytes"] = resolved["normalized_bytes"].toInt() + 56;
+    imaging["config.resolved.json"] = resolved;
+    expected["imaging"] = imaging;
+    return expected;
+}
+
+template <class Writer> bool throws(Writer &&writer) {
+    try {
+        writer();
+        return false;
+    } catch (const std::exception &) {
+        return true;
+    }
+}
+
+void checkPrimitives(const QTemporaryDir &scratch) {
+    const QDir root(scratch.path());
+    auto checkCommit = [&](const QString &name, auto commit, bool directory) {
+        const auto final = root.filePath(name);
+        const auto writeRecord = [&](const QString &path) {
+            FileCommit::writeBytes(directory ? QDir(path).filePath("data.txt") : path, "original");
+        };
+        require(throws([&] {
+            commit(final, [&](const QString &path) {
+                writeRecord(path);
+                ImageUtil::fail("test writer failure");
+            });
+        }), "commit_atomic: writer throws");
+        require(!QFileInfo::exists(final) && root.entryList(QDir::AllEntries | QDir::NoDotAndDotDot |
+                                                            QDir::Hidden).isEmpty(),
+                "commit_atomic: clean staging and destination");
+        commit(final, writeRecord);
+        require(throws([&] { commit(final, writeRecord); }), "no_overwrite: results reject existing paths");
+        const auto saved = directory ? QDir(final).filePath("data.txt") : final;
+        require(read(saved) == "original", "no_overwrite: first result remains intact");
+        if (directory)
+            QDir(final).removeRecursively();
+        else
+            QFile::remove(final);
+    };
+    checkCommit("output.dat", FileCommit::commitFile, false);
+    checkCommit("result", FileCommit::commitDirectory, true);
+
+    const auto resolved = root.filePath("arbitrary-name.json");
+    const auto input = ImagingFixture::create(root.filePath("source"));
+    ConfigDoc::save(resolved, ConfigDoc::Type::ImagingResolved, input);
+    const auto document = ConfigDoc::load(resolved);
+    const auto roundtrip = root.filePath("roundtrip.json");
+    ConfigDoc::save(roundtrip, document.type, document.payload);
+    require(read(resolved) == read(roundtrip), "config_roundtrip: stable JSON bytes");
+    require(document.type == ConfigDoc::Type::ImagingResolved && Imaging::loadConfig(resolved) == input,
+            "config_schema_dispatch: resolved imaging can be renamed");
+    require(ConfigDoc::load(root.filePath("source/config.json")).legacy,
+            "config_schema_dispatch: unversioned imaging configuration remains readable");
+
+    const auto destination = root.filePath("run");
+    RunDirectory::commit(destination, "imaging", [](const QString &path) {
+        FileCommit::writeBytes(QDir(path).filePath("evidence.txt"), "evidence");
+    });
+    const auto layout = RunDirectory::open(destination, "imaging");
+    require(!layout.legacy && read(layout.path("evidence.txt")) == "evidence", "manifest_load: completed result");
+    require(RunDirectory::open(root.filePath("source"), "imaging").legacy, "manifest_load: legacy fallback");
+    const auto failed = root.filePath("failed");
+    require(throws([&] {
+        RunDirectory::commit(failed, "imaging", [](const QString &path) {
+            FileCommit::writeBytes(QDir(path).filePath("partial.txt"), "incomplete");
+            ImageUtil::fail("test failed run");
+        });
+    }) && throws([&] { RunDirectory::open(failed, "imaging"); }) &&
+                QDir(failed).entryList(QDir::Files) == QStringList{RunDirectory::manifestName()},
+            "manifest_load: failed runs publish only a manifest and cannot be loaded");
+
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.filePath("settings"));
+    QSettings old;
+    old.setValue("lastDirectory", "previous-directory");
+    old.sync();
+    require(StateStore::lastDirectory(StateStore::Directory::Data) == "previous-directory",
+            "state_migration: preserve the old value");
+    QSettings migrated;
+    require(!migrated.contains("lastDirectory") && migrated.value("paths/last/data") == "previous-directory",
+            "state_migration: move rather than duplicate the key");
+    using Derived = SavePaths::Derived;
+    const QStringList names{"roi-drafts", "calibration-cache", "geometry-cache"};
+    const auto fallback = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    for (int i = 0; i < names.size(); ++i)
+        require(SavePaths::derivedRoot(Derived(i)) == QDir(fallback).filePath(names[i]), "derived_roots: local data");
+    SavePaths::setRoot(root.path());
+    for (int i = 0; i < names.size(); ++i)
+        require(SavePaths::derivedRoot(Derived(i)) == root.filePath(names[i]), "derived_roots: workspace");
+    auto next = [] {
+        return SavePaths::uniqueFile(SavePaths::Workflow::Imaging, SavePaths::Kind::Config, "sample", "imaging", "json");
+    };
+    const auto allocated = next();
+    require(QDir::isRelativePath(allocated) && allocated != next(), "unique paths without depending on the clock");
+}
+
 QJsonObject capture(const QTemporaryDir &scratch) {
     const std::atomic_bool stop{false};
     const auto imagingSource = scratch.filePath("imaging");
@@ -186,12 +310,18 @@ QJsonObject capture(const QTemporaryDir &scratch) {
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    app.setOrganizationName("XRI Save Tests");
+    app.setApplicationName("xri_save_golden");
     try {
         const auto args = app.arguments();
         require(args.size() == 2 || (args.size() == 3 && args.at(2) == "--capture"),
                 "Usage: xri_save_golden golden.json [--capture]");
         const QTemporaryDir scratch;
         require(scratch.isValid(), scratch.errorString());
+        if (args.at(1) == "--primitives") {
+            checkPrimitives(scratch);
+            return 0;
+        }
         const auto actual = capture(scratch);
         const auto goldenPath = args.at(1);
         if (args.size() == 3) {
@@ -200,7 +330,9 @@ int main(int argc, char **argv) {
         }
         const auto expected = QJsonDocument::fromJson(read(goldenPath)).object();
         require(!expected.isEmpty(), "Golden is empty");
-        if (comparable(actual) != comparable(expected)) {
+        auto verified = actual;
+        checkManifestsAndStrip(verified);
+        if (comparable(verified) != comparable(permittedChanges(expected))) {
             write("save-golden.actual.json", QJsonDocument(actual).toJson());
             ImageUtil::fail("Save fingerprint changed. See save-golden.actual.json.");
         }

@@ -3,6 +3,7 @@
 #include "Compute.h"
 #include "AnalyzerGeometry.h"
 #include "ImagingIO.h"
+#include "Save.h"
 #include <QCache>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -11,8 +12,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTextStream>
-#include <QStandardPaths>
-#include <QSaveFile>
 #include <QtMath>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -300,9 +299,7 @@ void BondDirect::setAnchors(QVector<CrystalGeometry> &crystals, const DirectSpat
         double weight = 0., row = 0., col = 0.;
     };
     const auto detector = spatial.config["acquisition"].toObject()["detector"].toString();
-    auto cacheRoot = spatial.config["spatial_calibration"].toObject()["cache_directory"].toString();
-    if (cacheRoot.isEmpty())
-        cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    const auto cacheRoot = SavePaths::derivedRoot(SavePaths::Derived::GeometryCache);
     const auto cacheDir = cacheRoot.isEmpty() ? QString{} : QDir(cacheRoot).filePath("roi-centroids-v1");
     const bool cache = !cacheDir.isEmpty() && QDir().mkpath(cacheDir);
     QVector<qsizetype> missing;
@@ -369,11 +366,13 @@ void BondDirect::setAnchors(QVector<CrystalGeometry> &crystals, const DirectSpat
         crystals[i].rowIntercept = sum.row / sum.weight;
         crystals[i].columnIntercept = sum.col / sum.weight;
         if (cache) {
-            QSaveFile output(paths[i]);
             const auto bytes = QJsonDocument(QJsonArray{crystals[i].rowIntercept, crystals[i].columnIntercept})
                                    .toJson(QJsonDocument::Compact);
-            if (output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size())
-                output.commit();
+            try {
+                FileCommit::writeBytes(paths[i], bytes);
+            } catch (const std::exception &error) {
+                qWarning("Could not write ROI geometry cache: %s", error.what());
+            }
         }
     }
 }

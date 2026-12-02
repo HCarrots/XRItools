@@ -3040,8 +3040,8 @@ Settings (outer to inner): %4</translation>
     <context>
         <name>ImagingIO</name>
         <message>
-            <source>已取消成像计算；已生成的中间文件和日志保留。</source>
-            <translation>Imaging canceled. Existing intermediate files and logs were retained.</translation>
+            <source>操作已取消。</source>
+            <translation>Operation canceled.</translation>
         </message>
         <message>
             <source>写入失败：%1</source>

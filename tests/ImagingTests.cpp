@@ -4,6 +4,7 @@
 #include "Compute.h"
 #include "ImagingFixture.h"
 #include "ImagingFit.h"
+#include "Save.h"
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QJsonDocument>
@@ -419,7 +420,7 @@ int main(int argc, char **argv) {
             legacy.remove("spatial_calibration");
             const auto legacyPath = temp.filePath("config.resolved.json");
             ImageUtil::saveJson(legacyPath, legacy);
-            expect(Imaging::loadConfig(legacyPath)["spatial_calibration"].toObject()["match_sample_band"].toBool(),
+            expect(Imaging::loadConfig(legacyPath, nullptr, true)["spatial_calibration"].toObject()["match_sample_band"].toBool(),
                    "historical resolved results reopen with their original energy-matched calibration mode");
             none["spatial_calibration"] = QJsonObject{
                 {"verification_nxs", target["input"].toObject()["calibration_nxs"]}};
@@ -1364,7 +1365,8 @@ int main(int argc, char **argv) {
                            stop.store(true);
                    });
                }) &&
-                   QFileInfo::exists(temp.path() + "/cancelled/run_status.json") &&
+                   ConfigDoc::load(temp.filePath("cancelled/" + RunDirectory::manifestName())).payload["status"] ==
+                       "cancelled" &&
                    !QFileInfo::exists(temp.path() + "/cancelled/reconstruction.h5"),
                "cancellation during a run preserves failure status without publishing a primary result");
         stop.store(false);

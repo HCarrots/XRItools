@@ -14,9 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QSet>
-#include <QTemporaryDir>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtWidgets>
 #include <algorithm>
@@ -31,8 +29,6 @@ namespace {
 constexpr int PathRole = Qt::UserRole, GroupRole = Qt::UserRole + 1, LoadedRole = Qt::UserRole + 2,
               DepthRole = Qt::UserRole + 3, FileRole = Qt::UserRole + 4, SessionRole = Qt::UserRole + 5,
               LoadingRole = Qt::UserRole + 6;
-constexpr auto WorkspaceFormat = "xri-workspace";
-constexpr int WorkspaceVersion = 1;
 #ifdef Q_OS_WIN
 constexpr auto FilePathCase = Qt::CaseInsensitive;
 #else
@@ -266,9 +262,8 @@ MainWindow::MainWindow(QWidget *parent, Relaunch relaunch, const QString &langua
             m_frame->setValue(m_frame->value() + 1);
         }
     });
-    QSettings settings;
-    restoreGeometry(settings.value("geometry").toByteArray());
-    if (!m_browser->restoreState(settings.value("browser/splitterState").toByteArray()))
+    restoreGeometry(StateStore::value(StateStore::Key::Geometry).toByteArray());
+    if (!m_browser->restoreState(StateStore::value(StateStore::Key::Splitter).toByteArray()))
         m_browser->setSizes({310, width() - 310});
 }
 MainWindow::~MainWindow() {
@@ -637,7 +632,7 @@ void MainWindow::setWorkspaceRoot(const QString &path) {
 
 void MainWindow::saveWorkspace() {
     const auto root = WorkspacePaths::root();
-    const auto initial = QFileInfo(root).isDir() ? root : QSettings().value("lastDirectory").toString();
+    const auto initial = QFileInfo(root).isDir() ? root : StateStore::lastDirectory(StateStore::Directory::Data);
     QFileDialog picker(this, tr("保存工作区"), QDir(initial).filePath("XRI.workspace.json"),
                        tr("XRI 工作区 (*.workspace.json *.json)"));
     picker.setAcceptMode(QFileDialog::AcceptSave);
@@ -673,30 +668,19 @@ void MainWindow::saveWorkspace() {
         }
         files.append(entry);
     }
-    const QJsonObject json{{"format", WorkspaceFormat}, {"version", WorkspaceVersion}, {"root", storedPath(root)},
-                           {"activeFile", storedPath(m_file)}, {"files", files}};
-    const auto manifest = QJsonDocument(json).toJson();
-    QSaveFile output(path);
-    if (!output.open(QIODevice::WriteOnly) || output.write(manifest) != manifest.size() || !output.commit())
-        showAlert(this, QMessageBox::Critical, tr("无法保存工作区。"), output.errorString());
+    try {
+        ConfigDoc::save(path, ConfigDoc::Type::Workspace,
+                        {{"root", storedPath(root)}, {"activeFile", storedPath(m_file)}, {"files", files}});
+    } catch (const std::exception &error) {
+        showAlert(this, QMessageBox::Critical, tr("无法保存工作区。"), QString::fromUtf8(error.what()));
+    }
 }
 
 MainWindow::WorkspaceSnapshot MainWindow::readWorkspace(const QString &path) {
-    QFile input(path);
-    if (!input.open(QIODevice::ReadOnly))
-        ImageUtil::fail(input.errorString());
-    const auto manifest = input.readAll();
-    if (input.error() != QFileDevice::NoError)
-        ImageUtil::fail(input.errorString());
-    QJsonParseError error;
-    const auto document = QJsonDocument::fromJson(manifest, &error);
-    if (error.error != QJsonParseError::NoError)
-        ImageUtil::fail(error.errorString());
-    const auto json = document.object();
-    if (json.value("format").toString() != WorkspaceFormat)
+    const auto document = ConfigDoc::load(path);
+    if (document.type != ConfigDoc::Type::Workspace)
         ImageUtil::fail(tr("请选择由 XRI 保存的工作区 JSON。"));
-    if (json.value("version").toInt() != WorkspaceVersion)
-        ImageUtil::fail(tr("此工作区 JSON 版本不受支持。"));
+    const auto &json = document.payload;
     if (!json.value("files").isArray())
         ImageUtil::fail(tr("工作区文件清单无效。"));
 
@@ -896,7 +880,7 @@ void MainWindow::importHdfFiles() {
 
 QStringList MainWindow::chooseHdfFiles(QWidget *parent) {
     return QFileDialog::getOpenFileNames(
-        parent, tr("导入 HDF5 / NeXus 文件（可多选）"), QSettings().value("lastDirectory").toString(),
+        parent, tr("导入 HDF5 / NeXus 文件（可多选）"), StateStore::lastDirectory(StateStore::Directory::Data),
         "HDF5 / NeXus (*.nxs *.h5 *.hdf5 *.hdf *.nx5);;All files (*)");
 }
 
@@ -905,13 +889,13 @@ void MainWindow::importDatabaseFiles() {
 }
 
 QStringList MainWindow::chooseDatabaseFiles(QWidget *parent) {
-    QSettings settings;
     const auto root = QFileDialog::getExistingDirectory(
         parent, tr("选择数据库目录"),
-        settings.value("databaseDirectory", settings.value("lastDirectory")).toString());
+        StateStore::lastDirectory(StateStore::Directory::Database,
+                                  StateStore::lastDirectory(StateStore::Directory::Data)));
     if (root.isEmpty())
         return {};
-    settings.setValue("databaseDirectory", root);
+    StateStore::setLastDirectory(StateStore::Directory::Database, root);
 
     QDialog dialog(parent);
     dialog.setObjectName("DatabaseHdfFilePicker");
@@ -1182,20 +1166,19 @@ void MainWindow::openAutomaticRoi() {
 
 void MainWindow::convertTextRois() {
     const auto title = tr("文本式ROI转换");
-    QSettings settings;
-    auto directory = settings.value("roi/textImportDirectory").toString();
+    auto directory = StateStore::lastDirectory(StateStore::Directory::RoiInput);
     if (directory.isEmpty()) {
         const auto workspace = WorkspacePaths::root();
         const auto legacy = workspace.isEmpty() ? QDir::current().filePath("workspace/ROI/old_ROI")
                                                 : QDir(workspace).filePath("ROI/old_ROI");
-        directory = QFileInfo(legacy).isDir() ? legacy : settings.value("lastDirectory").toString();
+        directory = QFileInfo(legacy).isDir() ? legacy : StateStore::lastDirectory(StateStore::Directory::Data);
     }
     const auto files = QFileDialog::getOpenFileNames(this, tr("选择一个或多个文本 ROI 表"), directory,
                                                      tr("文本 ROI (*.txt *.tsv)"));
     if (files.isEmpty())
         return;
     const auto first = QFileInfo(files.first());
-    settings.setValue("roi/textImportDirectory", first.absolutePath());
+    StateStore::setLastDirectory(StateStore::Directory::RoiInput, first.absolutePath());
 
     QVector<QSize> sizes{{516, 516}, {256, 256}};
     const QStringList detectors{"D_LAMBDA", "D_MINIPIX"};
@@ -1216,9 +1199,7 @@ void MainWindow::convertTextRois() {
             "converted.roi.json", "XRI ROI (*.roi.json)", first.absoluteDir().filePath("converted.roi.json"));
         if (path.isEmpty())
             return;
-        QSaveFile output(path);
-        if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit())
-            throw std::runtime_error(output.errorString().toStdString());
+        FileCommit::writeBytes(path, bytes);
         const auto crystals = QJsonDocument::fromJson(bytes).object().value("crystals").toArray();
         const auto valid = std::count_if(crystals.cbegin(), crystals.cend(), [](const QJsonValue &entry) {
             return entry.toObject().value("state") == "valid";
@@ -1243,15 +1224,14 @@ void MainWindow::convertTextRois() {
 
 void MainWindow::exportTextRois() {
     const auto title = tr("JSON 转旧版 ROI 文本");
-    QSettings settings;
     const auto configDirectory = WorkspacePaths::directory(WorkspacePaths::Workflow::Roi, WorkspacePaths::Kind::Config);
     const auto path = QFileDialog::getOpenFileName(
-        this, tr("选择 ROI JSON 方案"), settings.value("roi/jsonExportSourceDirectory", configDirectory).toString(),
+        this, tr("选择 ROI JSON 方案"), StateStore::lastDirectory(StateStore::Directory::RoiSchema, configDirectory),
         tr("XRI ROI (*.roi.json *.json)"));
     if (path.isEmpty())
         return;
     const QFileInfo source(path);
-    settings.setValue("roi/jsonExportSourceDirectory", source.absolutePath());
+    StateStore::setLastDirectory(StateStore::Directory::RoiSchema, source.absolutePath());
 
     try {
         QFile input(path);
@@ -1272,7 +1252,7 @@ void MainWindow::exportTextRois() {
                 return;
         }
 
-        auto initialDirectory = settings.value("roi/textExportDirectory").toString();
+        auto initialDirectory = StateStore::lastDirectory(StateStore::Directory::RoiOutput);
         if (!QFileInfo(initialDirectory).isDir()) {
             const auto workspace = WorkspacePaths::root();
             const auto legacy = workspace.isEmpty() ? QString{} : QDir(workspace).filePath("ROI/old_ROI");
@@ -1291,24 +1271,17 @@ void MainWindow::exportTextRois() {
         for (int i = 2; QFileInfo::exists(destination); ++i)
             destination = folder.filePath(stem + '_' + QString::number(i));
 
-        QTemporaryDir staging(folder.filePath(".xri-roi-export-XXXXXX"));
-        if (!staging.isValid())
-            throw std::runtime_error(staging.errorString().toStdString());
         const QStringList names{"roi_lambda.txt", "roi_minipix.txt"};
         QStringList written;
-        for (int i = 0; i < names.size(); ++i) {
-            if (tables[i].isEmpty())
-                continue;
-            QSaveFile output(staging.filePath(names[i]));
-            if (!output.open(QIODevice::WriteOnly) || output.write(tables[i]) != tables[i].size() || !output.commit())
-                throw std::runtime_error(output.errorString().toStdString());
-            written.append(names[i]);
-        }
-        if (!folder.rename(staging.path(), destination))
-            throw std::runtime_error(
-                tr("无法创建旧版 ROI 输出目录 %1。").arg(QDir::toNativeSeparators(destination)).toStdString());
-        staging.setAutoRemove(false);
-        settings.setValue("roi/textExportDirectory", parent);
+        FileCommit::commitDirectory(destination, [&](const QString &staged) {
+            for (int i = 0; i < names.size(); ++i) {
+                if (tables[i].isEmpty())
+                    continue;
+                FileCommit::writeBytes(QDir(staged).filePath(names[i]), tables[i]);
+                written.append(names[i]);
+            }
+        });
+        StateStore::setLastDirectory(StateStore::Directory::RoiOutput, parent);
         QMessageBox::information(this, title,
                                  tr("已保存旧版 ROI 表。\n%1\n%2")
                                      .arg(QDir::toNativeSeparators(destination), written.join('\n')));
@@ -1435,7 +1408,7 @@ void MainWindow::registerFile(const QString &file) {
     root->setData(0, DepthRole, 0);
     root->setData(0, SessionRole, ++m_nextSession);
     root->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
-    QSettings().setValue("lastDirectory", info.absolutePath());
+    StateStore::setLastDirectory(StateStore::Directory::Data, info.absolutePath());
     m_tree->addTopLevelItem(root.release());
     activateFile(file);
 }
@@ -1657,41 +1630,47 @@ bool MainWindow::exportFile(const QString &destination) {
     m_exportProgress->show();
     syncFiles();
     m_exportWatcher.setFuture(QtConcurrent::run([this, source, destination] {
-        QFile input(source);
-        if (!input.open(QIODevice::ReadOnly))
-            return input.errorString();
-        QSaveFile output(destination);
-        if (!output.open(QIODevice::WriteOnly))
-            return output.errorString();
-        qint64 total = input.size(), done = 0;
-        int previous = -1;
-        while (done < total) {
-            if (m_exportCancel.load())
-                return tr("文件导出已取消。");
-            auto data = input.read(std::min<qint64>(8 * 1024 * 1024, total - done));
-            if (data.isEmpty())
-                return tr("源文件读取中断，导出未完成。");
-            if (output.write(data) != data.size())
-                return output.errorString();
-            done += data.size();
-            int percent = int(done * 100 / std::max<qint64>(total, 1));
-            if (percent != previous) {
-                previous = percent;
-                QMetaObject::invokeMethod(
-                    this,
-                    [this, percent] {
-                        if (m_exporting)
-                            m_exportProgress->setValue(percent);
-                    },
-                    Qt::QueuedConnection);
-            }
+        try {
+            FileCommit::commitFile(destination, [&](const QString &staged) {
+                QFile input(source), output(staged);
+                if (!input.open(QIODevice::ReadOnly))
+                    ImageUtil::fail(input.errorString());
+                if (!output.open(QIODevice::WriteOnly))
+                    ImageUtil::fail(output.errorString());
+                const auto total = input.size();
+                qint64 done = 0;
+                int previous = -1;
+                while (done < total) {
+                    if (m_exportCancel.load())
+                        ImageUtil::fail(tr("文件导出已取消。"));
+                    const auto chunk = input.read(std::min<qint64>(8 * 1024 * 1024, total - done));
+                    if (chunk.isEmpty())
+                        ImageUtil::fail(tr("源文件读取中断，导出未完成。"));
+                    if (output.write(chunk) != chunk.size())
+                        ImageUtil::fail(output.errorString());
+                    done += chunk.size();
+                    const int percent = int(done * 100 / std::max<qint64>(total, 1));
+                    if (percent != previous) {
+                        previous = percent;
+                        QMetaObject::invokeMethod(
+                            this,
+                            [this, percent] {
+                                if (m_exporting)
+                                    m_exportProgress->setValue(percent);
+                            },
+                            Qt::QueuedConnection);
+                    }
+                }
+                if (!output.flush())
+                    ImageUtil::fail(output.errorString());
+                if (m_exportCancel.load())
+                    ImageUtil::fail(tr("文件导出已取消。"));
+                if (input.size() != total)
+                    ImageUtil::fail(tr("源文件大小在导出期间发生变化，请等待采集完成后重试。"));
+            });
+        } catch (const std::exception &error) {
+            return QString::fromUtf8(error.what());
         }
-        if (m_exportCancel.load())
-            return tr("文件导出已取消。");
-        if (input.size() != total)
-            return tr("源文件大小在导出期间发生变化，请等待采集完成后重试。");
-        if (!output.commit())
-            return output.errorString();
         return QString();
     }));
     return true;
@@ -1986,9 +1965,8 @@ void MainWindow::closeEvent(QCloseEvent *e) {
                          static_cast<QWidget *>(m_bond)})
         if (window)
             window->close();
-    QSettings settings;
-    settings.setValue("geometry", saveGeometry());
-    settings.setValue("browser/splitterState", m_browser->saveState());
+    StateStore::set(StateStore::Key::Geometry, saveGeometry());
+    StateStore::set(StateStore::Key::Splitter, m_browser->saveState());
     QMainWindow::closeEvent(e);
 }
 

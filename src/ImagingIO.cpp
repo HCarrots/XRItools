@@ -5,7 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMutexLocker>
-#include <QSaveFile>
+#include "Save.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -17,7 +17,7 @@ namespace ImageUtil {
 }
 void cancel(const std::atomic_bool &value) {
     if (value.load())
-        fail(QCoreApplication::translate("ImagingIO", "已取消成像计算；已生成的中间文件和日志保留。"));
+        fail(QCoreApplication::translate("ImagingIO", "操作已取消。"));
 }
 QJsonArray json(const QVector<double> &v) {
     QJsonArray a;
@@ -41,10 +41,7 @@ QVector<double> vector(const ImageMatrix &m) {
     return QVector<double>(m.data(), m.data() + m.size());
 }
 void saveJson(const QString &path, const QJsonObject &object) {
-    QSaveFile f(path);
-    auto bytes = QJsonDocument(object).toJson();
-    if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit())
-        fail(QCoreApplication::translate("ImagingIO", "写入失败：%1").arg(path));
+    FileCommit::writeBytes(path, QJsonDocument(object).toJson());
 }
 double percentile(QVector<double> v, double q) {
     if (v.isEmpty())

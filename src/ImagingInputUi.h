@@ -42,11 +42,7 @@ inline void withSharedCalibrationCache(QJsonObject &config) {
     auto settings = config.value("spatial_calibration").toObject();
     if (!settings.value("cache_directory").toString().isEmpty())
         return;
-    const auto root = WorkspacePaths::root();
-    settings["cache_directory"] = root.isEmpty()
-                                      ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-                                            .filePath("calibration-cache")
-                                      : QDir(root).filePath("imaging/calibration-cache");
+    settings["cache_directory"] = SavePaths::derivedRoot(SavePaths::Derived::CalibrationCache);
     config["spatial_calibration"] = settings;
 }
 

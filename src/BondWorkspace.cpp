@@ -1341,7 +1341,7 @@ bool BondWorkspace::saveConfiguration(const QString &path) {
         }
         if (WorkspacePaths::root().isEmpty() && !m_output->text().trimmed().isEmpty())
             config["bond_output_file"] = QFileInfo(m_output->text().trimmed()).absoluteFilePath();
-        ImageUtil::saveJson(path, config);
+        ConfigDoc::save(path, ConfigDoc::Type::IxsConfig, config);
         status(tr("配置已保存到 %1").arg(path));
         return true;
     } catch (const std::exception &error) {
@@ -2768,9 +2768,8 @@ void BondWorkspace::createComptonOptions() {
     m_highQ = number(3, 0, 1000, 9.5);
     form->addRow(tr("高 q 最低值 / Å⁻¹"), m_highQ);
     m_hfTable = fileRow(tr("HF 壳层表"), "BondHFTable", tr("DABAX (*.dat);;所有文件 (*)"));
-    const QSettings saved;
-    m_hfTable->setText(saved.value("spectroscopy/hfTable").toString());
-    m_composition = new QLineEdit(saved.value("spectroscopy/hfComposition").toString());
+    m_hfTable->setText(StateStore::value(StateStore::Key::HfTable).toString());
+    m_composition = new QLineEdit(StateStore::value(StateStore::Key::HfComposition).toString());
     m_composition->setObjectName("BondHFComposition");
     m_composition->setPlaceholderText("Li:1, Ni:0.9, Co:0.05, Mn:0.05, O:2");
     form->addRow(tr("元素及原子计量"), m_composition);

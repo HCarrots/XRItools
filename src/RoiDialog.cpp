@@ -325,7 +325,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
         accept();
     });
     if (m_autoDraft) {
-        auto dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/roi-drafts";
+        auto dir = SavePaths::derivedRoot(SavePaths::Derived::RoiDraft);
         QDir().mkpath(dir);
         m_draftPath =
             dir + "/" +
@@ -550,14 +550,10 @@ void RoiDialog::nextPending() {
     m_message->setText(tr("75 个晶体均已处理，可完成选取。"));
 }
 bool RoiDialog::saveTo(const QString &path) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        m_message->setText(file.errorString());
-        return false;
-    }
-    auto bytes = m_rois.serialize(m_file, m_sizes);
-    if (file.write(bytes) != bytes.size() || !file.commit()) {
-        m_message->setText(file.errorString());
+    try {
+        FileCommit::writeBytes(path, m_rois.serialize(m_file, m_sizes));
+    } catch (const std::exception &error) {
+        m_message->setText(QString::fromUtf8(error.what()));
         return false;
     }
     m_message->setText(tr("ROI 方案已保存：") + path);

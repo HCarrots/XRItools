@@ -2,7 +2,6 @@
 #include "ScientificPlot.h"
 #include "SpectrumPlot.h"
 #include <QDataStream>
-#include <QSaveFile>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtWidgets>
 #include <algorithm>
@@ -384,13 +383,12 @@ QString SpectralMaskDialog::pixelCachePath(int crystalRow) const {
 void SpectralMaskDialog::cacheIntensity(int crystalRow, const QVector<QVector<double>> &values) const {
     if (!pixelCache.isValid())
         throw std::runtime_error(tr("无法创建像素谱缓存。").toStdString());
-    QSaveFile file(pixelCachePath(crystalRow));
-    if (!file.open(QIODevice::WriteOnly))
-        throw std::runtime_error(file.errorString().toStdString());
-    QDataStream stream(&file);
-    stream << values;
-    if (stream.status() != QDataStream::Ok || !file.commit())
-        throw std::runtime_error(tr("无法写入像素谱缓存。").toStdString());
+    FileCommit::replaceFile(pixelCachePath(crystalRow), [&](QIODevice &file) {
+        QDataStream stream(&file);
+        stream << values;
+        if (stream.status() != QDataStream::Ok)
+            throw std::runtime_error(tr("无法写入像素谱缓存。").toStdString());
+    });
 }
 
 QVector<QVector<double>> SpectralMaskDialog::loadIntensity(int crystalRow) const {

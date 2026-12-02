@@ -8,7 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
+#include "Save.h"
 #include <QTextStream>
 #include <QUuid>
 #include <algorithm>
@@ -817,167 +817,158 @@ SpectrumResult Spectroscopy::combine(const SpectrumSettings &s, const ElasticCal
 bool Spectroscopy::saveResult(const QString &directory, const SpectrumSettings &s,
                               const ElasticCalibration &c, const QVector<SpectrumScan> &scans,
                               const SpectrumResult &result, QString *error, const QJsonObject &identity) {
-    QString staging;
     try {
         if (result.total.isEmpty())
             fail(QCoreApplication::translate("Spectroscopy", "没有可保存的叠加结果。"));
-        if (QFileInfo::exists(directory))
-            fail(QCoreApplication::translate("Spectroscopy", "输出目录已存在，请选择新名称，避免覆盖。"));
-        staging = directory + ".partial-" + QUuid::createUuid().toString(QUuid::Id128);
-        if (!QDir().mkpath(staging))
-            fail(QCoreApplication::translate("Spectroscopy", "不能创建输出目录。"));
-        auto write = [&](const QString &name, const QByteArray &data) {
-            QSaveFile file(staging + "/" + name);
-            if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
-                fail(QCoreApplication::translate("Spectroscopy", "写入失败：%1").arg(name));
-        };
-        auto table = [&](const QStringList &headers, const QVector<QVector<double>> &columns) {
-            QString text;
-            QTextStream stream(&text);
-            stream.setRealNumberPrecision(17);
-            stream << headers.join('\t') << '\n';
-            for (int row = 0; row < result.energyTransferEv.size(); ++row) {
-                for (int col = 0; col < columns.size(); ++col) {
-                    if (col)
-                        stream << '\t';
-                    stream << columns[col].value(row, NAN);
+        RunDirectory::commit(directory, "spectroscopy", [&](const QString &staging) {
+            const auto write = [&](const QString &name, const QByteArray &data) {
+                FileCommit::writeBytes(QDir(staging).filePath(name), data);
+            };
+            auto table = [&](const QStringList &headers, const QVector<QVector<double>> &columns) {
+                QString text;
+                QTextStream stream(&text);
+                stream.setRealNumberPrecision(17);
+                stream << headers.join('\t') << '\n';
+                for (int row = 0; row < result.energyTransferEv.size(); ++row) {
+                    for (int col = 0; col < columns.size(); ++col) {
+                        if (col)
+                            stream << '\t';
+                        stream << columns[col].value(row, NAN);
+                    }
+                    stream << '\n';
                 }
-                stream << '\n';
+                return text.toUtf8();
+            };
+            QStringList summaryHeaders{"Energy Transfer (eV)", "Intensity"};
+            QVector<QVector<double>> summary{result.energyTransferEv, result.total};
+            for (auto it = result.modules.begin(); it != result.modules.end(); ++it) {
+                summaryHeaders << it.key();
+                summary << it.value();
             }
-            return text.toUtf8();
-        };
-        QStringList summaryHeaders{"Energy Transfer (eV)", "Intensity"};
-        QVector<QVector<double>> summary{result.energyTransferEv, result.total};
-        for (auto it = result.modules.begin(); it != result.modules.end(); ++it) {
-            summaryHeaders << it.key();
-            summary << it.value();
-        }
-        write("spectrum_data.txt", table(summaryHeaders, summary));
-        QStringList allHeaders{"Energy Transfer (eV)"};
-        QVector<QVector<double>> all{result.energyTransferEv};
-        QString roiText;
-        QTextStream rois(&roiText);
-        rois.setRealNumberPrecision(17);
-        rois << "crystal\tdetector\tx1\tx2\ty1\ty2\tstate\tpixels\tfiltered_pixels\tcenter_eV\tfwhm_"
-                "eV\theight\tbackground\tr_squared\tfit_ok\tq_ave_A^-1\tdq_ave_A^-1\tq_range_A^-1\tdq_range_"
-                "A^-1\tadd\treason\n";
-        for (int r = 0; r < 75; ++r) {
-            const auto &roi = c.adjusted.items()[r];
-            const auto &fit = c.fits[r];
-            const auto &q = result.momentum[r];
-            rois << roi.label << '\t' << roi.detector << '\t' << roi.rect.x() << '\t'
-                 << roi.rect.x() + roi.rect.width() << '\t' << roi.rect.y() << '\t'
-                 << roi.rect.y() + roi.rect.height() << '\t' << int(roi.state) << '\t' << c.pixels[r].size()
-                 << '\t' << c.filteredPixels[r].size() << '\t' << fit.centerKev * 1000 << '\t' << fit.fwhmEv
-                 << '\t' << fit.amplitude << '\t' << fit.background << '\t' << fit.rSquared << '\t'
-                 << fit.accepted << '\t' << q.mean << '\t' << q.dMean << '\t' << q.range << '\t' << q.dRange
-                 << '\t' << result.included[r] << '\t' << result.reasons[r] << '\n';
-            if (result.included[r]) {
-                allHeaders << roi.label;
-                all << result.crystals[r];
-                write(roi.label + "_data.txt", table({"Energy Transfer (eV)", "Intensity"},
-                                                     {result.energyTransferEv, result.crystals[r]}));
+            write("spectrum_data.txt", table(summaryHeaders, summary));
+            QStringList allHeaders{"Energy Transfer (eV)"};
+            QVector<QVector<double>> all{result.energyTransferEv};
+            QString roiText;
+            QTextStream rois(&roiText);
+            rois.setRealNumberPrecision(17);
+            rois << "crystal\tdetector\tx1\tx2\ty1\ty2\tstate\tpixels\tfiltered_pixels\tcenter_eV\tfwhm_"
+                    "eV\theight\tbackground\tr_squared\tfit_ok\tq_ave_A^-1\tdq_ave_A^-1\tq_range_A^-1\tdq_range_"
+                    "A^-1\tadd\treason\n";
+            for (int r = 0; r < 75; ++r) {
+                const auto &roi = c.adjusted.items()[r];
+                const auto &fit = c.fits[r];
+                const auto &q = result.momentum[r];
+                rois << roi.label << '\t' << roi.detector << '\t' << roi.rect.x() << '\t'
+                     << roi.rect.x() + roi.rect.width() << '\t' << roi.rect.y() << '\t'
+                     << roi.rect.y() + roi.rect.height() << '\t' << int(roi.state) << '\t' << c.pixels[r].size()
+                     << '\t' << c.filteredPixels[r].size() << '\t' << fit.centerKev * 1000 << '\t' << fit.fwhmEv
+                     << '\t' << fit.amplitude << '\t' << fit.background << '\t' << fit.rSquared << '\t'
+                     << fit.accepted << '\t' << q.mean << '\t' << q.dMean << '\t' << q.range << '\t' << q.dRange
+                     << '\t' << result.included[r] << '\t' << result.reasons[r] << '\n';
+                if (result.included[r]) {
+                    allHeaders << roi.label;
+                    all << result.crystals[r];
+                    write(roi.label + "_data.txt", table({"Energy Transfer (eV)", "Intensity"},
+                                                         {result.energyTransferEv, result.crystals[r]}));
+                }
             }
-        }
-        write("spectrum_all_data.txt", table(allHeaders, all));
-        auto hdfSpectrum = SpectrumProcessing::fromResult(result, c.adjusted, s.normalizeXrs);
-        hdfSpectrum.processing = identity;
-        for (const auto &scan : scans)
-            hdfSpectrum.sources.append(scan.file);
-        SpectrumProcessing::save(staging + "/spectra.h5", hdfSpectrum);
-        write("spectrum_rois.txt", roiText.toUtf8());
-        write("original_roi.roi.json", c.original.serialize(s.elasticFile, c.sizes));
-        write("adjusted_roi.roi.json", c.adjusted.serialize(s.elasticFile, c.sizes));
-        QJsonArray records;
-        for (const auto &scan : scans) {
-            QJsonArray glitches;
-            for (int i : scan.glitches)
-                glitches.append(i);
-            records.append(QJsonObject{{"file", scan.file},
-                                       {"energy_path", scan.energyPath},
-                                       {"i0_path", scan.i0Path},
-                                       {"glitches", glitches},
-                                       {"energy_keV", numbers(scan.energyKev)},
-                                       {"i0_before", numbers(scan.i0Before)},
-                                       {"i0_after", numbers(scan.i0After)}});
-        }
-        QJsonArray maskRecords;
-        for (int r = 0; r < 75; ++r) {
-            QJsonArray raw, filtered;
-            for (int p : c.pixels[r])
-                raw.append(p);
-            for (int p : c.filteredPixels[r])
-                filtered.append(p);
-            QJsonObject record{
-                {"crystal", c.adjusted.items()[r].label}, {"pixels", raw}, {"filtered_pixels", filtered}};
-            if (s.useFilter && s.spectralMasks.contains(r))
-                record.insert("spectral_selection", s.spectralMasks.value(r).provenance);
-            maskRecords.append(record);
-        }
-        write("spectrum_masks.json", QJsonDocument(maskRecords).toJson());
-        QJsonObject angles;
-        for (auto it = result.angles.begin(); it != result.angles.end(); ++it)
-            angles[it.key()] = it.value();
-        QJsonArray modules;
-        for (const auto &module : s.modules)
-            modules.append(module);
-        QJsonArray exclusions, corrections;
-        for (int r = 0; r < 75; ++r) {
-            if (s.excludedCrystals.contains(r))
-                exclusions.append(c.adjusted.items()[r].label);
-            corrections.append(QJsonObject{{"crystal", c.adjusted.items()[r].label},
-                                           {"x_shift", s.shifts.value(r).x()},
-                                           {"y_shift", s.shifts.value(r).y()},
-                                           {"x_expand", s.expansions.value(r).x()},
-                                           {"y_expand", s.expansions.value(r).y()}});
-        }
-        QJsonObject info{{"version", 1},
-                         {"created", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-                         {"elastic_file", s.elasticFile},
-                         {"elastic_energy_path", c.scan.energyPath},
-                         {"elastic_i0_path", c.scan.i0Path},
-                         {"normalize_elastic", s.normalizeElastic},
-                         {"normalize_xrs", s.normalizeXrs},
-                         {"repair_i0_glitches", s.repairGlitches},
-                         {"glitch_ratio", 1 - s.glitchDropFraction},
-                         {"glitch_interpolation", "linear_in_incident_energy"},
-                         {"use_filter", s.useFilter},
-                         {"filter_fraction", s.filterFraction},
-                         {"auto_roi", s.autoRoi},
-                         {"roi_size", s.roiSize},
-                         {"corrections", corrections},
-                         {"remove_overlap", s.removeOverlap},
-                         {"overlap_pixels", c.overlapPixels},
-                         {"fit_model", s.fitModel == 0 ? "Lorentzian" : "Gaussian"},
-                         {"center_min_keV", s.centerMin},
-                         {"center_max_keV", s.centerMax},
-                         {"max_fwhm_eV", s.maxFwhmEv},
-                         {"min_r_squared", s.minRSquared},
-                         {"module_angles_degrees", angles},
-                         {"angle_source", s.angleSource},
-                         {"crystal_diameter_mm", s.crystalDiameter},
-                         {"crystal_distance_mm", s.crystalDistance},
-                         {"module_pitch_degrees", s.modulePitchDegrees},
-                         {"modules", modules},
-                         {"excluded_crystals", exclusions},
-                         {"q_min_A^-1", s.qMin},
-                         {"q_max_A^-1", s.qMax},
-                         {"energy_step_eV", s.energyStepEv},
-                         {"combination", "linear interpolation on common range; sum over scans and crystals, "
-                                         "no averaging or extrapolation"},
-                         {"scans", records}};
-        for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
-            info.insert(it.key(), it.value());
-        auto infoBytes = QJsonDocument(info).toJson();
-        write("spectrum_info.json", infoBytes);
-        write("spectrum_info.txt", infoBytes);
-        if (!QDir().rename(staging, directory))
-            fail(QCoreApplication::translate("Spectroscopy", "不能完成输出目录重命名。"));
+            write("spectrum_all_data.txt", table(allHeaders, all));
+            auto hdfSpectrum = SpectrumProcessing::fromResult(result, c.adjusted, s.normalizeXrs);
+            hdfSpectrum.processing = identity;
+            for (const auto &scan : scans)
+                hdfSpectrum.sources.append(scan.file);
+            SpectrumProcessing::save(staging + "/spectra.h5", hdfSpectrum);
+            write("spectrum_rois.txt", roiText.toUtf8());
+            write("original_roi.roi.json", c.original.serialize(s.elasticFile, c.sizes));
+            write("adjusted_roi.roi.json", c.adjusted.serialize(s.elasticFile, c.sizes));
+            QJsonArray records;
+            for (const auto &scan : scans) {
+                QJsonArray glitches;
+                for (int i : scan.glitches)
+                    glitches.append(i);
+                records.append(QJsonObject{{"file", scan.file},
+                                           {"energy_path", scan.energyPath},
+                                           {"i0_path", scan.i0Path},
+                                           {"glitches", glitches},
+                                           {"energy_keV", numbers(scan.energyKev)},
+                                           {"i0_before", numbers(scan.i0Before)},
+                                           {"i0_after", numbers(scan.i0After)}});
+            }
+            QJsonArray maskRecords;
+            for (int r = 0; r < 75; ++r) {
+                QJsonArray raw, filtered;
+                for (int p : c.pixels[r])
+                    raw.append(p);
+                for (int p : c.filteredPixels[r])
+                    filtered.append(p);
+                QJsonObject record{
+                    {"crystal", c.adjusted.items()[r].label}, {"pixels", raw}, {"filtered_pixels", filtered}};
+                if (s.useFilter && s.spectralMasks.contains(r))
+                    record.insert("spectral_selection", s.spectralMasks.value(r).provenance);
+                maskRecords.append(record);
+            }
+            write("spectrum_masks.json", QJsonDocument(maskRecords).toJson());
+            QJsonObject angles;
+            for (auto it = result.angles.begin(); it != result.angles.end(); ++it)
+                angles[it.key()] = it.value();
+            QJsonArray modules;
+            for (const auto &module : s.modules)
+                modules.append(module);
+            QJsonArray exclusions, corrections;
+            for (int r = 0; r < 75; ++r) {
+                if (s.excludedCrystals.contains(r))
+                    exclusions.append(c.adjusted.items()[r].label);
+                corrections.append(QJsonObject{{"crystal", c.adjusted.items()[r].label},
+                                               {"x_shift", s.shifts.value(r).x()},
+                                               {"y_shift", s.shifts.value(r).y()},
+                                               {"x_expand", s.expansions.value(r).x()},
+                                               {"y_expand", s.expansions.value(r).y()}});
+            }
+            QJsonObject info{{"version", 1},
+                             {"created", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                             {"elastic_file", s.elasticFile},
+                             {"elastic_energy_path", c.scan.energyPath},
+                             {"elastic_i0_path", c.scan.i0Path},
+                             {"normalize_elastic", s.normalizeElastic},
+                             {"normalize_xrs", s.normalizeXrs},
+                             {"repair_i0_glitches", s.repairGlitches},
+                             {"glitch_ratio", 1 - s.glitchDropFraction},
+                             {"glitch_interpolation", "linear_in_incident_energy"},
+                             {"use_filter", s.useFilter},
+                             {"filter_fraction", s.filterFraction},
+                             {"auto_roi", s.autoRoi},
+                             {"roi_size", s.roiSize},
+                             {"corrections", corrections},
+                             {"remove_overlap", s.removeOverlap},
+                             {"overlap_pixels", c.overlapPixels},
+                             {"fit_model", s.fitModel == 0 ? "Lorentzian" : "Gaussian"},
+                             {"center_min_keV", s.centerMin},
+                             {"center_max_keV", s.centerMax},
+                             {"max_fwhm_eV", s.maxFwhmEv},
+                             {"min_r_squared", s.minRSquared},
+                             {"module_angles_degrees", angles},
+                             {"angle_source", s.angleSource},
+                             {"crystal_diameter_mm", s.crystalDiameter},
+                             {"crystal_distance_mm", s.crystalDistance},
+                             {"module_pitch_degrees", s.modulePitchDegrees},
+                             {"modules", modules},
+                             {"excluded_crystals", exclusions},
+                             {"q_min_A^-1", s.qMin},
+                             {"q_max_A^-1", s.qMax},
+                             {"energy_step_eV", s.energyStepEv},
+                             {"combination", "linear interpolation on common range; sum over scans and crystals, "
+                                             "no averaging or extrapolation"},
+                             {"scans", records}};
+            for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
+                info.insert(it.key(), it.value());
+            auto infoBytes = QJsonDocument(info).toJson();
+            write("spectrum_info.json", infoBytes);
+            write("spectrum_info.txt", infoBytes);
+        });
         return true;
     } catch (const std::exception &e) {
         if (error)
-            *error = QString::fromUtf8(e.what()) +
-                     (staging.isEmpty() ? QString() : QCoreApplication::translate("Spectroscopy", "\n未完成输出目录：") + staging);
+            *error = QString::fromUtf8(e.what());
         return false;
     }
 }

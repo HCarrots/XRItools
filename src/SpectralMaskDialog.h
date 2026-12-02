@@ -2,7 +2,7 @@
 #include "Spectroscopy.h"
 #include <QDialog>
 #include <QJsonArray>
-#include <QTemporaryDir>
+#include "Save.h"
 
 class QComboBox;
 class QSpinBox;
@@ -64,7 +64,7 @@ class SpectralMaskDialog : public QDialog {
     QVector<CrystalRoi> crystals;
     QMap<QString, QSize> sizes;
     QMap<int, Review> reviews;
-    QTemporaryDir pixelCache;
+    FileCommit::ScratchDirectory pixelCache;
     QVector<QVector<double>> intensity;
     int row = -1;
     QListWidget *crystal;

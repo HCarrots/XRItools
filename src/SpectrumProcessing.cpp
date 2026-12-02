@@ -7,7 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QTemporaryFile>
+#include "Save.h"
 #include <QTextStream>
 #include <QUuid>
 #include <algorithm>
@@ -892,103 +892,93 @@ void SpectrumProcessing::save(const QString &path, const ProcessedSpectrum &data
                               const QMap<QString, QMap<QString, QVector<double>>> &components) {
     if (data.crystals.isEmpty() || data.energyEv.size() < 2)
         fail(QCoreApplication::translate("SpectrumProcessing", "没有可保存的谱学结果。"));
-    if (QFileInfo::exists(path))
-        fail(QCoreApplication::translate("SpectrumProcessing", "输出文件已存在，请使用新文件名。"));
-    const QString staging = path + ".partial-" + QUuid::createUuid().toString(QUuid::Id128);
-    try {
-        {
-            ImagingH5 hdf(staging, true);
-            const auto labels = data.crystals.keys();
-            const auto n = data.energyEv.size();
-            QVector<quint64> shape{quint64(labels.size()), quint64(n)};
-            hdf.write(QString(group) + "energy_transfer_ev", {quint64(n)}, data.energyEv.constData());
-            hdf.writeStrings(QString(group) + "crystal_labels", labels);
-            hdf.writeText(QString(group) + "intensity_unit", data.intensityUnit);
-            if (!data.sources.isEmpty())
-                hdf.writeStrings(QString(group) + "source_files", data.sources);
-            auto matrix = [&](const QString &name,
-                              const std::function<QVector<double>(const QString &)> &row) {
-                QVector<double> values;
-                values.reserve(labels.size() * n);
-                for (const auto &label : labels) {
-                    auto next = row(label);
-                    if (next.size() != n)
-                        fail(QCoreApplication::translate("SpectrumProcessing", "晶体 %1 的强度长度与能量轴不一致。").arg(label));
-                    values += next;
-                }
-                hdf.write(QString(group) + name, shape, values.constData());
-            };
-            matrix("intensity", [&](const QString &label) { return data.crystals.value(label); });
-            if (!data.wideCrystals.isEmpty())
-                matrix("compton_wide_intensity",
-                       [&](const QString &label) { return data.wideCrystals.value(label); });
-            if (!data.processing.isEmpty())
-                hdf.writeText(
-                    QString(group) + "processing_json",
-                    QString::fromUtf8(QJsonDocument(data.processing).toJson(QJsonDocument::Compact)));
+    FileCommit::commitFile(path, [&](const QString &staged) {
+        ImagingH5 hdf(staged, true);
+        const auto labels = data.crystals.keys();
+        const auto n = data.energyEv.size();
+        QVector<quint64> shape{quint64(labels.size()), quint64(n)};
+        hdf.write(QString(group) + "energy_transfer_ev", {quint64(n)}, data.energyEv.constData());
+        hdf.writeStrings(QString(group) + "crystal_labels", labels);
+        hdf.writeText(QString(group) + "intensity_unit", data.intensityUnit);
+        if (!data.sources.isEmpty())
+            hdf.writeStrings(QString(group) + "source_files", data.sources);
+        auto matrix = [&](const QString &name,
+                          const std::function<QVector<double>(const QString &)> &row) {
+            QVector<double> values;
+            values.reserve(labels.size() * n);
+            for (const auto &label : labels) {
+                auto next = row(label);
+                if (next.size() != n)
+                    fail(QCoreApplication::translate("SpectrumProcessing", "晶体 %1 的强度长度与能量轴不一致。").arg(label));
+                values += next;
+            }
+            hdf.write(QString(group) + name, shape, values.constData());
+        };
+        matrix("intensity", [&](const QString &label) { return data.crystals.value(label); });
+        if (!data.wideCrystals.isEmpty())
+            matrix("compton_wide_intensity",
+                   [&](const QString &label) { return data.wideCrystals.value(label); });
+        if (!data.processing.isEmpty())
+            hdf.writeText(
+                QString(group) + "processing_json",
+                QString::fromUtf8(QJsonDocument(data.processing).toJson(QJsonDocument::Compact)));
 
-            if (!data.geometry.isEmpty()) {
-                QVector<double> q, e0, angles;
-                for (const auto &label : labels) {
-                    const auto g = data.geometry.value(label);
-                    q.append(g.qMean);
-                    e0.append(g.analyzerKev);
-                    angles.append(g.angleDeg);
-                }
-                hdf.write(QString(group) + "q_mean_inv_angstrom", {quint64(labels.size())}, q.constData());
-                hdf.write(QString(group) + "analyzer_energy_kev", {quint64(labels.size())}, e0.constData());
-                hdf.write(QString(group) + "two_theta_deg", {quint64(labels.size())}, angles.constData());
+        if (!data.geometry.isEmpty()) {
+            QVector<double> q, e0, angles;
+            for (const auto &label : labels) {
+                const auto g = data.geometry.value(label);
+                q.append(g.qMean);
+                e0.append(g.analyzerKev);
+                angles.append(g.angleDeg);
             }
-            if (!data.pointSources.isEmpty()) {
-                QVector<quint64> sources;
-                sources.reserve(labels.size() * n);
-                for (const auto &label : labels) {
-                    auto it = data.pointSources.constFind(label);
-                    for (qsizetype i = 0; i < n; ++i)
-                        sources.append(it == data.pointSources.cend() ? 0 : quint64(it.value().value(i)));
-                }
-                hdf.writeUInt(QString(group) + "source_index", shape, sources.constData());
-            }
-
-            if (!backgrounds.isEmpty()) {
-                matrix("background", [&](const QString &label) {
-                    auto fit = backgrounds.constFind(label);
-                    return fit == backgrounds.cend() ? QVector<double>(n, NAN) : fit->background;
-                });
-                matrix("corrected", [&](const QString &label) {
-                    auto fit = backgrounds.constFind(label);
-                    return fit == backgrounds.cend() ? QVector<double>(n, NAN) : fit->corrected;
-                });
-                for (auto term = components.cbegin(); term != components.cend(); ++term)
-                    matrix("background_" + term.key(), [&](const QString &label) {
-                        const auto row = term.value().constFind(label);
-                        return row == term.value().cend() ? QVector<double>(n, NAN) : *row;
-                    });
-                QJsonObject metadata;
-                for (auto fit = backgrounds.cbegin(); fit != backgrounds.cend(); ++fit) {
-                    QJsonArray windows;
-                    for (auto range : fit->settings.windows)
-                        windows.append(QJsonArray{range.first, range.second});
-                    metadata[fit.key()] = QJsonObject{
-                        {"model", fit->method.isEmpty() ? (fit->settings.pearson ? "Pearson VII" : "linear")
-                                                        : fit->method},
-                        {"fit_windows_ev", windows},
-                        {"r_squared", fit->rSquared},
-                        {"center_ev", fit->centerEv},
-                        {"fwhm_ev", fit->fwhmEv},
-                        {"exponent", fit->exponent}};
-                }
-                hdf.writeText(QString(group) + "background_fit_json",
-                              QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact)));
-            }
-            hdf.attributes(QString(group).chopped(1), {{"schema", "xri-spectrum-1"}});
+            hdf.write(QString(group) + "q_mean_inv_angstrom", {quint64(labels.size())}, q.constData());
+            hdf.write(QString(group) + "analyzer_energy_kev", {quint64(labels.size())}, e0.constData());
+            hdf.write(QString(group) + "two_theta_deg", {quint64(labels.size())}, angles.constData());
         }
-        if (!QFile::rename(staging, path))
-            fail(QCoreApplication::translate("SpectrumProcessing", "无法完成 HDF5 文件写入：%1").arg(path));
-    } catch (...) {
-        QFile::remove(staging);
-        throw;
-    }
+        if (!data.pointSources.isEmpty()) {
+            QVector<quint64> sources;
+            sources.reserve(labels.size() * n);
+            for (const auto &label : labels) {
+                auto it = data.pointSources.constFind(label);
+                for (qsizetype i = 0; i < n; ++i)
+                    sources.append(it == data.pointSources.cend() ? 0 : quint64(it.value().value(i)));
+            }
+            hdf.writeUInt(QString(group) + "source_index", shape, sources.constData());
+        }
+
+        if (!backgrounds.isEmpty()) {
+            matrix("background", [&](const QString &label) {
+                auto fit = backgrounds.constFind(label);
+                return fit == backgrounds.cend() ? QVector<double>(n, NAN) : fit->background;
+            });
+            matrix("corrected", [&](const QString &label) {
+                auto fit = backgrounds.constFind(label);
+                return fit == backgrounds.cend() ? QVector<double>(n, NAN) : fit->corrected;
+            });
+            for (auto term = components.cbegin(); term != components.cend(); ++term)
+                matrix("background_" + term.key(), [&](const QString &label) {
+                    const auto row = term.value().constFind(label);
+                    return row == term.value().cend() ? QVector<double>(n, NAN) : *row;
+                });
+            QJsonObject metadata;
+            for (auto fit = backgrounds.cbegin(); fit != backgrounds.cend(); ++fit) {
+                QJsonArray windows;
+                for (auto range : fit->settings.windows)
+                    windows.append(QJsonArray{range.first, range.second});
+                metadata[fit.key()] = QJsonObject{
+                    {"model", fit->method.isEmpty() ? (fit->settings.pearson ? "Pearson VII" : "linear")
+                                                    : fit->method},
+                    {"fit_windows_ev", windows},
+                    {"r_squared", fit->rSquared},
+                    {"center_ev", fit->centerEv},
+                    {"fwhm_ev", fit->fwhmEv},
+                    {"exponent", fit->exponent}};
+            }
+            hdf.writeText(QString(group) + "background_fit_json",
+                          QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact)));
+        }
+        hdf.attributes(QString(group).chopped(1), {{"schema", "xri-spectrum-1"}});
+    });
 }
 
 void SpectrumProcessing::saveText(const QString &path, const ProcessedSpectrum &data,
@@ -997,9 +987,6 @@ void SpectrumProcessing::saveText(const QString &path, const ProcessedSpectrum &
     const auto count = data.energyEv.size();
     if (data.crystals.isEmpty() || count < 2)
         fail(QCoreApplication::translate("SpectrumProcessing", "没有可保存的谱学结果。"));
-    if (QFileInfo::exists(path))
-        fail(QCoreApplication::translate("SpectrumProcessing", "输出文件已存在，请使用新文件名。"));
-
     QVector<QPair<QString, const QVector<double> *>> columns{{"Energy Transfer (eV)", &data.energyEv}};
     for (auto input = data.crystals.cbegin(); input != data.crystals.cend(); ++input) {
         const auto &label = input.key();
@@ -1018,13 +1005,13 @@ void SpectrumProcessing::saveText(const QString &path, const ProcessedSpectrum &
         append("corrected", fit == backgrounds.cend() ? nullptr : &fit->corrected);
     }
 
-    QTemporaryFile output(path + ".partial-XXXXXX");
-    auto writeError = [&] {
-        fail(QCoreApplication::translate("SpectrumProcessing", "无法完成文本文件写入：%1").arg(path));
-    };
-    if (!output.open())
-        writeError();
-    {
+    FileCommit::commitFile(path, [&](const QString &staged) {
+        QFile output(staged);
+        const auto writeError = [&] {
+            fail(QCoreApplication::translate("SpectrumProcessing", "无法完成文本文件写入：%1").arg(path));
+        };
+        if (!output.open(QIODevice::WriteOnly))
+            writeError();
         QTextStream stream(&output);
         stream.setEncoding(QStringConverter::Utf8);
         stream.setLocale(QLocale::c());
@@ -1051,9 +1038,5 @@ void SpectrumProcessing::saveText(const QString &path, const ProcessedSpectrum &
         stream.flush();
         if (stream.status() != QTextStream::Ok || !output.flush())
             writeError();
-    }
-    output.close();
-    if (!output.rename(path))
-        writeError();
-    output.setAutoRemove(false);
+    });
 }

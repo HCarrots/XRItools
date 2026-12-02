@@ -2,7 +2,7 @@
 
 #include <QPixmap>
 #include <QProcess>
-#include <QTemporaryDir>
+#include "Save.h"
 #include <QWidget>
 
 class QComboBox;
@@ -36,7 +36,7 @@ class RoiDetectionDialog : public QWidget {
     void setRunning(bool running);
     void resizePreview();
 
-    QTemporaryDir m_work;
+    FileCommit::ScratchDirectory m_work;
     QProcess m_process;
     QString m_browserSource, m_source;
     QStackedWidget *m_pages = nullptr;

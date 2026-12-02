@@ -2,6 +2,7 @@
 #include "Absorption.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
+#include "Save.h"
 #include "AnalyzerGeometry.h"
 #include <QDir>
 #include <QFile>
@@ -1019,20 +1020,14 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
     }
     return c;
 }
-QJsonObject Imaging::loadConfig(const QString &file, QString *bondOutputFile) {
-    QFile f(file);
-    if (!f.open(QIODevice::ReadOnly))
-        fail("Cannot open imaging config: " + file);
-    auto bytes = f.readAll();
-    if (bytes.startsWith("\xEF\xBB\xBF"))
-        bytes.remove(0, 3);
-    QJsonParseError error;
-    auto doc = QJsonDocument::fromJson(bytes, &error);
-    if (error.error != QJsonParseError::NoError || !doc.isObject())
-        fail("Invalid imaging JSON: " + error.errorString());
-    auto object = doc.object();
+QJsonObject Imaging::loadConfig(const QString &file, QString *bondOutputFile, bool legacyResolved) {
+    const auto doc = ConfigDoc::load(file);
+    using Type = ConfigDoc::Type;
+    if (doc.type != Type::ImagingConfig && doc.type != Type::ImagingResolved && doc.type != Type::IxsConfig)
+        fail("This configuration does not describe imaging or IXS: " + file);
+    auto object = doc.payload;
     // A resolved result records the actual forward model used, including pre-selection releases.
-    if (QFileInfo(file).fileName() == "config.resolved.json") {
+    if (doc.type == Type::ImagingResolved || (doc.legacy && legacyResolved)) {
         auto psf = object["psf"].toObject();
         if (!psf.contains("auto_select_model")) {
             psf["auto_select_model"] = false;

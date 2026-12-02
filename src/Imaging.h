@@ -81,7 +81,8 @@ class Imaging {
     using Progress = std::function<void(const QString &, int)>;
     static QJsonObject defaults();
     static QJsonObject config(const QJsonObject &, const QString &baseDirectory);
-    static QJsonObject loadConfig(const QString &file, QString *bondOutputFile = nullptr);
+    static QJsonObject loadConfig(const QString &file, QString *bondOutputFile = nullptr,
+                                  bool legacyResolved = false);
     static ImagingValidation validate(const QJsonObject &, const std::atomic_bool &cancel,
                                       bool selectIntegrationBand = true);
     static void validateRois(ImagingValidation &, const QJsonObject &);

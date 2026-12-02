@@ -704,12 +704,12 @@ void SpectroscopyDialog::buildUi() {
                                                    tr("保存调整后 ROI"), "adjusted.roi.json", "XRI ROI (*.json)");
         if (name.isEmpty())
             return;
-        QSaveFile file(name);
-        auto bytes = m_masks.adjusted.serialize(m_elasticFile->text(), m_masks.sizes);
-        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-            message(tr("ROI 保存失败。"), true);
-        else
+        try {
+            FileCommit::writeBytes(name, m_masks.adjusted.serialize(m_elasticFile->text(), m_masks.sizes));
             message(tr("已保存调整后 ROI：%1").arg(name));
+        } catch (const std::exception &) {
+            message(tr("ROI 保存失败。"), true);
+        }
     });
 
     auto elastic = new QWidget;
@@ -1452,29 +1452,24 @@ bool SpectroscopyDialog::saveConfiguration(const QString &path) {
     if (isBusy() || m_edgeGroups.isEmpty())
         return false;
     try {
-        if (m_activeEdge >= 0)
-            m_edgeGroups[m_activeEdge].config = captureEdgeConfiguration();
-        const bool typed = std::any_of(m_edgeGroups.cbegin(), m_edgeGroups.cend(),
-                                       [](const EdgeGroup &group) { return group.type != ScanType::Xrs; });
         QJsonArray groups;
-        for (const auto &group : std::as_const(m_edgeGroups)) {
-            auto snapshot = writeEdgeConfiguration(group.config);
+        for (qsizetype index = 0; index < m_edgeGroups.size(); ++index) {
+            const auto &group = m_edgeGroups[index];
+            auto snapshot = writeEdgeConfiguration(index == m_activeEdge ? captureEdgeConfiguration() : group.config);
             snapshot["id"] = group.id;
             snapshot["name"] = group.name;
             snapshot["status"] = edgeStatusKey(group.status);
             snapshot["last_saved_results"] = group.lastSaved;
-            if (typed)
-                snapshot["scan_type"] = scanTypeKey(group.type);
+            snapshot["scan_type"] = scanTypeKey(group.type);
             if (!group.targetElement.isEmpty())
                 snapshot["target_edge"] = QJsonObject{{"element", group.targetElement}, {"shell", group.targetShell},
                                                        {"subtraction_initialized", true}};
             groups.append(snapshot);
         }
-        const QJsonObject config{{"schema", "xri-spectroscopy-config"}, {"version", typed ? 3 : 2},
-                                 {"sample_name", m_sampleName->text().trimmed()},
+        const QJsonObject config{{"sample_name", m_sampleName->text().trimmed()},
                                  {"active_group_id", m_activeEdge >= 0 ? m_edgeGroups[m_activeEdge].id : QString{}},
                                  {"groups", groups}};
-        ImageUtil::saveJson(path, config);
+        ConfigDoc::save(path, ConfigDoc::Type::SpectroscopyConfig, config);
         message(tr("配置已保存：%1").arg(path));
         return true;
     } catch (const std::exception &e) {
@@ -1487,71 +1482,62 @@ bool SpectroscopyDialog::importConfiguration(const QString &path) {
     if (isBusy())
         return false;
     try {
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly))
-            ImageUtil::fail(file.errorString());
-        const auto config = QJsonDocument::fromJson(file.readAll()).object();
-        const auto version = config.value("version").toInt();
-        if (config.value("schema") != "xri-spectroscopy-config" || version < 1 || version > 3)
+        const auto document = ConfigDoc::load(path);
+        if (document.type != ConfigDoc::Type::SpectroscopyConfig)
             ImageUtil::fail(tr("请选择有效的 XRI 谱学配置 JSON。"));
+        const auto &config = document.payload;
         const QDir base = QFileInfo(path).absoluteDir();
         QList<EdgeGroup> groups;
         int active = -1;
-        if (version == 1) {
-            groups.append(EdgeGroup{QUuid::createUuid().toString(QUuid::Id128), QStringLiteral("Default"),
-                                    readEdgeConfiguration(config, base)});
-            active = 0;
-        } else {
-            const auto records = config.value("groups").toArray();
-            if (records.isEmpty() || !config.value("active_group_id").isString() || !config.value("sample_name").isString())
+        const auto records = config.value("groups").toArray();
+        if (records.isEmpty() || !config.value("active_group_id").isString() || !config.value("sample_name").isString())
+            ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
+        const auto selected = config.value("active_group_id").toString();
+        QSet<QString> names, ids;
+        for (const auto &record : records) {
+            const auto snapshot = record.toObject();
+            const auto name = snapshot.value("name").toString().trimmed();
+            const auto id = snapshot.value("id").toString();
+            if (name.isEmpty() || id.isEmpty() || names.contains(name.toCaseFolded()) || ids.contains(id))
                 ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
-            const auto selected = config.value("active_group_id").toString();
-            QSet<QString> names, ids;
-            for (const auto &record : records) {
-                const auto snapshot = record.toObject();
-                const auto name = snapshot.value("name").toString().trimmed();
-                const auto id = snapshot.value("id").toString();
-                if (name.isEmpty() || id.isEmpty() || names.contains(name.toCaseFolded()) || ids.contains(id))
-                    ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
-                names.insert(name.toCaseFolded());
-                ids.insert(id);
-                EdgeGroup group{id, name, readEdgeConfiguration(snapshot, base)};
-                if (version == 3) {
-                    const auto type = snapshot.value("scan_type").toString();
-                    if (type == scanTypeKey(ScanType::Plasmon))
-                        group.type = ScanType::Plasmon;
-                    else if (type == scanTypeKey(ScanType::Phonon))
-                        group.type = ScanType::Phonon;
-                    else if (type == scanTypeKey(ScanType::OtherIxs))
-                        group.type = ScanType::OtherIxs;
-                    else if (type != scanTypeKey(ScanType::Xrs))
-                        ImageUtil::fail(tr("谱学方案中的扫描类型无效。"));
-                }
-                if (snapshot.contains("target_edge")) {
-                    const auto target = snapshot.value("target_edge").toObject();
-                    group.targetElement = target.value("element").toString().trimmed();
-                    group.targetShell = target.value("shell").toString().trimmed();
-                    if (group.type != ScanType::Xrs || group.targetElement.isEmpty() || group.targetShell.isEmpty())
-                        ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
-                    if (!target.value("subtraction_initialized").toBool() &&
-                        group.config.parameters.value("background_hf_shells").toString().trimmed().isEmpty())
-                        group.config.parameters["background_hf_shells"] = group.targetElement + ':' + group.targetShell;
-                }
-                const auto status = snapshot.value("status").toString();
-                for (const auto candidate : {EdgeStatus::Combined, EdgeStatus::Partial, EdgeStatus::Completed})
-                    if (status == edgeStatusKey(candidate))
-                        group.status = candidate;
-                const auto outputs = snapshot.value("last_saved_results").toObject();
-                for (auto it = outputs.constBegin(); it != outputs.constEnd(); ++it)
-                    if (it.value().isString())
-                        group.lastSaved[it.key()] = absolutePath(base, it.value().toString());
-                if (id == selected)
-                    active = groups.size();
-                groups.append(std::move(group));
+            names.insert(name.toCaseFolded());
+            ids.insert(id);
+            EdgeGroup group{id, name, readEdgeConfiguration(snapshot, base)};
+            {
+                const auto type = snapshot.value("scan_type").toString();
+                if (type == scanTypeKey(ScanType::Plasmon))
+                    group.type = ScanType::Plasmon;
+                else if (type == scanTypeKey(ScanType::Phonon))
+                    group.type = ScanType::Phonon;
+                else if (type == scanTypeKey(ScanType::OtherIxs))
+                    group.type = ScanType::OtherIxs;
+                else if (type != scanTypeKey(ScanType::Xrs))
+                    ImageUtil::fail(tr("谱学方案中的扫描类型无效。"));
             }
-            if (!selected.isEmpty() && active < 0)
-                ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
+            if (snapshot.contains("target_edge")) {
+                const auto target = snapshot.value("target_edge").toObject();
+                group.targetElement = target.value("element").toString().trimmed();
+                group.targetShell = target.value("shell").toString().trimmed();
+                if (group.type != ScanType::Xrs || group.targetElement.isEmpty() || group.targetShell.isEmpty())
+                    ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
+                if (!target.value("subtraction_initialized").toBool() &&
+                    group.config.parameters.value("background_hf_shells").toString().trimmed().isEmpty())
+                    group.config.parameters["background_hf_shells"] = group.targetElement + ':' + group.targetShell;
+            }
+            const auto status = snapshot.value("status").toString();
+            for (const auto candidate : {EdgeStatus::Combined, EdgeStatus::Partial, EdgeStatus::Completed})
+                if (status == edgeStatusKey(candidate))
+                    group.status = candidate;
+            const auto outputs = snapshot.value("last_saved_results").toObject();
+            for (auto it = outputs.constBegin(); it != outputs.constEnd(); ++it)
+                if (it.value().isString())
+                    group.lastSaved[it.key()] = absolutePath(base, it.value().toString());
+            if (id == selected)
+                active = groups.size();
+            groups.append(std::move(group));
         }
+        if (!selected.isEmpty() && active < 0)
+            ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
         const auto xrs = std::find_if(groups.cbegin(), groups.cend(),
                                       [](const EdgeGroup &group) { return group.type == ScanType::Xrs; });
         auto draft = (xrs == groups.cend() ? groups.first() : *xrs).config;
@@ -2072,7 +2058,7 @@ void SpectroscopyDialog::loadDraft() {
         message(tr("弹性文件不存在。"), true);
         return;
     }
-    auto path = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/roi-drafts/" +
+    auto path = SavePaths::derivedRoot(SavePaths::Derived::RoiDraft) + "/" +
                 QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex() + ".json";
     if (QFileInfo::exists(path))
         loadRois(path);
