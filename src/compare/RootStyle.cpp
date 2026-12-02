@@ -1,0 +1,34 @@
+#include "RootStyle.h"
+
+#include <QFontDatabase>
+#include <QStringList>
+
+namespace compare::RootStyle {
+void loadFonts() {
+    QFontDatabase::addApplicationFont(QStringLiteral(":/assets/fonts/NotoSans-Regular.ttf"));
+    QFontDatabase::addApplicationFont(QStringLiteral(":/assets/fonts/NotoSans-Bold.ttf"));
+}
+
+QColor color(qsizetype index) {
+    static const QColor colors[] = {Qt::black, QColor("#ff0000"), QColor("#0000ff"),
+        QColor("#009900"), QColor("#ff00ff"), QColor("#ff9900"), QColor("#009999")};
+    return colors[index % 7];
+}
+
+QFont font(int pixels) {
+    QFont result(QStringLiteral("Noto Sans"));
+    result.setPixelSize(pixels);
+    return result;
+}
+
+void drawMarker(QPainter &painter, QPointF point, const QString &marker) {
+    constexpr double radius = 2.5;
+    if (marker == QStringLiteral("circle"))
+        painter.drawEllipse(point, radius, radius);
+    else if (marker == QStringLiteral("square"))
+        painter.drawRect(QRectF(point.x() - radius, point.y() - radius, 2 * radius, 2 * radius));
+    else if (marker == QStringLiteral("triangle"))
+        painter.drawPolygon(QPolygonF{point + QPointF(0, -radius), point + QPointF(radius, radius),
+                                     point + QPointF(-radius, radius)});
+}
+} // namespace compare::RootStyle

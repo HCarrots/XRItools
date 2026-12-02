@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numeric>
 
 namespace compare {
 namespace {
@@ -24,7 +23,10 @@ SpectrumFile SpectrumFile::read(const QString &path) {
         data.error = file.errorString();
         return data;
     }
-    auto header = QString::fromUtf8(file.readLine()).trimmed().split(QLatin1Char('\t'));
+    auto headerLine = QString::fromUtf8(file.readLine());
+    while (headerLine.endsWith(QLatin1Char('\n')) || headerLine.endsWith(QLatin1Char('\r')))
+        headerLine.chop(1);
+    auto header = headerLine.split(QLatin1Char('\t'));
     if (!header.isEmpty() && header.first().startsWith(QChar::ByteOrderMark))
         header.first().remove(0, 1);
     QList<qsizetype> candidates;

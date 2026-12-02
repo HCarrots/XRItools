@@ -2,6 +2,13 @@
 #include "compare/Normalization.h"
 #include "compare/SpectrumFile.h"
 
+#include "compare/ProjectWindow.h"
+#include "compare/RootStyle.h"
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QLabel>
+#include <QTreeWidget>
+#include <cmath>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -14,6 +21,8 @@ private slots:
     void parseTsv();
     void normalization();
     void projects();
+    void comparisonAndRender();
+    void windowGroups();
 };
 
 static QString writeFile(const QTemporaryDir &directory, const QByteArray &bytes) {
@@ -134,6 +143,116 @@ void CompareTests::projects() {
     QVERIFY(!CompareProject::load(path, loaded, error));
     QVERIFY(!error.isEmpty());
     QCOMPARE(loaded.groups.size(), 2);
+}
+void CompareTests::comparisonAndRender() {
+    EnergyGroup group;
+    group.window = {0, 5};
+    group.normalization.mode = NormalizationMode::None;
+    QHash<QString, SpectrumFile> files;
+    SpectrumFile input;
+    input.channels = QStringList{"Intensity"};
+    input.energy = {0, 1, 2, 3, 4};
+    input.values = {{2, 4, 6, 8, 10}};
+    files.insert("measured", input);
+    input.energy = {1, 3, 5};
+    input.values = {{2, 4, 6}};
+    files.insert("reference", input);
+    for (const auto &name : {QString("measured"), QString("reference")}) {
+        SpectrumSeries entry;
+        entry.id = name;
+        entry.sourcePath = name;
+        entry.displayName = name;
+        entry.channel = "Intensity";
+        entry.colorKey = RootStyle::color(group.series.size()).name();
+        entry.available = true;
+        group.series.append(entry);
+    }
+    group.comparison.mode = ComparisonMode::Ratio;
+    group.comparison.reference = "reference";
+    const auto curves = prepare(group, files);
+    QCOMPARE(curves[0].energy, files["measured"].energy);
+    QVERIFY(std::isnan(curves[0].plotted[0]));
+    QCOMPARE(curves[0].plotted[1], 2.0);
+    QCOMPARE(curves[0].plotted[2], 2.0);
+    QVERIFY(!curves[0].warnings.isEmpty());
+
+    group.comparison = {ComparisonMode::Waterfall, 5., {}, true};
+    const auto waterfall = prepare(group, files);
+    QCOMPARE(waterfall[0].plotted[0], 7.0);
+    QCOMPARE(waterfall[1].plotted[0], 2.0);
+    group.window = {9, 10};
+    const auto disjoint = prepare(group, files);
+    QVERIFY(!disjoint[0].error.isEmpty());
+    QVERIFY(disjoint[0].plotted.isEmpty());
+
+    RootCanvas canvas;
+    canvas.resize(640, 400);
+    group.window = {0, 5};
+    group.plot.logY = true;
+    canvas.setData(group, waterfall);
+    const auto image = canvas.grab().toImage();
+    QCOMPARE(image.size(), QSize(640, 400));
+    QTemporaryDir dir;
+    const auto png = dir.filePath("figure.png");
+    QVERIFY(image.save(png));
+    const QImage decoded(png);
+    QCOMPARE(decoded.size(), QSize(640, 400));
+    int colored = 0;
+    for (int y = 0; y < decoded.height(); ++y)
+        for (int x = 0; x < decoded.width(); ++x) {
+            const auto color = decoded.pixelColor(x, y);
+            if (color.red() > color.green() + 80)
+                ++colored;
+        }
+    QVERIFY(colored > 100);
+}
+
+void CompareTests::windowGroups() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    const auto signal = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n290\t3\n310\t2\n");
+    const auto path = directory.filePath("groups.compare.json");
+    auto project = CompareProject::create("Groups");
+    SpectrumSeries series;
+    series.id = newId();
+    series.sourcePath = signal;
+    series.channel = "Intensity";
+    series.displayName = "Trace";
+    project.groups[0].series.append(series);
+    project.defaults = {NormalizationMode::Peak, {500, 520}, 177.8};
+    project.addGroup().series.append(series);
+    QString error;
+    QVERIFY2(project.save(path, error), qPrintable(error));
+
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    auto *tree = window.findChild<QTreeWidget *>("compareProjectTree");
+    auto *low = window.findChild<QDoubleSpinBox *>("compareWindowLow");
+    auto *high = window.findChild<QDoubleSpinBox *>("compareWindowHigh");
+    auto *mode = window.findChild<QComboBox *>("compareNormalization");
+    auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
+    QVERIFY(tree && low && high && mode && canvas);
+    QCOMPARE(low->value(), 500.0);
+    QCOMPARE(mode->currentIndex(), int(NormalizationMode::Peak));
+    QVERIFY(!canvas->curves()[0].error.isEmpty());
+    tree->setCurrentItem(tree->topLevelItem(0)->child(0));
+    QCOMPARE(low->value(), 280.0);
+    QCOMPARE(high->value(), 310.0);
+    QCOMPARE(mode->currentIndex(), int(NormalizationMode::Area));
+    QVERIFY(canvas->curves()[0].error.isEmpty());
+    QVERIFY(window.isWindowModified());
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
+    CompareProject reopened;
+    QVERIFY(CompareProject::load(path, reopened, error));
+    QCOMPARE(reopened.activeGroup, project.groups[0].id);
+    QVERIFY(QFile::remove(signal));
+    QVERIFY(window.openProject(path));
+    const auto *missing = tree->topLevelItem(0)->child(0)->child(0);
+    QVERIFY(missing->text(0).contains(QStringLiteral("缺失")));
+    QCOMPARE(missing->foreground(0).color(), QColor("#656f79"));
+    QVERIFY(canvas->curves()[0].plotted.isEmpty());
 }
 QTEST_MAIN(CompareTests)
 #include "CompareTests.moc"
