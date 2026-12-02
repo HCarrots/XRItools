@@ -1,3 +1,4 @@
+#include "compare/CompareProject.h"
 #include "compare/Normalization.h"
 #include "compare/SpectrumFile.h"
 
@@ -12,6 +13,7 @@ class CompareTests : public QObject {
 private slots:
     void parseTsv();
     void normalization();
+    void projects();
 };
 
 static QString writeFile(const QTemporaryDir &directory, const QByteArray &bytes) {
@@ -79,5 +81,59 @@ void CompareTests::normalization() {
     QCOMPARE(normalize(x, constant, {1, 3}, settings).values.first(), 50.0);
 }
 
+void CompareTests::projects() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto data = writeFile(directory, "Energy(eV)\tIntensity\n0\t2\n1\t2\n");
+    const auto path = directory.filePath("project.compare.json");
+    auto project = CompareProject::create("Edges");
+    project.groups[0].name = "C K";
+    project.groups[0].normalization.percent = true;
+    SpectrumSeries series;
+    series.id = newId();
+    series.sourcePath = data;
+    series.channel = "Intensity";
+    series.displayName = "Carbon";
+    series.colorKey = "#f02313";
+    series.normalizationOverride = SeriesNormalization{{270, 300}, {}};
+    project.groups[0].series.append(series);
+    project.defaults = {NormalizationMode::Peak, {518, 555}, 177.8};
+    const auto second = project.addGroup().id;
+    QString error;
+    QVERIFY2(project.save(path, error), qPrintable(error));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto original = file.readAll();
+    file.close();
+    QVERIFY(original.contains("\"path\": \"spectrum_data.txt\""));
+    CompareProject loaded;
+    QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
+    QCOMPARE(loaded.activeGroup, second);
+    QCOMPARE(loaded.groups[0].window.low, 280.0);
+    QCOMPARE(loaded.groups[0].normalization.mode, NormalizationMode::Area);
+    QCOMPARE(loaded.groups[0].widthMm, 86.36);
+    QVERIFY(loaded.groups[0].normalization.percent);
+    QCOMPARE(loaded.groups[1].window.low, 518.0);
+    QCOMPARE(loaded.groups[1].normalization.mode, NormalizationMode::Peak);
+    QCOMPARE(loaded.groups[1].widthMm, 177.8);
+    QCOMPARE(loaded.groups[0].series[0].sourcePath, data);
+    QCOMPARE(loaded.groups[0].series[0].colorKey, QString("#f02313"));
+    QCOMPARE(loaded.groups[0].series[0].normalizationOverride->window.low, 270.0);
+    QVERIFY(loaded.groups[0].series[0].available);
+    QVERIFY(QFile::remove(data));
+    QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
+    QCOMPARE(loaded.groups[0].series.size(), 1);
+    QVERIFY(!loaded.groups[0].series[0].available);
+    QVERIFY2(loaded.save(path, error), qPrintable(error));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), original);
+    file.close();
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write("{\"schema\":\"xri.compare.project\",\"version\":0}");
+    file.close();
+    QVERIFY(!CompareProject::load(path, loaded, error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(loaded.groups.size(), 2);
+}
 QTEST_MAIN(CompareTests)
 #include "CompareTests.moc"
