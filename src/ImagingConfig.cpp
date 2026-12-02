@@ -776,6 +776,7 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
     if (!input.contains("direct"))
         settings.remove("direct");
     auto supplied = input;
+    const auto lastSaved = supplied.take("last_saved_results").toObject();
     if (supplied.value("direct").isObject()) {
         auto direct = supplied["direct"].toObject();
         direct.remove("q_inv_angstrom"); // Legacy fallback used to infer a crystal angle.
@@ -790,6 +791,8 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
         supplied["direct"] = direct;
     }
     auto c = merge(settings, supplied);
+    if (!lastSaved.isEmpty())
+        c["last_saved_results"] = lastSaved;
     const auto geometrySource = c.value("direct").toObject()["geometry_source"].toString();
     const bool sampleGeometry = geometrySource == "analytic" || geometrySource == "table";
     c["absorption"] = Absorption::configure(c["absorption"].toObject(), directory);
@@ -827,6 +830,10 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
                                                 : QStringList{"output_dir"};
         for (const auto &key : keys) {
             const auto value = group[key];
+            if (key == "output_dir" && (value.isNull() || (value.isString() && value.toString().trimmed().isEmpty()))) {
+                group.remove(key);
+                continue;
+            }
             if (sampleGeometry && key == "calibration_nxs" &&
                 (value.isNull() || (value.isString() && value.toString().trimmed().isEmpty()))) {
                 group[key] = QString{};
@@ -1026,6 +1033,9 @@ QJsonObject Imaging::loadConfig(const QString &file, QString *bondOutputFile, bo
     if (doc.type != Type::ImagingConfig && doc.type != Type::ImagingResolved && doc.type != Type::IxsConfig)
         fail("This configuration does not describe imaging or IXS: " + file);
     auto object = doc.payload;
+    auto runtime = object["runtime"].toObject();
+    runtime.remove("output_dir");
+    object["runtime"] = runtime;
     // A resolved result records the actual forward model used, including pre-selection releases.
     if (doc.type == Type::ImagingResolved || (doc.legacy && legacyResolved)) {
         auto psf = object["psf"].toObject();
@@ -1082,7 +1092,7 @@ ImagingValidation Imaging::validate(const QJsonObject &c, const std::atomic_bool
             foil.preparedFoil = QJsonDocument::fromJson(source.text("xri_prepared_foil").toUtf8()).object();
             const auto &preset = foil.preparedFoil;
             const auto image = preset["image_shape"].toArray();
-            if (preset["schema"] != "XRI.prepared-foil.v1" || image.size() != 2 ||
+            if (preset["schema"] != ConfigDoc::schema(ConfigDoc::Type::PreparedFoil) || image.size() != 2 ||
                 image[0].toInt() < 1 || image[1].toInt() < 1 ||
                 preset["source_scan"].toString().isEmpty())
                 fail(QCoreApplication::translate("ImagingConfig", "预计算薄膜标定文件无效。"));

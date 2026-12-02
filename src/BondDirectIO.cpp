@@ -133,7 +133,7 @@ void intermediate(const QString &directory, const DirectVolume &v) {
         f.write(name, {quint64(data.size())}, data.constData(), false);
     };
     if (!foil.isEmpty()) {
-        ImagingH5 calibration(QDir(directory).filePath("calibration.h5"), true);
+        ImagingH5 calibration(QDir(directory).filePath("calibration.h5"), true, ConfigDoc::Type::BondCalibration);
         const auto x = axis(foil["x_mm"]), e = axis(foil["incident_energy_kev"]), dwell = axis(foil["dwell_s"]);
         if (dwell.size() != x.size() * e.size())
             fail(message("薄膜标定的采集时间尺寸无效。"));
@@ -142,7 +142,7 @@ void intermediate(const QString &directory, const DirectVolume &v) {
         calibration.write("dwell", {quint64(x.size()), quint64(e.size())}, dwell.constData());
         calibration.attributes("dwell", {{"units", "s"}, {"axis_order", "X,E"}});
     }
-    ImagingH5 sample(QDir(directory).filePath("tomography_inputs.h5"), true);
+    ImagingH5 sample(QDir(directory).filePath("bond_inputs.h5"), true, ConfigDoc::Type::BondInputs);
     const QVector<quint64> cells{quint64(v.axes[0].size()), quint64(v.axes[2].size()), quint64(v.axes[3].size())};
     sample.write("dwell", cells, v.dwell.constData());
     sample.write("dose", cells, v.dose.constData());
@@ -155,8 +155,8 @@ void intermediate(const QString &directory, const DirectVolume &v) {
         if (summary.contains(key))
             validation[key] = summary[key];
     const QDir output(directory);
-    saveJson(output.filePath("input_validation.json"), validation);
-    saveJson(output.filePath("summary.json"), summary);
+    saveJson(output.filePath("bond_validation.json"), validation);
+    saveJson(output.filePath("bond_summary.json"), summary);
 }
 }
 
@@ -178,7 +178,7 @@ void BondImaging::saveV2(const QString &path, const DirectVolume &v, const std::
     const bool withInputs = v.diagnostics.contains("input_validation") || v.diagnostics.contains("foil_input");
     RunDirectory::commitBundle(path, inputs, "ixs", [&](const QString &staged, const QString &stagedInputs) {
       {
-        ImagingH5 hd(staged, true);
+        ImagingH5 hd(staged, true, ConfigDoc::Type::BondV2);
         hd.writeFloatVolume(root + "rate", dims, v.rate, stop);
         for (qsizetype i = 0; i < axisNames.size(); ++i)
             hd.write(root + axisNames[i], {dims[i + 1]}, v.axes[i].constData(), false);
@@ -204,11 +204,11 @@ void BondImaging::saveV2(const QString &path, const DirectVolume &v, const std::
             config["runtime"] = runtime;
             diagnostics["config"] = config;
         }
-        diagnostics["schema"] = "XRI.bond.v2";
+        diagnostics["schema"] = ConfigDoc::schema(ConfigDoc::Type::BondV2);
         diagnostics["mode"] = "direct";
         hd.writeText(root + "crystal_json", QString::fromUtf8(QJsonDocument(
             QJsonObject{{"crystals", crystals}, {"diagnostics", diagnostics}}).toJson(QJsonDocument::Compact)));
-        QJsonObject attributes{{"schema", "XRI.bond.v2"}, {"mode", "direct"}, {"axis_order", "A,E,X,Y,Z"}};
+        QJsonObject attributes{{"schema", ConfigDoc::schema(ConfigDoc::Type::BondV2)}, {"mode", "direct"}, {"axis_order", "A,E,X,Y,Z"}};
         for (const auto &key : {"units", "x_bin_mm", "monitor_normalized", "I0_ref",
                                 "resolution_fwhm_mm_median", "resolution_fwhm_mm_max", "geometry_source",
                                 "x_coordinate", "anchor", "x_origin_mm", "magnification", "trajectory_angle_deg"})
@@ -266,7 +266,7 @@ DirectVolume BondImaging::loadV2(const QString &path, const std::atomic_bool &st
     const auto metadata = QJsonDocument::fromJson(hd.text(root + "crystal_json").toUtf8()).object();
     v.diagnostics = metadata["diagnostics"].toObject();
     const auto crystals = metadata["crystals"].toArray();
-    if (v.diagnostics["schema"] != "XRI.bond.v2" || v.diagnostics["mode"] != "direct" ||
+    if (v.diagnostics["schema"] != ConfigDoc::schema(ConfigDoc::Type::BondV2) || v.diagnostics["mode"] != "direct" ||
         quint64(crystals.size()) != dims[0])
         fail(message("无法识别四维结果版本。"));
     checkTiming(v, dims, stop);

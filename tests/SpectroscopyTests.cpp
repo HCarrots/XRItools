@@ -349,6 +349,7 @@ int main(int argc, char **argv) {
         cancel.store(false);
         QString errorText;
         auto output = temp.path() + "/result";
+        s.saveIndividualCrystals = true;
         expect(Spectroscopy::saveResult(output, s, c, scans, result, &errorText),
                "results and provenance saved as a new directory");
         QFile info(output + "/spectrum_info.json");
@@ -361,6 +362,14 @@ int main(int argc, char **argv) {
                "saved outputs contain physical convention, individual curves, ROIs and masks");
         expect(!Spectroscopy::saveResult(output, s, c, scans, result, &errorText),
                "existing result directory never overwritten");
+        s.saveIndividualCrystals = false;
+        const auto minimal = temp.path() + "/minimal";
+        expect(Spectroscopy::saveResult(minimal, s, c, scans, result, &errorText) &&
+                   !QFileInfo::exists(minimal + "/VB-A1_data.txt") &&
+                   !QFileInfo::exists(minimal + "/spectrum_info.txt") &&
+                   QFileInfo::exists(minimal + "/spectrum_all_data.txt") &&
+                   QFileInfo::exists(minimal + "/spectrum_info.json"),
+               "default spectroscopy save keeps the complete crystal table and a single provenance file");
         auto saved = SpectrumProcessing::stitch({output + "/spectra.h5"}, {}, cancel);
         expect(saved.energyEv == result.energyTransferEv && saved.crystals["VB-A1"] == result.crystals[0],
                "step five saves an HDF5 spectrum that can be loaded for processing");

@@ -376,7 +376,7 @@ void RoiDetectionDialog::completed(int code, QProcess::ExitStatus status) {
     QPixmap preview(m_work.filePath("spots.png"));
     const auto bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
     const auto object = QJsonDocument::fromJson(bytes).object();
-    if (object.value("schema").toString() != "xri.roi.maskrcnn.result.v1" || preview.isNull()) {
+    if (object.value("schema").toString() != ConfigDoc::schema(ConfigDoc::Type::RoiDetection) || preview.isNull()) {
         UiTheme::setStatus(m_message, tr("无法读取识别结果。"), UiTheme::Tone::Error);
         return;
     }
@@ -448,7 +448,7 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
     const auto shape = report["shape_yx"].toArray();
     const auto spots = report["spots"].toArray();
     const int d = detector == "D_LAMBDA" ? 0 : detector == "D_MINIPIX" ? 1 : -1;
-    if (report["schema"] != "xri.roi.maskrcnn.result.v1" || d < 0 || shape.size() != 2 || spots.isEmpty()) {
+    if (report["schema"] != ConfigDoc::schema(ConfigDoc::Type::RoiDetection) || d < 0 || shape.size() != 2 || spots.isEmpty()) {
         UiTheme::setStatus(m_message, tr("请选择含有效光斑的自动识别结果。"), UiTheme::Tone::Warning);
         return;
     }

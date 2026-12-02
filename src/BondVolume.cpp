@@ -293,7 +293,7 @@ BondVolume BondImaging::loadLegacyV1(const QString &path) {
         out.converged.append(value == 1);
     }
     out.diagnostics = QJsonDocument::fromJson(hdf.text(diagnosticsPath).toUtf8()).object();
-    if (out.diagnostics.value("schema").toString() != "XRI.bond.v1")
+    if (out.diagnostics.value("schema").toString() != ConfigDoc::schema(ConfigDoc::Type::BondV1))
         fail(QCoreApplication::translate("BondVolume", "无法识别四维结果版本。"));
     out.intensity = hdf.read(fieldPath);
     return out;

@@ -195,7 +195,7 @@ QJsonObject compareCrystalGroups(const QVector<FitObservation> &all, const QVect
         }
     }
     cancel(stop);
-    return {{"schema", "XRI.boundary-stability.v1"},
+    return {{"schema", ConfigDoc::schema(ConfigDoc::Type::BoundaryStability)},
             {"groups", members},
             {"runs", runs},
             {"common_x", support},

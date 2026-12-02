@@ -80,19 +80,30 @@ QVector<hsize_t> dimensions(hid_t space) {
     return shape;
 }
 } // namespace
-ImagingH5::ImagingH5(const QString &file, bool create) {
-    QMutexLocker lock(&HdfFile::ioMutex());
-    H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
-    if (create) {
-        Handle properties(H5Pcreate(H5P_FILE_CREATE), H5Pclose);
-        check(H5Pset_obj_track_times(properties, 0));
-        m_file = H5Fcreate(file.toUtf8().constData(), H5F_ACC_EXCL, properties, H5P_DEFAULT);
-    } else
-        m_file = H5Fopen(file.toUtf8().constData(), H5F_ACC_RDONLY, H5P_DEFAULT);
+ImagingH5::ImagingH5(const QString &file, bool create, ConfigDoc::Type schema) {
+    {
+        QMutexLocker lock(&HdfFile::ioMutex());
+        H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
+        if (create) {
+            Handle properties(H5Pcreate(H5P_FILE_CREATE), H5Pclose);
+            check(H5Pset_obj_track_times(properties, 0));
+            m_file = H5Fcreate(file.toUtf8().constData(), H5F_ACC_EXCL, properties, H5P_DEFAULT);
+        } else
+            m_file = H5Fopen(file.toUtf8().constData(), H5F_ACC_RDONLY, H5P_DEFAULT);
+    }
     if (m_file < 0)
         ImageUtil::fail((create ? QCoreApplication::translate("ImagingIO", "无法新建 HDF5 文件：%1")
                                 : QCoreApplication::translate("ImagingIO", "无法以只读模式打开 HDF5 文件：%1"))
                             .arg(file));
+    if (create) {
+        try {
+            attributes("/", {{"schema", ConfigDoc::schema(schema)}, {"version", ConfigDoc::version(schema)}});
+        } catch (...) {
+            QMutexLocker lock(&HdfFile::ioMutex());
+            H5Fclose(m_file);
+            throw;
+        }
+    }
 }
 ImagingH5::~ImagingH5() {
     QMutexLocker lock(&HdfFile::ioMutex());

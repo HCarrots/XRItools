@@ -33,6 +33,7 @@ struct SpectrumSettings {
     QStringList modules{"VB", "HL", "VU", "HB", "VD"};
     double qMin = 0, qMax = 10, energyStepEv = 0.2;
     QSet<int> excludedCrystals;
+    bool saveIndividualCrystals = false;
 };
 struct ElasticFit {
     bool converged = false, accepted = false;

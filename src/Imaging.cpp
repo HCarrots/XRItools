@@ -130,9 +130,8 @@ QVector<RoiData> calibration(const QJsonObject &c, const ImagingGrid &g, const Q
                   });
     std::unique_ptr<ImagingH5> out;
     if (!directory.isEmpty()) {
-        out = std::make_unique<ImagingH5>(directory + "/calibration.h5", true);
-        out->attributes("/", {{"schema", "XRI.calibration.v1"},
-                              {"source_file", g.file},
+        out = std::make_unique<ImagingH5>(directory + "/calibration.h5", true, ConfigDoc::Type::ImagingCalibration);
+        out->attributes("/", {{"source_file", g.file},
                               {"roi_file", c["input"].toObject()["roi_table"]},
                               {"monitor", acq["monitor"]},
                               {"exposure_s", acq["calibration_exposure_s"]},
@@ -235,7 +234,7 @@ NormalizedSpot normalizedSpot(const Eigen::VectorXd &response, const Eigen::Vect
 QJsonObject verifySpatialResponse(const QJsonObject &c, const ImagingValidation &v,
                                   const QVector<RoiData> &reference, const std::atomic_bool &stop) {
     const auto &band = v.energyBand;
-    QJsonObject report{{"schema", "XRI.spatial-response-verification.v1"},
+    QJsonObject report{{"schema", ConfigDoc::schema(ConfigDoc::Type::SpatialVerification)},
                        {"calibration_file", v.calibration.file},
                        {"sample_energies_kev", json(band.energies)},
                        {"status", "independent_scan_required"}};
@@ -405,14 +404,13 @@ void sample(const QJsonObject &c, const ImagingValidation &v, QVector<RoiData> &
     if (directory.isEmpty())
         return;
     estimateBackground(c, v, selected, stop);
-    ImagingH5 out(directory + "/tomography_inputs.h5", true);
+    ImagingH5 out(directory + "/tomography_inputs.h5", true, ConfigDoc::Type::ImagingInputs);
     bool canonical = true;
     for (int f = 0; f < g.monitor.size(); ++f)
         if ((g.indices[0][f] * nz + g.indices[1][f]) * ne + g.indices[2][f] != f)
             canonical = false;
     out.attributes("/",
-                   {{"schema", "XRI.inputs.v1"},
-                    {"source_file", g.file},
+                   {{"source_file", g.file},
                     {"calibration_file", destination + "/calibration.h5"},
                     {"exposure_s", acq["sample_exposure_s"]},
                     {"monitor", acq["monitor"]},
@@ -523,7 +521,7 @@ QString foilCacheKey(const QJsonObject &c, const ImagingGrid &grid, const QVecto
             pixels.append(qint64(p.y()) * grid.imageSize.width() + p.x());
         geometry.append(QJsonArray{roi.key, roi.sourceLabel, roi.excluded, pixels});
     }
-    const QJsonObject key{{"schema", "XRI.foil-cache.v1"},
+    const QJsonObject key{{"schema", ConfigDoc::schema(ConfigDoc::Type::FoilCache)},
                           {"file", QJsonArray{file.canonicalFilePath(), file.size(),
                                               file.lastModified().toMSecsSinceEpoch()}},
                           {"detector", acq["detector"]},
@@ -692,7 +690,7 @@ PreparedFoil prepareFoil(const QJsonObject &c, const ImagingValidation &v, const
             const auto fitted = fitFoilModels(c, selected, v.calibration.axes[0], stop, cacheProgress);
             cancel(stop);
             {
-                ImagingH5 output(QDir(stage).filePath("psf.h5"), true);
+                ImagingH5 output(QDir(stage).filePath("psf.h5"), true, ConfigDoc::Type::FoilPsf);
                 QJsonObject models;
                 const double pitch = c["acquisition"].toObject()["detector_pixel_pitch_mm"].toDouble();
                 for (auto it = fitted.models.cbegin(); it != fitted.models.cend(); ++it) {
@@ -866,7 +864,7 @@ SpatialSolution solveSpatial(const QJsonObject &c, const ImagingValidation &vali
 void exportVolume(const QString &path, const ImageMatrix &rho, const QVector<QVector<double>> &axes,
                   const QString &directory, const QString &method, const QJsonObject &metadata,
                   const QVector<double> &sensitivity, const QVector<double> &eigenvalues) {
-    ImagingH5 out(path, true);
+    ImagingH5 out(path, true, ConfigDoc::Type::ImagingResult);
     out.write("reinterp_insect_ck",
               {quint64(axes[0].size()), quint64(axes[1].size()), quint64(axes[2].size())}, rho.data(), true,
               true);
@@ -886,7 +884,6 @@ void exportVolume(const QString &path, const ImageMatrix &rho, const QVector<QVe
     QJsonObject attributes = metadata;
     attributes["source_inputs"] = directory + "/tomography_inputs.h5";
     attributes["solver"] = method;
-    attributes["schema"] = "XRI.result.v1";
     out.attributes("/", attributes);
     writeVector(out, "sensitivity_x", sensitivity);
     out.attributes("sensitivity_x",
@@ -1205,7 +1202,7 @@ QJsonObject Imaging::comparePsfModels(const QString &dir, const std::atomic_bool
         }
     }
     cancel(stop);
-    return {{"schema", "XRI.psf-comparison.v1"}, {"models", models}, {"rejected", rejected}};
+    return {{"schema", ConfigDoc::schema(ConfigDoc::Type::PsfComparison)}, {"models", models}, {"rejected", rejected}};
 }
 
 QJsonObject Imaging::validateBoundaries(const QString &dir, const std::atomic_bool &stop, Progress progress) {
@@ -1353,7 +1350,7 @@ QJsonObject Imaging::validateDepth(const QString &dir, const std::atomic_bool &s
         folds.append(row);
     }
     cancel(stop);
-    return {{"schema", "XRI.foil-loo.v1"},
+    return {{"schema", ConfigDoc::schema(ConfigDoc::Type::FoilLoo)},
             {"foil_thickness_mm", c["acquisition"].toObject()["foil_thickness_mm"]},
             {"folds", folds}};
 }
@@ -1682,7 +1679,15 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
     if (progress)
         progress(QCoreApplication::translate("Imaging", "校验扫描计划、坐标、I0 与 ROI"), 0);
     auto validation = validate(c, stop);
-    const auto destination = c["runtime"].toObject()["output_dir"].toString();
+    auto destination = c["runtime"].toObject()["output_dir"].toString();
+    if (destination.isEmpty()) {
+        const auto source = QFileInfo(c["input"].toObject()["sample_nxs"].toString()).completeBaseName();
+        const auto allocated = SavePaths::uniqueDirectory(SavePaths::Workflow::Imaging, SavePaths::Kind::Result,
+                                                          source, "imaging");
+        if (allocated.isEmpty())
+            fail("Choose an imaging result directory.");
+        destination = QDir(SavePaths::root()).filePath(allocated);
+    }
     ImagingResult result;
     RunDirectory::commit(destination, "imaging", [&](const QString &directory) {
         const auto log = [&](const QString &message, int percent) {
@@ -1947,7 +1952,7 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
                          varianceFloors.isEmpty() ? "fixed-gain TV" : "variance-weighted fixed-gain TV",
                          metadata, result.sensitivity, result.eigenvalues);
         {
-            ImagingH5 diagnosticsFile(directory + "/solver_diagnostics.h5", true);
+            ImagingH5 diagnosticsFile(directory + "/solver_diagnostics.h5", true, ConfigDoc::Type::ImagingDiagnostics);
             writeVector(diagnosticsFile, "gain_relative_change_history", history);
             writeVector(diagnosticsFile, "x_mm", x);
             writeVector(diagnosticsFile, "sensitivity_x", result.sensitivity);

@@ -868,8 +868,9 @@ bool Spectroscopy::saveResult(const QString &directory, const SpectrumSettings &
                 if (result.included[r]) {
                     allHeaders << roi.label;
                     all << result.crystals[r];
-                    write(roi.label + "_data.txt", table({"Energy Transfer (eV)", "Intensity"},
-                                                         {result.energyTransferEv, result.crystals[r]}));
+                    if (s.saveIndividualCrystals)
+                        write(roi.label + "_data.txt", table({"Energy Transfer (eV)", "Intensity"},
+                                                             {result.energyTransferEv, result.crystals[r]}));
                 }
             }
             write("spectrum_all_data.txt", table(allHeaders, all));
@@ -961,9 +962,7 @@ bool Spectroscopy::saveResult(const QString &directory, const SpectrumSettings &
                              {"scans", records}};
             for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
                 info.insert(it.key(), it.value());
-            auto infoBytes = QJsonDocument(info).toJson();
-            write("spectrum_info.json", infoBytes);
-            write("spectrum_info.txt", infoBytes);
+            write("spectrum_info.json", QJsonDocument(info).toJson());
         });
         return true;
     } catch (const std::exception &e) {

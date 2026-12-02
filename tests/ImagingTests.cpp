@@ -482,7 +482,7 @@ int main(int argc, char **argv) {
                        geometry->inputs.validation.calibration.imageSize == geometry->inputs.validation.sample.imageSize &&
                        !corrected.isEmpty() && corrected == selected.intensity && loaded.rate == direct.rate &&
                        std::isnan(loaded.crystals.first().fwhmMm) && loaded.diagnostics["geometry_source"] == "analytic" &&
-                       QFileInfo::exists(tmp.filePath("relative_inputs/tomography_inputs.h5")) &&
+                       QFileInfo::exists(tmp.filePath("relative_inputs/bond_inputs.h5")) &&
                        !QFileInfo::exists(tmp.filePath("relative_inputs/calibration.h5")),
                    "analytic_no_calibration");
             expect(throws([&] { Imaging::run(config, stop); }) && throws([&] { Imaging::validate(config, stop); }),
@@ -560,7 +560,7 @@ int main(int argc, char **argv) {
                    "analytic_vs_reference");
             const auto outputPath = tmp.filePath("compare.h5");
             BondImaging::saveV2(outputPath, volume, stop);
-            for (const auto &name : {"input_validation.json", "summary.json"}) {
+            for (const auto &name : {"bond_validation.json", "bond_summary.json"}) {
                 QFile report(tmp.filePath(QStringLiteral("compare_inputs/") + name));
                 expect(report.open(QIODevice::ReadOnly) &&
                     QJsonDocument::fromJson(report.readAll()).object()["geometry_reference_comparison"] == comparison,
@@ -740,7 +740,7 @@ int main(int argc, char **argv) {
             expect(reopened.rate == direct.rate && reopened.axes == direct.axes &&
                        reopened.dose == direct.dose && reopened.dwell == direct.dwell &&
                        reopened.select(1).intensity == direct.select(1).intensity &&
-                       QFileInfo::exists(tmp.filePath("direct_inputs/tomography_inputs.h5")) &&
+                       QFileInfo::exists(tmp.filePath("direct_inputs/bond_inputs.h5")) &&
                        QFileInfo::exists(tmp.filePath("direct_inputs/calibration.h5")) &&
                        throws([&] { BondImaging::saveV2(outputPath, direct, stop); }),
                    "v2 round-trip preserves float32 values and sample/foil dwell without overwriting");

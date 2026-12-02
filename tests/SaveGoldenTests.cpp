@@ -65,11 +65,13 @@ void addJsonStructure(QJsonObject &signature, const QByteArray &content, const Q
 void hdfStructure(const QString &file, const QString &path, QJsonObject &objects) {
     const auto node = HdfFile::inspect(file, path);
     QSet<QString> names;
-    QString schema;
+    QString schema, version;
     for (const auto &[name, value] : node.attributes) {
         names.insert(name);
         if (name == "schema")
             schema = value;
+        else if (name == "version")
+            version = value;
     }
     QJsonArray shape;
     for (const auto dim : node.dims)
@@ -78,6 +80,8 @@ void hdfStructure(const QString &file, const QString &path, QJsonObject &objects
         QJsonObject signature{{"dtype", node.type}, {"shape", shape}, {"attributes", sorted(names)}};
         if (!schema.isEmpty())
             signature.insert("schema", schema);
+        if (!version.isEmpty())
+            signature.insert("version", version);
         objects.insert(path, signature);
     }
     if (node.group)
@@ -132,7 +136,7 @@ QJsonObject comparable(QJsonObject fingerprints) {
                 file.remove("bytes");
             // These two summaries contain non-deterministic elapsed times.
             if ((workflow == "imaging" && path == "summary.json") ||
-                (workflow == "ixs" && path == "volume_inputs/summary.json"))
+                (workflow == "ixs" && path == "volume_inputs/bond_summary.json"))
                 file.remove("normalized_bytes");
             files[path] = file;
         }
@@ -157,17 +161,69 @@ void checkManifestsAndStrip(QJsonObject &actual) {
 }
 
 QJsonObject permittedChanges(QJsonObject expected) {
-    // The resolved config gained its schema envelope. Its physical payload stays as captured in P0.
+    // P2 renames three IXS artifacts, removes duplicate spectroscopy exports by default,
+    // and adds versioned root schema attributes. All other nodes still come from P0.
     auto imaging = expected["imaging"].toObject();
     auto resolved = imaging["config.resolved.json"].toObject();
     auto keys = resolved["keys"].toVariant().toStringList();
+    keys.removeAll("/runtime/output_dir");
     keys.append({"/schema", "/version"});
     keys.sort();
     resolved["keys"] = QJsonArray::fromStringList(keys);
     resolved["schemas"] = QJsonArray{"/schema=" + ConfigDoc::schema(ConfigDoc::Type::ImagingResolved)};
-    resolved["normalized_bytes"] = resolved["normalized_bytes"].toInt() + 56;
+    resolved["normalized_bytes"] = resolved["normalized_bytes"].toInt() + 7;
     imaging["config.resolved.json"] = resolved;
     expected["imaging"] = imaging;
+
+    auto ixs = expected["ixs"].toObject();
+    ixs["volume_inputs/bond_inputs.h5"] = ixs.take("volume_inputs/tomography_inputs.h5");
+    ixs["volume_inputs/bond_validation.json"] = ixs.take("volume_inputs/input_validation.json");
+    ixs["volume_inputs/bond_summary.json"] = ixs.take("volume_inputs/summary.json");
+    expected["ixs"] = ixs;
+    auto spectroscopy = expected["spectroscopy"].toObject();
+    for (const auto &path : {"spectrum_info.txt", "VB-A1_data.txt", "VB-A2_data.txt", "VD-A1_data.txt"})
+        spectroscopy.remove(path);
+    expected["spectroscopy"] = spectroscopy;
+
+    using Type = ConfigDoc::Type;
+    struct RootChange {
+        const char *workflow, *file;
+        Type schema;
+        int bytes; // Physical size observed with the baseline HDF5 writer after adding the root metadata.
+    };
+    const RootChange roots[]{
+        {"imaging", "calibration.h5", Type::ImagingCalibration, 0},
+        {"imaging", "tomography_inputs.h5", Type::ImagingInputs, 36617},
+        {"imaging", "reconstruction.h5", Type::ImagingResult, 15339},
+        {"imaging", "reconstruction_nnls.h5", Type::ImagingResult, 15339},
+        {"imaging", "reconstruction_tv.h5", Type::ImagingResult, 15339},
+        {"imaging", "solver_diagnostics.h5", Type::ImagingDiagnostics, 344166},
+        {"ixs", "volume.h5", Type::BondV2, 0},
+        {"ixs", "volume_inputs/bond_inputs.h5", Type::BondInputs, 14464},
+        {"ixs", "volume_inputs/calibration.h5", Type::BondCalibration, 0},
+        {"near-edge", "edge.h5", Type::SpectrumHdf, 21702},
+        {"spectroscopy", "spectra.h5", Type::SpectrumHdf, 20172},
+    };
+    for (const auto &change : roots) {
+        auto files = expected[change.workflow].toObject();
+        auto file = files[change.file].toObject();
+        QJsonObject group = file["hdf5"].toObject();
+        auto root = group["/"].toObject();
+        auto attributes = root["attributes"].toVariant().toStringList();
+        if (!attributes.contains("schema"))
+            attributes.append("schema");
+        attributes.append("version");
+        attributes.sort();
+        group["/"] = QJsonObject{{"dtype", "Group"}, {"shape", QJsonArray{}},
+                                 {"attributes", QJsonArray::fromStringList(attributes)},
+                                 {"schema", ConfigDoc::schema(change.schema)},
+                                 {"version", QString::number(ConfigDoc::version(change.schema))}};
+        file["hdf5"] = group;
+        if (change.bytes)
+            file["bytes"] = change.bytes;
+        files[change.file] = file;
+        expected[change.workflow] = files;
+    }
     return expected;
 }
 
@@ -209,8 +265,11 @@ void checkPrimitives(const QTemporaryDir &scratch) {
     checkCommit("result", FileCommit::commitDirectory, true);
 
     const auto resolved = root.filePath("arbitrary-name.json");
-    const auto input = ImagingFixture::create(root.filePath("source"));
+    auto input = ImagingFixture::create(root.filePath("source"));
     ConfigDoc::save(resolved, ConfigDoc::Type::ImagingResolved, input);
+    auto runtime = input["runtime"].toObject();
+    runtime.remove("output_dir");
+    input["runtime"] = runtime;
     const auto document = ConfigDoc::load(resolved);
     const auto roundtrip = root.filePath("roundtrip.json");
     ConfigDoc::save(roundtrip, document.type, document.payload);
@@ -219,6 +278,16 @@ void checkPrimitives(const QTemporaryDir &scratch) {
             "config_schema_dispatch: resolved imaging can be renamed");
     require(ConfigDoc::load(root.filePath("source/config.json")).legacy,
             "config_schema_dispatch: unversioned imaging configuration remains readable");
+    const auto oldConfig = Imaging::loadConfig(root.filePath("source/config.json"));
+    require(!oldConfig["runtime"].toObject().contains("output_dir") &&
+                !document.payload["runtime"].toObject().contains("output_dir"),
+            "config_no_output_dir: loaded imaging configuration cannot choose the result directory");
+    auto ixs = input;
+    runtime["output_dir"] = root.filePath("old-output");
+    ixs["runtime"] = runtime;
+    ConfigDoc::save(roundtrip, ConfigDoc::Type::IxsConfig, ixs);
+    require(!ConfigDoc::load(roundtrip).payload["runtime"].toObject().contains("output_dir"),
+            "config_no_output_dir: IXS configuration omits the destination");
 
     const auto destination = root.filePath("run");
     RunDirectory::commit(destination, "imaging", [](const QString &path) {
@@ -260,6 +329,13 @@ void checkPrimitives(const QTemporaryDir &scratch) {
     };
     const auto allocated = next();
     require(QDir::isRelativePath(allocated) && allocated != next(), "unique paths without depending on the clock");
+    const std::atomic_bool stop{false};
+    const auto firstRun = Imaging::run(oldConfig, stop);
+    const auto secondRun = Imaging::run(oldConfig, stop);
+    require(firstRun.directory != secondRun.directory &&
+                QFileInfo(firstRun.directory).absolutePath() == root.filePath("imaging/results") &&
+                QFileInfo(secondRun.directory).absolutePath() == root.filePath("imaging/results"),
+            "config_no_output_dir: each run receives an independent destination");
 }
 
 QJsonObject capture(const QTemporaryDir &scratch) {

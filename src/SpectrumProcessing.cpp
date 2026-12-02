@@ -893,7 +893,7 @@ void SpectrumProcessing::save(const QString &path, const ProcessedSpectrum &data
     if (data.crystals.isEmpty() || data.energyEv.size() < 2)
         fail(QCoreApplication::translate("SpectrumProcessing", "没有可保存的谱学结果。"));
     FileCommit::commitFile(path, [&](const QString &staged) {
-        ImagingH5 hdf(staged, true);
+        ImagingH5 hdf(staged, true, ConfigDoc::Type::SpectrumHdf);
         const auto labels = data.crystals.keys();
         const auto n = data.energyEv.size();
         QVector<quint64> shape{quint64(labels.size()), quint64(n)};
@@ -977,7 +977,7 @@ void SpectrumProcessing::save(const QString &path, const ProcessedSpectrum &data
             hdf.writeText(QString(group) + "background_fit_json",
                           QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact)));
         }
-        hdf.attributes(QString(group).chopped(1), {{"schema", "xri-spectrum-1"}});
+        hdf.attributes(QString(group).chopped(1), {{"schema", ConfigDoc::schema(ConfigDoc::Type::SpectrumHdf)}});
     });
 }
 

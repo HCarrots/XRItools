@@ -73,7 +73,7 @@ inline QJsonObject defaultConfiguration(bool loadFoil = true) {
             try {
                 const ImagingH5 file(foil);
                 const auto metadata = QJsonDocument::fromJson(file.text("xri_prepared_foil").toUtf8()).object();
-                if (metadata["schema"] == "XRI.prepared-foil.v1") {
+                if (metadata["schema"] == ConfigDoc::schema(ConfigDoc::Type::PreparedFoil)) {
                     for (const auto &field : {"detector", "monitor", "calibration_exposure_s",
                                               "foil_thickness_mm", "detector_pixel_pitch_mm"})
                         acquisition[field] = metadata[field];

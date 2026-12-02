@@ -1,5 +1,6 @@
 #pragma once
 #include "Imaging.h"
+#include "Save.h"
 #include <hdf5.h>
 #include <memory>
 
@@ -22,7 +23,7 @@ class ImagingH5 {
         hsize_t m_next = 0, m_first = 0, m_end = 0;
         std::shared_ptr<quint64[]> m_buffer;
     };
-    explicit ImagingH5(const QString &file, bool create = false);
+    explicit ImagingH5(const QString &file, bool create = false, ConfigDoc::Type schema = ConfigDoc::Type::Hdf5);
     ~ImagingH5();
     ImagingH5(const ImagingH5 &) = delete;
     QVector<double> read(const QString &, QVector<quint64> *shape = nullptr) const;

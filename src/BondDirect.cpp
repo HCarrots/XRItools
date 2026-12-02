@@ -689,7 +689,7 @@ DirectVolume BondImaging::build(const DirectProjections &prepared, const QJsonOb
         timings["thread_limit"] = QJsonObject{{"warning", warning}};
         volume.diagnostics["timings"] = timings;
     }
-    volume.diagnostics["schema"] = "XRI.bond.v2";
+    volume.diagnostics["schema"] = ConfigDoc::schema(ConfigDoc::Type::BondV2);
     volume.diagnostics["mode"] = "direct";
     volume.diagnostics["background_processing"] = "voxel spectroscopy only";
     volume.diagnostics["config"] = spatial.config;

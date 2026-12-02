@@ -1465,11 +1465,7 @@ QJsonObject BondWorkspace::configuration() const {
     direct["analytic"] = analytic;
     c["direct"] = direct;
     auto runtime = c["runtime"].toObject();
-    const auto output = m_output->text().trimmed();
-    const auto workspace = WorkspacePaths::directory(Workflow::Ixs, Kind::Result);
-    runtime["output_dir"] = !workspace.isEmpty() ? workspace
-                          : output.isEmpty()    ? QDir::currentPath()
-                                                : QFileInfo(output).absolutePath();
+    runtime.remove("output_dir");
     c["runtime"] = runtime;
     ImagingInputUi::withSharedCalibrationCache(c);
     return BondDirect::configuration(binConfiguration(c), QDir::currentPath());

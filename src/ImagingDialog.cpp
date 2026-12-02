@@ -784,8 +784,13 @@ void ImagingDialog::refreshOutputDestination() {
 QJsonObject ImagingDialog::configuration() const {
     auto c = m_base;
     c.remove("direct");
+    auto runtime = c["runtime"].toObject();
+    runtime.remove("output_dir");
+    c["runtime"] = runtime;
     const auto defaults = Imaging::defaults();
     for (auto i = m_fields.begin(); i != m_fields.end(); ++i) {
+        if (i.key() == "runtime.output_dir")
+            continue;
         if (i.key().startsWith("integration.") && !i.value()->isEnabled()) {
             put(c, i.key(), fieldValue(defaults, i.key()));
             continue;
@@ -803,11 +808,6 @@ QJsonObject ImagingDialog::configuration() const {
         }
         put(c, i.key(), value);
     }
-    const auto output = WorkspacePaths::newPath(Workflow::Imaging, Kind::Result,
-                                                fieldValue(c, "input.sample_nxs").toString(), "imaging");
-    if (!output.isEmpty())
-        put(c, "runtime.output_dir", output);
-    ImagingInputUi::withSharedCalibrationCache(c);
     return Imaging::config(c, QDir::currentPath());
 }
 void ImagingDialog::applyConfiguration(const QJsonObject &config) {
@@ -818,6 +818,8 @@ void ImagingDialog::applyConfiguration(const QJsonObject &config) {
     const auto defaults = Imaging::defaults();
     for (auto i = m_fields.begin(); i != m_fields.end(); ++i) {
         auto value = fieldValue(config, i.key());
+        if (i.key() == "runtime.output_dir" && value.isUndefined())
+            continue;
         if (value.isUndefined())
             value = fieldValue(defaults, i.key());
         if (i.value()->property("integrationEnergy").toBool())
@@ -879,6 +881,9 @@ void ImagingDialog::start(bool validateOnly) {
                 .toString().trimmed().isEmpty())
             ImageUtil::fail(tr("三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。"));
         auto c = configuration();
+        ImagingInputUi::withSharedCalibrationCache(c);
+        if (!validateOnly && SavePaths::root().isEmpty())
+            put(c, "runtime.output_dir", ImagingInputUi::read(m_fields["runtime.output_dir"], "runtime.output_dir"));
         invalidate();
         m_validateOnly = validateOnly;
         setBusy(true);
@@ -976,21 +981,21 @@ void ImagingDialog::refreshResult() {
     QFile savedBounds(m_result.directory+"/boundary_stability.json");
     if(savedBounds.open(QIODevice::ReadOnly)){
         const auto report=QJsonDocument::fromJson(savedBounds.readAll()).object();
-        if(report["schema"]=="XRI.boundary-stability.v1" &&
+        if(report["schema"]==ConfigDoc::schema(ConfigDoc::Type::BoundaryStability) &&
            report["shape"].toArray()==m_result.summary["shape_xyz"].toArray()) m_boundaryReport=report;
     }
     m_psfComparison = {};
     QFile comparison(m_result.directory + "/psf_model_comparison.json");
     if (comparison.open(QIODevice::ReadOnly)) {
         const auto report = QJsonDocument::fromJson(comparison.readAll()).object();
-        if (report["schema"] == "XRI.psf-comparison.v1")
+        if (report["schema"] == ConfigDoc::schema(ConfigDoc::Type::PsfComparison))
             m_psfComparison = report;
     }
     m_depthReport = {};
     QFile report(m_result.directory + "/depth_validation.json");
     if (report.open(QIODevice::ReadOnly)) {
         const auto saved = QJsonDocument::fromJson(report.readAll()).object();
-        if (saved["schema"] == "XRI.foil-loo.v1" && !saved["folds"].toArray().isEmpty())
+        if (saved["schema"] == ConfigDoc::schema(ConfigDoc::Type::FoilLoo) && !saved["folds"].toArray().isEmpty())
             m_depthReport = saved;
     }
     m_relativeSensitivity.clear();

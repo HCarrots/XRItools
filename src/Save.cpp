@@ -166,6 +166,25 @@ constexpr Schema schemas[]{
     {"xri.spectroscopy.config", 4, migrateSpectroscopy},
     {"xri.workspace.session", 1, nullptr},
     {"xri.run", 1, nullptr},
+    {"xri-crystal-roi", 2, nullptr},
+    {"xri.roi.maskrcnn.result.v1", 1, nullptr},
+    {"xri.hdf5", 1, nullptr},
+    {"XRI.calibration.v1", 1, nullptr},
+    {"XRI.inputs.v1", 1, nullptr},
+    {"XRI.result.v1", 1, nullptr},
+    {"xri.imaging.diagnostics", 1, nullptr},
+    {"xri.imaging.foil-psf", 1, nullptr},
+    {"XRI.bond.v1", 1, nullptr},
+    {"XRI.bond.v2", 2, nullptr},
+    {"xri.ixs.inputs", 1, nullptr},
+    {"xri.ixs.calibration", 1, nullptr},
+    {"xri-spectrum-1", 1, nullptr},
+    {"XRI.spatial-response-verification.v1", 1, nullptr},
+    {"XRI.foil-cache.v1", 1, nullptr},
+    {"XRI.psf-comparison.v1", 1, nullptr},
+    {"XRI.foil-loo.v1", 1, nullptr},
+    {"XRI.boundary-stability.v1", 1, nullptr},
+    {"XRI.prepared-foil.v1", 1, nullptr},
 };
 constexpr auto legacySpectrum = "xri-spectroscopy-config";
 constexpr auto legacyWorkspace = "xri-workspace";
@@ -394,6 +413,14 @@ void FileCommit::removeInvalidDirectory(const QString &path) {
 QString ConfigDoc::schema(Type type) { return QString::fromLatin1(schemas[int(type)].name); }
 int ConfigDoc::version(Type type) { return schemas[int(type)].version; }
 QJsonObject ConfigDoc::envelope(Type type, QJsonObject payload) {
+    if (type == Type::ImagingConfig || type == Type::ImagingResolved || type == Type::IxsConfig) {
+        auto runtime = payload["runtime"].toObject();
+        runtime.remove("output_dir");
+        if (runtime.isEmpty())
+            payload.remove("runtime");
+        else
+            payload["runtime"] = runtime;
+    }
     payload["schema"] = schema(type);
     payload["version"] = version(type);
     return payload;
@@ -424,6 +451,7 @@ ConfigDoc::Document ConfigDoc::decode(QJsonObject payload) {
         }
     }
     if (!found) {
+        // TODO(v0.7): retire pre-envelope documents after configurations have been re-saved with their schemas.
         legacy = true;
         if (identifier == QLatin1String(legacySpectrum) && inputVersion >= 1 && inputVersion <= 3)
             type = Type::SpectroscopyConfig;

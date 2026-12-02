@@ -1,4 +1,5 @@
 #include "CrystalRoi.h"
+#include "Save.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -337,7 +338,7 @@ QByteArray CrystalRois::serialize(const QString &source, const QVector<QSize> &s
         }
         items.append(row);
     }
-    return QJsonDocument(QJsonObject{{"schema", "xri-crystal-roi"},
+    return QJsonDocument(QJsonObject{{"schema", ConfigDoc::schema(ConfigDoc::Type::RoiPlan)},
                                      {"version", version},
                                      {"source", source},
                                      {"coordinate_convention", "[x1,x2), [y1,y2)"},
@@ -355,7 +356,7 @@ bool CrystalRois::restore(const QByteArray &bytes, const QVector<QSize> &sizes, 
     auto doc = QJsonDocument::fromJson(bytes, &parse);
     auto obj = doc.object();
     const auto version = obj.value("version").toInt();
-    if (parse.error != QJsonParseError::NoError || obj.value("schema") != "xri-crystal-roi" ||
+    if (parse.error != QJsonParseError::NoError || obj.value("schema") != ConfigDoc::schema(ConfigDoc::Type::RoiPlan) ||
         (version != 1 && version != 2))
         return fail(QCoreApplication::translate("CrystalRoi", "不是支持的 XRI ROI 方案。"));
     QJsonArray geometry;
