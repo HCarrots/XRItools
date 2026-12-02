@@ -1681,12 +1681,11 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
     auto validation = validate(c, stop);
     auto destination = c["runtime"].toObject()["output_dir"].toString();
     if (destination.isEmpty()) {
-        const auto source = QFileInfo(c["input"].toObject()["sample_nxs"].toString()).completeBaseName();
+        const QFileInfo sample(c["input"].toObject()["sample_nxs"].toString());
         const auto allocated = SavePaths::uniqueDirectory(SavePaths::Workflow::Imaging, SavePaths::Kind::Result,
-                                                          source, "imaging");
-        if (allocated.isEmpty())
-            fail("Choose an imaging result directory.");
-        destination = QDir(SavePaths::root()).filePath(allocated);
+                                                          sample.completeBaseName(), "imaging");
+        destination = allocated.isEmpty() ? SavePaths::newResultDirectory(sample.absolutePath(), "imaging")
+                                          : QDir(SavePaths::root()).filePath(allocated);
     }
     ImagingResult result;
     RunDirectory::commit(destination, "imaging", [&](const QString &directory) {

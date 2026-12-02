@@ -295,7 +295,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     connect(next, &QPushButton::clicked, this, &RoiDialog::nextPending);
     connect(close, &QPushButton::clicked, this, &RoiDialog::reject);
     connect(save, &QPushButton::clicked, this, [this] {
-        const auto path = WorkspacePaths::saveFile(this, Workflow::Roi, Kind::Config, m_file,
+        const auto path = SavePaths::saveConfigDialog(this, Workflow::Roi, m_file,
                                                     tr("保存 ROI 方案"), "manual.roi.json", "ROI (*.roi.json)",
                                                     QFileInfo(m_file).completeBaseName() + ".roi.json");
         if (!path.isEmpty() && saveTo(path) && !WorkspacePaths::root().isEmpty())

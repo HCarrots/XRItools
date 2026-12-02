@@ -113,6 +113,7 @@ class MainWindow : public QMainWindow {
     QByteArray cacheKey(const QString &path) const;
     void reportImportErrors(const QStringList &errors);
     void rememberFile();
+    FileView currentView() const;
     void syncFiles();
     void clearPreview();
     QString populate(QTreeWidgetItem *parent, const QString &path, int depth);

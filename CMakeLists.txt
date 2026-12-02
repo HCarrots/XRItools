@@ -179,6 +179,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME save_golden COMMAND xri_save_golden "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/save-layout.json")
     add_test(NAME save_primitives COMMAND xri_save_golden --primitives)
+    add_test(NAME save_boundaries COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSaveBoundaries.cmake")
     set_tests_properties(save_golden PROPERTIES TIMEOUT 120)
     set_tests_properties(imaging_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     set_tests_properties(hdf_regression gui_regression spectroscopy_regression PROPERTIES TIMEOUT 120)

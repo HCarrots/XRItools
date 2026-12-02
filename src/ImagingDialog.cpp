@@ -50,9 +50,6 @@ ImagingDialog::ImagingDialog(const QString &sample, QWidget *parent)
     auto initial = ImagingInputUi::defaultConfiguration();
     if (!sample.isEmpty() && HdfFile::formatFromFileName(sample) != ScanFormat::Scan)
         put(initial, "input.sample_nxs", QFileInfo(sample).absoluteFilePath());
-    put(initial, "runtime.output_dir",
-        QDir(QFileInfo(sample).absolutePath())
-            .filePath("imaging_" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz")));
     applyConfiguration(initial);
     connect(&m_watcher, &QFutureWatcher<Work>::progressValueChanged, this, [this](int value) {
         if (m_exportingModelGif)
@@ -100,8 +97,10 @@ ImagingDialog::ImagingDialog(const QString &sample, QWidget *parent)
                 status(work.error, true);
             else if (work.gifPath.isEmpty())
                 status(tr("已取消 GIF 导出。"));
-            else
+            else {
+                m_lastSavedResults["model_gif"] = QFileInfo(work.gifPath).absoluteFilePath();
                 status(tr("旋转 GIF 已保存到 %1").arg(QDir::toNativeSeparators(work.gifPath)));
+            }
             return;
         }
         if (m_buildingModel) {
@@ -142,6 +141,7 @@ ImagingDialog::ImagingDialog(const QString &sample, QWidget *parent)
             status(message);
         } else {
             m_result = std::move(work.result);
+            m_lastSavedResults["reconstruction"] = QFileInfo(m_result.directory).absoluteFilePath();
             m_haveResult = true;
             refreshResult();
             m_tabs->setCurrentIndex(3);
@@ -288,15 +288,18 @@ void ImagingDialog::buildUi() {
             l->addWidget(m_workspaceOutput, 1);
         }
         form->addRow(label, row);
-        connect(edit, &QLineEdit::textChanged, this, &ImagingDialog::invalidate);
+        connect(edit, &QLineEdit::textChanged, this, [this, edit, output] {
+            if (output)
+                edit->setProperty("selectedResultParent", false);
+            else
+                invalidate();
+        });
         connect(choose, &QPushButton::clicked, this, [this, edit, key, output] {
             QString path;
             if (output) {
-                auto parent = QFileDialog::getExistingDirectory(this, tr("选择结果的父目录"),
-                                                                QFileInfo(edit->text()).absolutePath());
-                if (!parent.isEmpty())
-                    path = QDir(parent).filePath(
-                        "imaging_" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz"));
+                const QFileInfo current(edit->text());
+                path = SavePaths::manualDirectory(this, tr("选择结果的父目录"),
+                                                  current.isDir() ? current.absoluteFilePath() : current.absolutePath());
             } else {
                 const auto title = key == "spatial_calibration.verification_nxs"
                                        ? tr("选择目标能区的独立薄膜扫描")
@@ -305,8 +308,11 @@ void ImagingDialog::buildUi() {
                                                    QFileInfo(edit->text()).absolutePath(),
                                                    "NeXus / HDF5 (*.nxs *.h5 *.hdf5)");
             }
-            if (!path.isEmpty())
+            if (!path.isEmpty()) {
                 edit->setText(path);
+                if (output)
+                    edit->setProperty("selectedResultParent", true);
+            }
         });
     };
     auto output = new QGroupBox(tr("结果与诊断"));
@@ -752,7 +758,7 @@ void ImagingDialog::buildUi() {
     connect(m_exportButton, &QPushButton::clicked, this, [this] {
         try {
             auto config = configuration();
-            auto path = WorkspacePaths::saveFile(this, Workflow::Imaging, Kind::Config,
+            auto path = SavePaths::saveConfigDialog(this, Workflow::Imaging,
                                                  fieldValue(config, "input.sample_nxs").toString(),
                                                  tr("保存成像配置"), "imaging.config.json", "JSON (*.json)");
             if (!path.isEmpty()) {
@@ -766,9 +772,8 @@ void ImagingDialog::buildUi() {
     connect(load, &QPushButton::clicked, this, [this] {
         if (m_busy)
             return;
-        auto directory = QFileDialog::getExistingDirectory(
-            this, tr("选择包含 reconstruction.h5 的结果目录"),
-            WorkspacePaths::directory(Workflow::Imaging, Kind::Result));
+        const auto directory = SavePaths::openResultDirectory(this, Workflow::Imaging, tr("选择成像结果目录"),
+                                                               m_lastSavedResults.value("reconstruction").toString());
         if (!directory.isEmpty())
             loadResult(directory);
     });
@@ -808,7 +813,9 @@ QJsonObject ImagingDialog::configuration() const {
         }
         put(c, i.key(), value);
     }
-    return Imaging::config(c, QDir::currentPath());
+    auto validated = Imaging::config(c, QDir::currentPath());
+    validated["last_saved_results"] = m_lastSavedResults;
+    return validated;
 }
 void ImagingDialog::applyConfiguration(const QJsonObject &config) {
     if (m_busy)
@@ -840,6 +847,7 @@ bool ImagingDialog::importConfiguration(const QString &path) {
     try {
         auto c = Imaging::loadConfig(path);
         applyConfiguration(c);
+        m_lastSavedResults = ConfigDoc::resultPaths(c, QFileInfo(path).absolutePath());
         status(tr("已载入方案 %1").arg(path));
         return true;
     } catch (const std::exception &e) {
@@ -882,8 +890,16 @@ void ImagingDialog::start(bool validateOnly) {
             ImageUtil::fail(tr("三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。"));
         auto c = configuration();
         ImagingInputUi::withSharedCalibrationCache(c);
-        if (!validateOnly && SavePaths::root().isEmpty())
-            put(c, "runtime.output_dir", ImagingInputUi::read(m_fields["runtime.output_dir"], "runtime.output_dir"));
+        if (!validateOnly && SavePaths::root().isEmpty()) {
+            auto *editor = m_fields["runtime.output_dir"];
+            auto path = ImagingInputUi::read(editor, "runtime.output_dir").toString().trimmed();
+            if (path.isEmpty())
+                path = SavePaths::newResultDirectory(QFileInfo(fieldValue(c, "input.sample_nxs").toString())
+                                                          .absolutePath(), "imaging");
+            else if (editor->property("selectedResultParent").toBool())
+                path = SavePaths::newResultDirectory(path, "imaging");
+            put(c, "runtime.output_dir", path);
+        }
         invalidate();
         m_validateOnly = validateOnly;
         setBusy(true);
@@ -1546,8 +1562,8 @@ void ImagingDialog::saveModelGif() {
     if (!accepted)
         return;
 
-    const auto path = WorkspacePaths::saveFile(
-        this, Workflow::Imaging, Kind::Result, m_result.directory, title, "model-rotation.gif",
+    const auto path = SavePaths::saveResultPath(
+        this, Workflow::Imaging, m_result.directory, title, "model-rotation.gif",
         tr("GIF 动图 (*.gif)"), QDir(m_result.directory).filePath("model-rotation.gif"));
     if (path.isEmpty())
         return;
@@ -1726,6 +1742,7 @@ bool ImagingDialog::loadResult(const QString &directory) {
             }
         }
         m_result = std::move(result);
+        m_lastSavedResults["reconstruction"] = m_result.directory;
         m_haveResult = true;
         m_log->clear();
         refreshResult();

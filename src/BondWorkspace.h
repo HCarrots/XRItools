@@ -79,7 +79,7 @@ class BondWorkspace : public QWidget {
     void status(const QString &, bool error = false);
     QJsonObject configuration() const;
     QJsonObject binConfiguration(QJsonObject) const;
-    QString outputPath();
+    QString outputPath() const;
     QWidget *createCalibrationPage();
     void refreshGeometryControls();
     QString depthAxisLabel() const;
@@ -133,6 +133,7 @@ class BondWorkspace : public QWidget {
     void changeEnergyUnits();
 
     QJsonObject m_base;
+    QJsonObject m_lastSavedResults;
     QMap<QString, QWidget *> m_inputs;
     QStringList m_availableFiles;
     QByteArray m_roiBytes;

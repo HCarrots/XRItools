@@ -354,11 +354,19 @@ bool CrystalRois::restore(const QByteArray &bytes, const QVector<QSize> &sizes, 
     };
     QJsonParseError parse;
     auto doc = QJsonDocument::fromJson(bytes, &parse);
-    auto obj = doc.object();
-    const auto version = obj.value("version").toInt();
-    if (parse.error != QJsonParseError::NoError || obj.value("schema") != ConfigDoc::schema(ConfigDoc::Type::RoiPlan) ||
-        (version != 1 && version != 2))
+    const auto object = doc.object();
+    const auto version = object.value("version").toInt();
+    QJsonObject obj;
+    try {
+        if (parse.error != QJsonParseError::NoError || !doc.isObject())
+            return fail(QCoreApplication::translate("CrystalRoi", "不是支持的 XRI ROI 方案。"));
+        auto plan = ConfigDoc::decode(object);
+        if (plan.type != ConfigDoc::Type::RoiPlan)
+            return fail(QCoreApplication::translate("CrystalRoi", "不是支持的 XRI ROI 方案。"));
+        obj = std::move(plan.payload);
+    } catch (const std::exception &) {
         return fail(QCoreApplication::translate("CrystalRoi", "不是支持的 XRI ROI 方案。"));
+    }
     QJsonArray geometry;
     for (const auto &s : sizes)
         geometry.append(QJsonArray{s.width(), s.height()});

@@ -45,6 +45,7 @@ class SpectrumProcessingPage : public QWidget {
         m_exportStem = stem;
         m_exportIdentity = identity;
     }
+    void setLastSavedResults(const QJsonObject &results) { m_lastSavedResults = results; }
     bool prepareAnalysisInput(bool allowSplice = true);
     bool ensureAnalysis();
     QWidget *analysisPage() const {
@@ -124,6 +125,7 @@ class SpectrumProcessingPage : public QWidget {
     ProcessedSpectrum m_current, m_wide, m_stitched, m_analysisInput;
     QString m_wideFile, m_exportStem;
     QJsonObject m_exportIdentity;
+    QJsonObject m_lastSavedResults;
     std::optional<QStringList> m_configuredBatchTargets;
     QStringList m_availableFiles;
     std::function<std::optional<WideScanCalibration>()> m_getWideCalibration;

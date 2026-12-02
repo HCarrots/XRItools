@@ -343,8 +343,8 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     m_chooseOutput = new QPushButton(tr("浏览…"));
     saveTools->addWidget(m_chooseOutput);
     connect(m_chooseOutput, &QPushButton::clicked, this, [this] {
-        auto path = QFileDialog::getSaveFileName(this, tr("选择 HDF5 保存位置"), m_output->text(), volumes, nullptr,
-                                                QFileDialog::DontConfirmOverwrite);
+        const auto path = SavePaths::manualFile(this, tr("选择 HDF5 保存位置"), volumes, m_output->text(), "h5",
+                                                SavePaths::Existing::Reject);
         if (!path.isEmpty())
             m_output->setText(QFileInfo(path).suffix().isEmpty() ? path + ".h5" : path);
     });
@@ -631,15 +631,17 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
             importConfiguration(path);
     });
     connect(saveConfig, &QPushButton::clicked, this, [this] {
-        const auto path = WorkspacePaths::saveFile(this, Workflow::Ixs, Kind::Config, m_sample->text(),
+        const auto path = SavePaths::saveConfigDialog(this, Workflow::Ixs, m_sample->text(),
                                                    tr("保存当前配置"), "ixs.config.json", "JSON (*.json)",
                                                    "bond.config.json");
         if (!path.isEmpty())
             saveConfiguration(path);
     });
     connect(reopen, &QPushButton::clicked, this, [this] {
+        const auto last = m_lastSavedResults.value("volume").toString();
         auto path = QFileDialog::getOpenFileName(this, tr("选择 XRI 四维体素结果"),
-                                                 WorkspacePaths::directory(Workflow::Ixs, Kind::Result), volumes);
+                                                 last.isEmpty() ? SavePaths::directory(Workflow::Ixs, Kind::Result)
+                                                                : last, volumes);
         if (!path.isEmpty())
             openVolume(path);
     });
@@ -746,6 +748,10 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         }
         if (result.direct || result.volume || result.savedVolume) {
             m_volumePendingSave = result.direct && result.resultPath.isEmpty();
+            if (!result.resultPath.isEmpty())
+                m_lastSavedResults["volume"] = QFileInfo(result.resultPath).absoluteFilePath();
+            if (result.savedVolume)
+                m_output->setText(result.resultPath);
             m_volumeFileStatus->setText(m_volumePendingSave ? tr("逐晶体分箱已完成，尚未保存。")
                                                             : tr("结果文件：%1").arg(QDir::toNativeSeparators(result.resultPath)));
         }
@@ -1310,9 +1316,12 @@ bool BondWorkspace::importConfiguration(const QString &path) {
         return false;
     try {
         QString output;
-        applyConfiguration(Imaging::loadConfig(path, &output));
-        if (!output.isEmpty())
-            m_output->setText(output);
+        const auto config = Imaging::loadConfig(path, &output);
+        applyConfiguration(config);
+        m_lastSavedResults = ConfigDoc::resultPaths(config, QFileInfo(path).absolutePath());
+        // TODO(v0.7): remove the pre-v1 manual output field fallback after old IXS configurations are migrated.
+        if (!m_lastSavedResults.contains("volume") && QFileInfo(output).isFile())
+            m_lastSavedResults["volume"] = output;
         status(tr("已载入方案，请核对文件和曝光。"));
         return true;
     } catch (const std::exception &error) {
@@ -1339,8 +1348,7 @@ bool BondWorkspace::saveConfiguration(const QString &path) {
             roi["excluded_ids"] = excluded;
             config["roi"] = roi;
         }
-        if (WorkspacePaths::root().isEmpty() && !m_output->text().trimmed().isEmpty())
-            config["bond_output_file"] = QFileInfo(m_output->text().trimmed()).absoluteFilePath();
+        config["last_saved_results"] = m_lastSavedResults;
         ConfigDoc::save(path, ConfigDoc::Type::IxsConfig, config);
         status(tr("配置已保存到 %1").arg(path));
         return true;
@@ -1524,26 +1532,19 @@ void BondWorkspace::calibrate() {
     }
 }
 
-QString BondWorkspace::outputPath() {
+QString BondWorkspace::outputPath() const {
     const auto input = m_volume.diagnostics.value("config").toObject().value("input").toObject();
-    const auto automatic = WorkspacePaths::newPath(Workflow::Ixs, Kind::Result,
-                                                   input.value("sample_nxs").toString(), "voxels.h5");
+    const auto source = QFileInfo(input.value("sample_nxs").toString()).completeBaseName();
+    const auto automatic = SavePaths::uniqueFile(Workflow::Ixs, Kind::Result, source, "voxels", "h5");
     if (!automatic.isEmpty())
-        return automatic;
+        return QDir(SavePaths::root()).filePath(automatic);
     auto path = m_output->text().trimmed();
-    if (path.isEmpty() || QFileInfo::exists(path)) {
-        const auto suggested = QFileInfo(m_sample->text()).completeBaseName() + "_bond.h5";
-        path = QFileDialog::getSaveFileName(this, tr("保存四维结果"),
-                                            QFileInfo(path).dir().filePath(suggested), volumes, nullptr,
-                                            QFileDialog::DontConfirmOverwrite);
-        if (path.isEmpty())
-            return {};
-    }
+    if (path.isEmpty())
+        return {};
     if (QFileInfo(path).suffix().isEmpty())
         path += ".h5";
-    if (QFileInfo::exists(path) || !QDir().mkpath(QFileInfo(path).absolutePath()))
+    if (QFileInfo::exists(path))
         ImageUtil::fail(tr("无法写入结果，请选择尚未使用的文件名。"));
-    m_output->setText(path);
     return path;
 }
 
@@ -1592,7 +1593,12 @@ void BondWorkspace::saveResult() {
     if (isBusy() || !m_volumePendingSave || !m_direct)
         return;
     try {
-        const auto path = outputPath();
+        auto path = outputPath();
+        if (path.isEmpty()) {
+            const QFileInfo sample(m_sample->text());
+            path = SavePaths::saveResultPath(this, Workflow::Ixs, m_sample->text(), tr("保存四维结果"), "bond.h5",
+                                            volumes, sample.dir().filePath(sample.completeBaseName() + "_bond.h5"));
+        }
         if (path.isEmpty())
             return;
         launch(tr("正在写入 HDF5 结果…"), [this, path] {
@@ -1626,16 +1632,12 @@ void BondWorkspace::openVolume(const QString &path) {
         return;
     launch(tr("正在打开四维体素结果…"), [this, path] {
         Work out;
-        const bool direct = [&] {
-            const ImagingH5 file(path);
-            return file.contains("/entry/bond/direct");
-        }();
-        if (!direct) {
+        if (auto direct = BondImaging::tryLoadV2(path, m_stop)) {
+            out.direct = std::make_shared<DirectVolume>(std::move(*direct));
+            out.message = tr("已载入四维结果。");
+        } else {
             out.volume = BondImaging::loadLegacyV1(path);
             out.message = tr("旧格式（联合反演）");
-        } else {
-            out.direct = std::make_shared<DirectVolume>(BondImaging::loadV2(path, m_stop));
-            out.message = tr("已载入四维结果。");
         }
         ImageUtil::cancel(m_stop);
         out.resultPath = path;

@@ -287,7 +287,7 @@ void MainWindow::buildUi() {
     describeRoot();
     connect(fileMenu, &QMenu::aboutToShow, this, describeRoot);
     connect(selectWorkspace, &QAction::triggered, this, [this, describeRoot] {
-        const auto path = QFileDialog::getExistingDirectory(this, tr("指定工作区"), WorkspacePaths::root());
+        const auto path = SavePaths::manualDirectory(this, tr("指定工作区"), WorkspacePaths::root());
         if (path.isEmpty())
             return;
         try {
@@ -312,11 +312,12 @@ void MainWindow::buildUi() {
     m_exportAction = fileMenu->addAction(WorkflowUi::icon("download"), tr("导出副本…"));
     m_exportAction->setObjectName("ExportHdfFile");
     connect(m_exportAction, &QAction::triggered, this, [this] {
-        auto path = QFileDialog::getSaveFileName(this, tr("导出完整 HDF5 / NeXus 文件副本"),
-                                                 QFileInfo(m_file).absolutePath() + "/" +
-                                                     QFileInfo(m_file).completeBaseName() + "_copy." +
-                                                     QFileInfo(m_file).suffix(),
-                                                 "HDF5 / NeXus (*.nxs *.h5 *.hdf5);;All files (*)");
+        const QFileInfo file(m_file);
+        const auto path = SavePaths::manualFile(this, tr("导出完整 HDF5 / NeXus 文件副本"),
+                                                "HDF5 / NeXus (*.nxs *.h5 *.hdf5);;All files (*)",
+                                                file.absoluteDir().filePath(file.completeBaseName() + "_copy." +
+                                                                            file.suffix()),
+                                                file.suffix(), SavePaths::Existing::Reject);
         if (!path.isEmpty())
             exportFile(path);
     });
@@ -633,13 +634,10 @@ void MainWindow::setWorkspaceRoot(const QString &path) {
 void MainWindow::saveWorkspace() {
     const auto root = WorkspacePaths::root();
     const auto initial = QFileInfo(root).isDir() ? root : StateStore::lastDirectory(StateStore::Directory::Data);
-    QFileDialog picker(this, tr("保存工作区"), QDir(initial).filePath("XRI.workspace.json"),
-                       tr("XRI 工作区 (*.workspace.json *.json)"));
-    picker.setAcceptMode(QFileDialog::AcceptSave);
-    picker.setDefaultSuffix("json");
-    if (picker.exec() != QDialog::Accepted)
+    const auto path = SavePaths::manualFile(this, tr("保存工作区"), tr("XRI 工作区 (*.workspace.json *.json)"),
+                                            QDir(initial).filePath("XRI.workspace.json"), "json");
+    if (path.isEmpty())
         return;
-    const auto path = picker.selectedFiles().constFirst();
     if (QFileInfo(path).suffix().compare("json", Qt::CaseInsensitive) != 0) {
         showAlert(this, QMessageBox::Critical, tr("请选择扩展名为 .json 的文件名。"));
         return;
@@ -655,16 +653,18 @@ void MainWindow::saveWorkspace() {
         const auto relative = base.relativeFilePath(file);
         return relative == ".." || relative.startsWith("../") ? file : relative;
     };
-    rememberFile();
     QJsonArray files;
     for (const auto &file : openedFiles()) {
         QJsonObject entry{{"path", storedPath(file)}};
-        if (const auto view = m_fileViews.constFind(file); view != m_fileViews.cend()) {
+        auto view = file == m_file ? currentView() : FileView{};
+        if (view.path.isEmpty())
+            view = m_fileViews.value(file);
+        if (!view.path.isEmpty()) {
             QJsonArray indices;
-            for (auto index : view->indices)
+            for (auto index : view.indices)
                 indices.append(qint64(index));
-            entry.insert("view", QJsonObject{{"dataset", view->path}, {"xAxis", view->x}, {"yAxis", view->y},
-                                            {"indices", indices}, {"tab", view->tab}});
+            entry.insert("view", QJsonObject{{"dataset", view.path}, {"xAxis", view.x}, {"yAxis", view.y},
+                                            {"indices", indices}, {"tab", view.tab}});
         }
         files.append(entry);
     }
@@ -889,7 +889,7 @@ void MainWindow::importDatabaseFiles() {
 }
 
 QStringList MainWindow::chooseDatabaseFiles(QWidget *parent) {
-    const auto root = QFileDialog::getExistingDirectory(
+    const auto root = SavePaths::manualDirectory(
         parent, tr("选择数据库目录"),
         StateStore::lastDirectory(StateStore::Directory::Database,
                                   StateStore::lastDirectory(StateStore::Directory::Data)));
@@ -1194,8 +1194,8 @@ void MainWindow::convertTextRois() {
     try {
         QStringList notes;
         const auto bytes = CrystalRois::convertTextFiles(files, sizes, &notes);
-        const auto path = WorkspacePaths::saveFile(
-            this, WorkspacePaths::Workflow::Roi, WorkspacePaths::Kind::Config, first.fileName(), title,
+        const auto path = SavePaths::saveConfigDialog(
+            this, SavePaths::Workflow::Roi, first.fileName(), title,
             "converted.roi.json", "XRI ROI (*.roi.json)", first.absoluteDir().filePath("converted.roi.json"));
         if (path.isEmpty())
             return;
@@ -1258,7 +1258,7 @@ void MainWindow::exportTextRois() {
             const auto legacy = workspace.isEmpty() ? QString{} : QDir(workspace).filePath("ROI/old_ROI");
             initialDirectory = QFileInfo(legacy).isDir() ? legacy : source.absolutePath();
         }
-        const auto parent = QFileDialog::getExistingDirectory(this, tr("选择旧版 ROI 的输出目录"), initialDirectory);
+        const auto parent = SavePaths::manualDirectory(this, tr("选择旧版 ROI 的输出目录"), initialDirectory);
         if (parent.isEmpty())
             return;
 
@@ -1466,9 +1466,15 @@ QTreeWidgetItem *MainWindow::fileRoot(const QString &file) const {
     return nullptr;
 }
 void MainWindow::rememberFile() {
-    if (!m_file.isEmpty() && !m_node.path.isEmpty() && !m_node.group)
-        m_fileViews[m_file] = {m_node.path, m_indices, m_xAxis->currentData().toInt(),
-                               m_yAxis->currentData().toInt(), m_tabs->currentIndex()};
+    const auto view = currentView();
+    if (!view.path.isEmpty())
+        m_fileViews[m_file] = view;
+}
+MainWindow::FileView MainWindow::currentView() const {
+    if (m_file.isEmpty() || m_node.path.isEmpty() || m_node.group)
+        return {};
+    return {m_node.path, m_indices, m_xAxis->currentData().toInt(), m_yAxis->currentData().toInt(),
+            m_tabs->currentIndex()};
 }
 void MainWindow::syncFiles() {
     const auto files = openedFiles();

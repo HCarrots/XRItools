@@ -2895,8 +2895,8 @@ Settings (outer to inner): %4</translation>
             <translation>Configuration saved: %1</translation>
         </message>
         <message>
-            <source>选择包含 reconstruction.h5 的结果目录</source>
-            <translation>Choose a result directory containing reconstruction.h5</translation>
+            <source>选择成像结果目录</source>
+            <translation>Choose Imaging Result Directory</translation>
         </message>
         <message>
             <source>正在校验输入…</source>
@@ -3063,6 +3063,11 @@ Settings (outer to inner): %4</translation>
             <source>HDF5 晶体标签过长。</source>
             <translation>An HDF5 crystal label is too long.</translation>
         </message>
+    </context>
+    <context>
+        <name>SavePaths</name>
+        <message><source>输出已存在或路径无效，请选择新路径。&#10;%1</source><translation>The output already exists or the path is invalid. Choose a new path.&#10;%1</translation></message>
+        <message><source>输出已存在，请选择新路径。</source><translation>The output already exists. Choose a new path.</translation></message>
     </context>
     <context>
         <name>Isosurface</name>
@@ -5332,6 +5337,7 @@ Incomplete output directory: </translation>
             <source>保存谱学结果…</source>
             <translation>Save Spectroscopy Results…</translation>
         </message>
+        <message><source>各晶体另存文本</source><translation>Export Individual Crystal Text Files</translation></message>
         <message>
             <source>取消计算</source>
             <translation>Cancel Processing</translation>
@@ -5473,8 +5479,8 @@ Incomplete output directory: </translation>
             <translation>Choose the parent directory for spectroscopy results</translation>
         </message>
         <message>
-            <source>已保存谱学 HDF5、总谱、模组谱、单晶体谱、ROI、掩膜和完整参数：%1</source>
-            <translation>Saved spectroscopy HDF5, total, module and per-crystal spectra, ROIs, masks, and all settings: %1</translation>
+            <source>已保存谱学结果：%1</source>
+            <translation>Saved spectroscopy results: %1</translation>
         </message>
         <message>
             <source>能量轴须严格单调。</source>

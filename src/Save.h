@@ -40,7 +40,10 @@ QString saveConfigDialog(QWidget *, Workflow, const QString &source, const QStri
                          const QString &filter, const QString &suggestion = {});
 QString saveResultPath(QWidget *, Workflow, const QString &source, const QString &title,
                        const QString &name, const QString &filter, const QString &suggestion = {});
-QString openResultDirectory(QWidget *, Workflow, const QString &title);
+QString saveResultDirectory(QWidget *, Workflow, const QString &stem, const QString &title,
+                            const QString &parentSuggestion);
+QString newResultDirectory(const QString &parent, const QString &stem);
+QString openResultDirectory(QWidget *, Workflow, const QString &title, const QString &last = {});
 } // namespace SavePaths
 
 namespace FileCommit {
@@ -85,6 +88,7 @@ QJsonObject envelope(Type, QJsonObject payload);
 Document load(const QString &path);
 Document decode(QJsonObject);
 void save(const QString &path, Type, const QJsonObject &);
+QJsonObject resultPaths(const QJsonObject &, const QString &baseDirectory);
 } // namespace ConfigDoc
 
 namespace RunDirectory {

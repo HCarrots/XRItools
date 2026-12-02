@@ -48,10 +48,12 @@ const Setting &setting(StateStore::Directory directory) {
 }
 QVariant readSetting(QSettings &store, const Setting &entry, const QVariant &fallback) {
     auto current = store.value(entry.key);
-    if (!current.isValid() && entry.legacy && store.contains(entry.legacy)) {
-        current = store.value(entry.legacy);
+    if (entry.legacy && store.contains(entry.legacy)) {
+        if (!current.isValid())
+            current = store.value(entry.legacy);
         if (current.convert(QMetaType(entry.type))) {
-            store.setValue(entry.key, current);
+            if (!store.contains(entry.key))
+                store.setValue(entry.key, current);
             store.sync();
             if (store.status() == QSettings::NoError)
                 store.remove(entry.legacy);
@@ -100,6 +102,14 @@ void requireNew(const QString &path) {
         fail(QCoreApplication::translate("SavePaths", "输出已存在或路径无效，请选择新路径。\n%1").arg(path));
 }
 QString uuid() { return QUuid::createUuid().toString(QUuid::Id128); }
+QString uniqueName(const QDir &folder, const QString &base, const QString &suffix) {
+    const auto time = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz");
+    QString name;
+    do {
+        name = base + '_' + time + '_' + uuid() + suffix;
+    } while (exists(folder.filePath(name)));
+    return name;
+}
 QString allocated(SavePaths::Workflow workflow, SavePaths::Kind kind, const QString &source, const QString &base,
                   const QString &suffix) {
     const auto workspace = SavePaths::root();
@@ -110,12 +120,7 @@ QString allocated(SavePaths::Workflow workflow, SavePaths::Kind kind, const QStr
     const auto folder = workspaceSubdirectory(workflow, kind);
     const auto stem = SavePaths::token(source, 52);
     const auto prefix = stem.isEmpty() ? QString{} : stem + '_';
-    const auto time = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz");
-    QString relative;
-    do {
-        relative = folder + '/' + prefix + base + '_' + time + '_' + uuid() + suffix;
-    } while (exists(QDir(workspace).filePath(relative)));
-    return relative;
+    return folder + '/' + uniqueName(QDir(QDir(workspace).filePath(folder)), prefix + base, suffix);
 }
 QString savedPath(QWidget *parent, SavePaths::Workflow workflow, SavePaths::Kind kind, const QString &source,
                   const QString &title, const QString &name, const QString &filter, const QString &suggestion) {
@@ -136,6 +141,8 @@ QString savedPath(QWidget *parent, SavePaths::Workflow workflow, SavePaths::Kind
 }
 
 using ConfigDoc::Type;
+// Version 1 contains rectangular ROIs. Version 2 additionally admits pixel mask rows.
+void migrateRectangularRois(QJsonObject &, int) {}
 void migrateSpectroscopy(QJsonObject &payload, int inputVersion) {
     if (inputVersion == 1) {
         auto group = payload;
@@ -166,7 +173,7 @@ constexpr Schema schemas[]{
     {"xri.spectroscopy.config", 4, migrateSpectroscopy},
     {"xri.workspace.session", 1, nullptr},
     {"xri.run", 1, nullptr},
-    {"xri-crystal-roi", 2, nullptr},
+    {"xri-crystal-roi", 2, migrateRectangularRois},
     {"xri.roi.maskrcnn.result.v1", 1, nullptr},
     {"xri.hdf5", 1, nullptr},
     {"XRI.calibration.v1", 1, nullptr},
@@ -334,8 +341,20 @@ QString SavePaths::saveResultPath(QWidget *parent, Workflow workflow, const QStr
                                   const QString &name, const QString &filter, const QString &suggestion) {
     return savedPath(parent, workflow, Kind::Result, source, title, name, filter, suggestion);
 }
-QString SavePaths::openResultDirectory(QWidget *parent, Workflow workflow, const QString &title) {
-    return manualDirectory(parent, title, directory(workflow, Kind::Result));
+QString SavePaths::newResultDirectory(const QString &parent, const QString &stem) {
+    const QDir folder(parent);
+    return folder.absoluteFilePath(uniqueName(folder, stem, {}));
+}
+QString SavePaths::saveResultDirectory(QWidget *parent, Workflow workflow, const QString &stem,
+                                       const QString &title, const QString &parentSuggestion) {
+    const auto relative = uniqueDirectory(workflow, Kind::Result, {}, stem);
+    if (!relative.isEmpty())
+        return QDir(root()).filePath(relative);
+    const auto chosen = manualDirectory(parent, title, parentSuggestion);
+    return chosen.isEmpty() ? QString{} : newResultDirectory(chosen, stem);
+}
+QString SavePaths::openResultDirectory(QWidget *parent, Workflow workflow, const QString &title, const QString &last) {
+    return manualDirectory(parent, title, QFileInfo(last).isDir() ? last : directory(workflow, Kind::Result));
 }
 
 struct FileCommit::ScratchDirectory::Storage {
@@ -476,6 +495,17 @@ ConfigDoc::Document ConfigDoc::decode(QJsonObject payload) {
 }
 void ConfigDoc::save(const QString &path, Type type, const QJsonObject &payload) {
     FileCommit::writeBytes(path, QJsonDocument(envelope(type, payload)).toJson());
+}
+QJsonObject ConfigDoc::resultPaths(const QJsonObject &payload, const QString &baseDirectory) {
+    const auto records = payload["last_saved_results"].toObject();
+    const QDir base(baseDirectory);
+    QJsonObject absolute;
+    for (auto it = records.constBegin(); it != records.constEnd(); ++it) {
+        const auto path = it.value().toString().trimmed();
+        if (!path.isEmpty())
+            absolute[it.key()] = QDir::cleanPath(base.absoluteFilePath(path));
+    }
+    return absolute;
 }
 
 QString RunDirectory::manifestName() { return QStringLiteral("run.json"); }

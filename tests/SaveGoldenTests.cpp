@@ -321,6 +321,10 @@ void checkPrimitives(const QTemporaryDir &scratch) {
     const auto fallback = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     for (int i = 0; i < names.size(); ++i)
         require(SavePaths::derivedRoot(Derived(i)) == QDir(fallback).filePath(names[i]), "derived_roots: local data");
+    const std::atomic_bool stop{false};
+    const auto withoutWorkspace = Imaging::run(oldConfig, stop);
+    require(QFileInfo(withoutWorkspace.directory).absolutePath() == root.filePath("source"),
+            "config_no_output_dir: runs with no workspace can save beside the sample");
     SavePaths::setRoot(root.path());
     for (int i = 0; i < names.size(); ++i)
         require(SavePaths::derivedRoot(Derived(i)) == root.filePath(names[i]), "derived_roots: workspace");
@@ -329,7 +333,6 @@ void checkPrimitives(const QTemporaryDir &scratch) {
     };
     const auto allocated = next();
     require(QDir::isRelativePath(allocated) && allocated != next(), "unique paths without depending on the clock");
-    const std::atomic_bool stop{false};
     const auto firstRun = Imaging::run(oldConfig, stop);
     const auto secondRun = Imaging::run(oldConfig, stop);
     require(firstRun.directory != secondRun.directory &&

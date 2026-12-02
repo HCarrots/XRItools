@@ -189,6 +189,7 @@ class SpectroscopyDialog : public QDialog {
     QComboBox *m_angleSource = nullptr;
     QMap<QString, QDoubleSpinBox *> m_angles;
     QVector<QCheckBox *> m_modules;
+    QCheckBox *m_saveIndividualSpectra = nullptr;
     QDoubleSpinBox *m_diameter = nullptr, *m_distance = nullptr, *m_pitch = nullptr, *m_qMin = nullptr,
                    *m_qMax = nullptr, *m_step = nullptr;
     QLabel *m_status = nullptr, *m_roiStatus = nullptr;

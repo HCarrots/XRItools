@@ -79,6 +79,7 @@ class ImagingDialog : public QDialog {
     void refreshTrajectory();
     void exclusions(bool exclude);
     QJsonObject m_base;
+    QJsonObject m_lastSavedResults;
     QStringList m_availableFiles;
     QPair<QString, QString> m_pendingRoi;
     QByteArray m_roiBytes;

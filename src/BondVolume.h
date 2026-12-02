@@ -125,6 +125,7 @@ DirectVolume run(const QJsonObject &, const std::atomic_bool &, Imaging::Progres
 void saveV2(const QString &, const DirectVolume &, const std::atomic_bool &);
 DirectVolume loadV2(const QString &);
 DirectVolume loadV2(const QString &, const std::atomic_bool &);
+std::optional<DirectVolume> tryLoadV2(const QString &, const std::atomic_bool &);
 BondVolume loadLegacyV1(const QString &);
 BondReferenceSlice fitReferenceSlice(const BondVolume &, int z, double analyzerKev,
                                      const BondReferenceSpectrum &matrix, const BondReferenceSpectrum &target,

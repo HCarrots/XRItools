@@ -416,7 +416,7 @@ void RoiDetectionDialog::completed(int code, QProcess::ExitStatus status) {
 void RoiDetectionDialog::exportResult() {
     if (m_result.isEmpty())
         return;
-    const auto path = WorkspacePaths::saveFile(this, Workflow::Roi, Kind::Result, m_source,
+    const auto path = SavePaths::saveResultPath(this, Workflow::Roi, m_source,
                                                tr("导出掩膜与参数"), "spot-rois.json", tr("JSON (*.json)"));
     if (path.isEmpty())
         return;
@@ -788,8 +788,8 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
                         owners.insert(p, roi.label);
                     }
                 }
-                const auto path = WorkspacePaths::saveFile(
-                    review, Workflow::Roi, Kind::Config, source, tr("保存ROI 方案"), "matched-spots.roi.json",
+                const auto path = SavePaths::saveConfigDialog(
+                    review, Workflow::Roi, source, tr("保存ROI 方案"), "matched-spots.roi.json",
                     tr("XRI ROI (*.roi.json)"),
                     QFileInfo(source).absoluteDir().filePath("matched-spots.roi.json"));
                 if (path.isEmpty())

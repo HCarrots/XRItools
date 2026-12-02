@@ -288,7 +288,7 @@ void SpectroscopyDialog::buildUi() {
     });
     connect(m_saveConfig, &QPushButton::clicked, this, [this] {
         const auto name = sampleStem() + "_spectroscopy_groups.config.json";
-        const auto path = WorkspacePaths::saveFile(this, Workflow::Spectroscopy, Kind::Config, {},
+        const auto path = SavePaths::saveConfigDialog(this, Workflow::Spectroscopy, {},
                                                    tr("保存谱学配置"), name, "JSON (*.json)");
         if (!path.isEmpty())
             saveConfiguration(path);
@@ -700,7 +700,7 @@ void SpectroscopyDialog::buildUi() {
             message(tr("请先计算掩膜。"), true);
             return;
         }
-        const auto name = WorkspacePaths::saveFile(this, Workflow::Spectroscopy, Kind::Result, m_elasticFile->text(),
+        const auto name = SavePaths::saveConfigDialog(this, Workflow::Spectroscopy, m_elasticFile->text(),
                                                    tr("保存调整后 ROI"), "adjusted.roi.json", "XRI ROI (*.json)");
         if (name.isEmpty())
             return;
@@ -941,6 +941,8 @@ void SpectroscopyDialog::buildUi() {
     m_combineButton->setObjectName("CombineSpectrum");
     m_saveButton = WorkflowUi::button("save", tr("保存谱学结果…"));
     m_saveButton->setObjectName("SaveSpectrum");
+    m_saveIndividualSpectra = new QCheckBox(tr("各晶体另存文本"));
+    m_saveIndividualSpectra->setObjectName("SaveIndividualCrystalSpectra");
     m_cancelButton = WorkflowUi::button("square", tr("取消计算"), UiTheme::Tone::Stop);
     m_cancelButton->setObjectName("CancelSpectrumCalculation");
     m_previousButton = WorkflowUi::button("chevron-left", tr("上一步"));
@@ -960,6 +962,7 @@ void SpectroscopyDialog::buildUi() {
     actions->addWidget(m_progress);
     actions->addWidget(m_extractButton);
     actions->addWidget(m_combineButton);
+    actions->addWidget(m_saveIndividualSpectra);
     actions->addWidget(m_saveButton);
     actions->addWidget(m_fitElasticButton);
     actions->addWidget(m_resetMaskButton);
@@ -1009,8 +1012,10 @@ void SpectroscopyDialog::buildUi() {
         refreshActions();
     });
     connect(m_processing, &SpectrumProcessingPage::resultSaved, this, [this](const QString &format, const QString &path) {
-        if (m_activeEdge >= 0)
+        if (m_activeEdge >= 0) {
             m_edgeGroups[m_activeEdge].lastSaved[format] = QFileInfo(path).absoluteFilePath();
+            m_processing->setLastSavedResults(m_edgeGroups[m_activeEdge].lastSaved);
+        }
     });
     connect(m_nextButton, &QPushButton::clicked, this, [this] {
         advanceToPage(m_tabs->currentIndex() + 1);
@@ -1181,7 +1186,8 @@ QMap<QString, QWidget *> SpectroscopyDialog::configurationFields() const {
                    {"module_pitch_degrees", m_pitch},
                    {"q_min", m_qMin},
                    {"q_max", m_qMax},
-                   {"energy_step_ev", m_step}});
+                   {"energy_step_ev", m_step},
+                   {"save_individual_crystal_text", m_saveIndividualSpectra}});
     for (auto it = m_angles.cbegin(); it != m_angles.cend(); ++it)
         fields.insert("angle_" + it.key(), it.value());
     for (auto module : m_modules)
@@ -1528,10 +1534,7 @@ bool SpectroscopyDialog::importConfiguration(const QString &path) {
             for (const auto candidate : {EdgeStatus::Combined, EdgeStatus::Partial, EdgeStatus::Completed})
                 if (status == edgeStatusKey(candidate))
                     group.status = candidate;
-            const auto outputs = snapshot.value("last_saved_results").toObject();
-            for (auto it = outputs.constBegin(); it != outputs.constEnd(); ++it)
-                if (it.value().isString())
-                    group.lastSaved[it.key()] = absolutePath(base, it.value().toString());
+            group.lastSaved = ConfigDoc::resultPaths(snapshot, base.absolutePath());
             if (id == selected)
                 active = groups.size();
             groups.append(std::move(group));
@@ -1893,6 +1896,7 @@ QJsonObject SpectroscopyDialog::edgeIdentity() const {
 
 void SpectroscopyDialog::refreshExportIdentity() {
     m_processing->setExportIdentity(resultStem(), edgeIdentity());
+    m_processing->setLastSavedResults(m_activeEdge >= 0 ? m_edgeGroups[m_activeEdge].lastSaved : QJsonObject{});
 }
 
 int SpectroscopyDialog::firstManualPage() const {
@@ -2610,25 +2614,25 @@ void SpectroscopyDialog::refreshResultCurve() {
 void SpectroscopyDialog::save() {
     if (!m_haveResult || isBusy() || m_activeEdge < 0)
         return;
+    const auto previous = m_edgeGroups[m_activeEdge].lastSaved.value("raw").toString();
     QString directory;
-    const auto name = resultStem() + "_raw";
     try {
-        directory = WorkspacePaths::newPath(Workflow::Spectroscopy, Kind::Result, {}, name);
+        directory = SavePaths::saveResultDirectory(this, Workflow::Spectroscopy, resultStem() + "_raw",
+                                                  tr("选择谱学结果的父目录"),
+                                                  QFileInfo(previous.isEmpty() ? m_elasticFile->text() : previous)
+                                                      .absolutePath());
     } catch (const std::exception &error) {
         message(QString::fromUtf8(error.what()), true);
         return;
     }
-    if (directory.isEmpty()) {
-        const auto parent = QFileDialog::getExistingDirectory(this, tr("选择谱学结果的父目录"),
-                                                               QFileInfo(m_elasticFile->text()).absolutePath());
-        if (parent.isEmpty())
-            return;
-        directory = QDir(parent).filePath(name + '_' + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz"));
-    }
+    if (directory.isEmpty())
+        return;
     QString error;
-    if (Spectroscopy::saveResult(directory, m_resultSettings, m_calibration, m_scans, m_result, &error, edgeIdentity())) {
+    auto exportSettings = m_resultSettings;
+    exportSettings.saveIndividualCrystals = m_saveIndividualSpectra->isChecked();
+    if (Spectroscopy::saveResult(directory, exportSettings, m_calibration, m_scans, m_result, &error, edgeIdentity())) {
         m_edgeGroups[m_activeEdge].lastSaved["raw"] = QFileInfo(directory).absoluteFilePath();
-        message(tr("已保存谱学 HDF5、总谱、模组谱、单晶体谱、ROI、掩膜和完整参数：%1").arg(directory));
+        message(tr("已保存谱学结果：%1").arg(directory));
     } else
         message(error, true);
 }
@@ -2660,6 +2664,8 @@ void SpectroscopyDialog::refreshActions() {
     m_fitElasticButton->setEnabled(!isBusy() && m_activeEdge >= 0 && firstManual >= ElasticPage);
     m_combineButton->setVisible(step == 4);
     m_saveButton->setVisible(step == 4);
+    m_saveIndividualSpectra->setVisible(step == 4);
+    m_saveIndividualSpectra->setEnabled(m_saveButton->isEnabled());
     m_cancelButton->setVisible(m_busy);
     m_nextButton->setDefault(m_nextButton->isVisibleTo(this) && m_nextButton->isEnabled());
 }

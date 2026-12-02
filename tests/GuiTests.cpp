@@ -940,14 +940,34 @@ class GuiTests : public QObject {
         QVERIFY(QFileInfo(spectra.filePath(spectraRuns.first() + "/spectrum_data.txt")).isFile());
 
         window.openImaging(0);
-        imaging->findChild<QPushButton *>("SaveImagingConfig")->click();
-        QCOMPARE(QDir(workspace.filePath("imaging/config")).entryList({"*.config.json"}, QDir::Files).size(), 1);
+        auto *saveImaging = imaging->findChild<QPushButton *>("SaveImagingConfig");
+        saveImaging->click();
+        saveImaging->click();
+        const QDir imagingConfigs(workspace.filePath("imaging/config"));
+        const auto configs = imagingConfigs.entryList({"*.config.json"}, QDir::Files);
+        QCOMPARE(configs.size(), 2);
+        QFile first(imagingConfigs.filePath(configs[0])), second(imagingConfigs.filePath(configs[1]));
+        QVERIFY(first.open(QIODevice::ReadOnly) && second.open(QIODevice::ReadOnly));
+        const auto initialConfig = first.readAll();
+        QCOMPARE(initialConfig, second.readAll());
+        QVERIFY(!QJsonDocument::fromJson(initialConfig).object()["runtime"].toObject().contains("output_dir"));
+        first.close();
+        second.close();
         imaging->start();
         QTRY_VERIFY_WITH_TIMEOUT(!imaging->isBusy(), 15000);
         QVERIFY2(imaging->hasResult(), qPrintable(imaging->statusText()));
         QCOMPARE(QFileInfo(imaging->result().directory).absolutePath(), workspace.filePath("imaging/results"));
         QVERIFY(QFileInfo(QDir(imaging->result().directory).filePath("reconstruction.h5")).isFile());
         QVERIFY(!QFileInfo::exists(temp.filePath("data/output")));
+        window.openImaging(0);
+        saveImaging->click();
+        auto updated = imagingConfigs.entryList({"*.config.json"}, QDir::Files);
+        QCOMPARE(updated.size(), 3);
+        for (const auto &name : configs)
+            updated.removeOne(name);
+        const auto updatedConfig = ConfigDoc::load(imagingConfigs.filePath(updated.first())).payload;
+        QCOMPARE(updatedConfig["last_saved_results"].toObject()["reconstruction"].toString(),
+                 imaging->result().directory);
 
         window.openBondImaging();
         ixs->findChild<QPushButton *>("SaveBondConfig")->click();
@@ -963,6 +983,57 @@ class GuiTests : public QObject {
         const auto files = volumes.entryList({"*.h5"}, QDir::Files);
         QCOMPARE(files.size(), 1);
         QCOMPARE(BondImaging::loadV2(volumes.filePath(files.first())).axes[0].size(), 2);
+        QCOMPARE(ixs->findChild<QLineEdit *>("BondOutput")->text(), volumes.filePath(files.first()));
+    }
+
+    void saveOverwriteConfirmation() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath("existing.json");
+        FileCommit::writeBytes(path, "{}");
+        const bool nonNative = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        const auto restore = qScopeGuard([nonNative] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nonNative); });
+        QWidget window;
+        window.show();
+        const auto ask = [&](SavePaths::Existing policy, QMessageBox::Icon icon) {
+            QPointer<QFileDialog> chooser;
+            QElapsedTimer deadline;
+            deadline.start();
+            QTimer respond;
+            bool correctPrompt = false;
+            connect(&respond, &QTimer::timeout, &window, [&] {
+                auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!modal)
+                    return;
+                if (deadline.hasExpired(5000)) {
+                    modal->reject();
+                } else if (auto *picker = qobject_cast<QFileDialog *>(modal)) {
+                    if (chooser != picker) {
+                        chooser = picker;
+                        QTimer::singleShot(0, picker, [picker] { QMetaObject::invokeMethod(picker, "accept"); });
+                    } else if (correctPrompt) {
+                        picker->reject();
+                    }
+                } else if (auto *prompt = qobject_cast<QMessageBox *>(modal)) {
+                    correctPrompt = prompt->icon() == icon ||
+                                    (policy == SavePaths::Existing::Confirm && prompt->icon() == QMessageBox::Warning);
+                    if (policy == SavePaths::Existing::Confirm) {
+                        correctPrompt &= prompt->button(QMessageBox::Yes) && prompt->button(QMessageBox::No);
+                        prompt->done(QMessageBox::No);
+                    } else {
+                        correctPrompt &= !prompt->button(QMessageBox::Yes);
+                        prompt->accept();
+                    }
+                }
+            });
+            respond.start(20);
+            const auto selected = SavePaths::manualFile(&window, "Save", "JSON (*.json)", path, "json", policy);
+            return correctPrompt && selected.isEmpty();
+        };
+        // Qt uses a question for replacement. Result collisions go straight to an error.
+        QVERIFY(ask(SavePaths::Existing::Confirm, QMessageBox::Question));
+        QVERIFY(ask(SavePaths::Existing::Reject, QMessageBox::Critical));
     }
 
     void bondWorkflow() {

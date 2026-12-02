@@ -231,11 +231,21 @@ DirectVolume BondImaging::loadV2(const QString &path) {
 }
 
 DirectVolume BondImaging::loadV2(const QString &path, const std::atomic_bool &stop) {
+    auto result = tryLoadV2(path, stop);
+    if (!result)
+        fail(message("该文件不是直接分箱的四维结果。"));
+    return std::move(*result);
+}
+
+std::optional<DirectVolume> BondImaging::tryLoadV2(const QString &path, const std::atomic_bool &stop) {
     cancel(stop);
     const QFileInfo input(path);
     const auto manifest = input.completeBaseName() + "_inputs/" + RunDirectory::manifestName();
     const auto layout = RunDirectory::openAt(input.absolutePath(), manifest, "ixs");
     layout.path(input.fileName());
+    // TODO(v0.7): remove V1 HDF5 detection after the legacy results have been migrated.
+    if (layout.legacy && !ImagingH5(path).contains(root.chopped(1)))
+        return std::nullopt;
     const auto node = HdfFile::inspect(path, root + "rate");
     const auto &dims = node.dims;
     const quint64 one = validateShape(dims);

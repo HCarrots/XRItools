@@ -12,7 +12,7 @@
 | `ixs/config`、`ixs/results` | IXS 配置、四维体素文件及同名的辅助目录 |
 | `roi-drafts`、`calibration-cache`、`geometry-cache` | ROI 草稿、薄箔标定缓存和 ROI 质心缓存 |
 
-未设置工作区时，后三类派生文件写到系统的应用本地数据目录。结果路径在执行或导出时分配，保存成像或 IXS 配置时省略 `runtime.output_dir`。
+未设置工作区时，后三类派生文件写到系统的应用本地数据目录。结果路径在执行或导出时分配，保存成像或 IXS 配置时省略 `runtime.output_dir`。成像没有工作区和手动目标时，在样品文件旁创建唯一的结果目录。
 
 ## 结果和清单
 
@@ -32,6 +32,8 @@
 成像和谱学叠加目录中的 `run.json` 记录起止时间、状态与产物。IXS 的清单位于 `<名称>_inputs/run.json`，其中的路径以体素 HDF5 所在目录为基准。每项产物记录相对路径、职责、schema（文件声明时）、字节数和 SHA-256。完成态结果原子发布。已开始的运行失败或取消时，只发布对应的清单。独立近边谱导出以单文件事务发布。
 
 谱学叠加默认把完整晶体矩阵写入 `spectrum_all_data.txt`。启用逐晶体文本导出时，也会生成各晶体的 `*_data.txt`。
+
+配置文件的 `last_saved_results` 保存角色与绝对路径。成像使用 `reconstruction` 和 `model_gif`，IXS 使用 `volume`，谱学分组使用 `raw`、`near_edge_hdf5` 和 `near_edge_text`。打开已有结果或成功导出后，界面可用这些路径定位上次结果。
 
 ## 格式版本
 

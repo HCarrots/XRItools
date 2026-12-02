@@ -1580,11 +1580,13 @@ void SpectrumProcessingPage::saveResult(ResultFormat format) {
     const bool plainText = format == ResultFormat::Text;
     const auto exportName = (m_exportStem.isEmpty() ? QStringLiteral("background_corrected") : m_exportStem + "_near_edge") +
                             (plainText ? ".txt" : ".h5");
-    const auto path = WorkspacePaths::saveFile(
-        m_resultPage, Workflow::Spectroscopy, Kind::Result,
+    const auto lastExport = m_lastSavedResults.value(plainText ? "near_edge_text" : "near_edge_hdf5").toString();
+    const auto path = SavePaths::saveResultPath(
+        m_resultPage, Workflow::Spectroscopy,
         m_exportStem.isEmpty() ? target.sources.value(0) : QString{},
         tr("保存近边结构结果"), exportName,
-        plainText ? tr("制表符分隔文本 (*.txt *.tsv)") : tr("HDF5 (*.h5 *.hdf5)"));
+        plainText ? tr("制表符分隔文本 (*.txt *.tsv)") : tr("HDF5 (*.h5 *.hdf5)"),
+        lastExport.isEmpty() ? QString{} : QFileInfo(lastExport).absoluteDir().filePath(exportName));
     if (path.isEmpty())
         return;
 
