@@ -1,0 +1,1990 @@
+{
+    "imaging": {
+        "calibration.h5": {
+            "bytes": 46892,
+            "hdf5": {
+                "/": {
+                    "attributes": [
+                        "absolute_density_calibrated",
+                        "background_subtracted",
+                        "calibration_status",
+                        "exposure_s",
+                        "foil_thickness_mm",
+                        "monitor",
+                        "response_units",
+                        "roi_file",
+                        "roi_stop_convention",
+                        "schema",
+                        "source_file"
+                    ],
+                    "dtype": "Group",
+                    "schema": "XRI.calibration.v1",
+                    "shape": [
+                    ]
+                },
+                "/detectors/D_LAMBDA/band_response_xrc": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        9,
+                        47,
+                        19
+                    ]
+                },
+                "/detectors/D_LAMBDA/raw_sum_rc": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        47,
+                        19
+                    ]
+                },
+                "/dose_ex": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3,
+                        9
+                    ]
+                },
+                "/energy_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3
+                    ]
+                },
+                "/energy_weights_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3
+                    ]
+                },
+                "/frames/energy_index": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        27
+                    ]
+                },
+                "/frames/energy_readback_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        27
+                    ]
+                },
+                "/frames/energy_setpoint_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        27
+                    ]
+                },
+                "/frames/exposure_s": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        27
+                    ]
+                },
+                "/frames/i0": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        27
+                    ]
+                },
+                "/frames/x_index": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        27
+                    ]
+                },
+                "/frames/x_readback_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        27
+                    ]
+                },
+                "/frames/x_setpoint_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        27
+                    ]
+                },
+                "/occupancy_xe": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        9,
+                        3
+                    ]
+                },
+                "/rois/1_test": {
+                    "attributes": [
+                        "detector",
+                        "label",
+                        "placeholder",
+                        "source_id",
+                        "source_label"
+                    ],
+                    "dtype": "Group",
+                    "shape": [
+                    ]
+                },
+                "/rois/1_test/R_band_px": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        9
+                    ]
+                },
+                "/rois/1_test/R_band_variance_px": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        9
+                    ]
+                },
+                "/rois/1_test/bbox_rc": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        4
+                    ]
+                },
+                "/rois/1_test/counts_epx": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        3,
+                        893,
+                        9
+                    ]
+                },
+                "/rois/1_test/pixels_rc": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        893,
+                        2
+                    ]
+                },
+                "/x_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        9
+                    ]
+                }
+            }
+        },
+        "config.resolved.json": {
+            "bytes": 2464,
+            "keys": [
+                "/acquisition",
+                "/acquisition/calibration_exposure_s",
+                "/acquisition/detector",
+                "/acquisition/detector_pixel_pitch_mm",
+                "/acquisition/foil_thickness_mm",
+                "/acquisition/monitor",
+                "/acquisition/sample_exposure_s",
+                "/grid",
+                "/grid/x_step_mm",
+                "/input",
+                "/input/calibration_nxs",
+                "/input/roi_table",
+                "/input/sample_nxs",
+                "/output",
+                "/output/plots",
+                "/output/save_avizo",
+                "/output/save_diagnostics",
+                "/psf",
+                "/psf/auto_select_model",
+                "/psf/edge_margin_pixels",
+                "/psf/max_fit_evaluations",
+                "/psf/max_trajectory_rms_pixels",
+                "/psf/min_observations",
+                "/psf/min_peak_fraction",
+                "/psf/min_r_squared",
+                "/psf/sigma_bounds_pixels",
+                "/reconstruction",
+                "/reconstruction/anchor_roi",
+                "/reconstruction/fit_gains",
+                "/reconstruction/gain_bounds",
+                "/reconstruction/gain_tolerance",
+                "/reconstruction/max_gain_iterations",
+                "/reconstruction/nnls_max_iterations",
+                "/reconstruction/nnls_tolerance",
+                "/roi",
+                "/roi/excluded_ids",
+                "/roi/label_overrides",
+                "/roi/label_overrides/1",
+                "/runtime",
+                "/runtime/chunk_frames",
+                "/runtime/output_dir",
+                "/runtime/threads",
+                "/scan_loops",
+                "/scan_loops/calibration_dcm_points",
+                "/scan_loops/calibration_order",
+                "/scan_loops/calibration_x_points",
+                "/scan_loops/sample_dcm_points",
+                "/scan_loops/sample_order",
+                "/scan_loops/sample_y_points",
+                "/scan_loops/sample_z_points",
+                "/spatial_calibration",
+                "/spatial_calibration/cache_directory",
+                "/spatial_calibration/match_sample_band",
+                "/spatial_calibration/verification_nxs",
+                "/statistics",
+                "/statistics/background_yz_mm",
+                "/statistics/blank_exposure_s",
+                "/statistics/blank_nxs",
+                "/statistics/sigma_floor",
+                "/statistics/variance_weighted",
+                "/tv",
+                "/tv/enabled",
+                "/tv/lambda",
+                "/tv/max_iterations",
+                "/tv/relative_fraction",
+                "/tv/tolerance"
+            ],
+            "normalized_bytes": 2216,
+            "schemas": [
+            ]
+        },
+        "input_validation.json": {
+            "bytes": 2405,
+            "keys": [
+                "/calibration",
+                "/calibration/actual_frames",
+                "/calibration/axes",
+                "/calibration/axes/M_DCM_B5Energy",
+                "/calibration/axes/M_Stage_X",
+                "/calibration/expected_grid_cells",
+                "/calibration/exposure_s",
+                "/calibration/grid_shape",
+                "/calibration/image_shape",
+                "/calibration/loop_counts_outer_to_inner",
+                "/calibration/loop_order_outer_to_inner",
+                "/calibration/repeated_frames",
+                "/calibration/source_file",
+                "/energy_integration",
+                "/energy_integration/calibration_mode",
+                "/energy_integration/calibration_range_kev",
+                "/energy_integration/discarded_sample_energies_kev",
+                "/energy_integration/discarded_sample_frames",
+                "/energy_integration/original_sample_range_kev",
+                "/energy_integration/used_range_kev",
+                "/energy_integration/used_sample_energies_kev",
+                "/energy_integration/used_sample_frames",
+                "/excluded_roi_ids",
+                "/roi_keys",
+                "/roi_pixels",
+                "/sample",
+                "/sample/actual_frames",
+                "/sample/axes",
+                "/sample/axes/M_DCM_B5Energy",
+                "/sample/axes/M_Stage_Y",
+                "/sample/axes/M_Stage_Z",
+                "/sample/expected_grid_cells",
+                "/sample/exposure_s",
+                "/sample/grid_shape",
+                "/sample/image_shape",
+                "/sample/loop_counts_outer_to_inner",
+                "/sample/loop_order_outer_to_inner",
+                "/sample/repeated_frames",
+                "/sample/source_file"
+            ],
+            "normalized_bytes": 2281,
+            "schemas": [
+            ]
+        },
+        "provenance.json": {
+            "bytes": 941,
+            "keys": [
+                "/inputs",
+                "/inputs/calibration_nxs",
+                "/inputs/calibration_nxs/mtime_ms",
+                "/inputs/calibration_nxs/path",
+                "/inputs/calibration_nxs/size_bytes",
+                "/inputs/roi_table",
+                "/inputs/roi_table/mtime_ms",
+                "/inputs/roi_table/path",
+                "/inputs/roi_table/sha256",
+                "/inputs/roi_table/size_bytes",
+                "/inputs/sample_nxs",
+                "/inputs/sample_nxs/mtime_ms",
+                "/inputs/sample_nxs/path",
+                "/inputs/sample_nxs/size_bytes",
+                "/started_utc",
+                "/versions",
+                "/versions/eigen",
+                "/versions/hdf5",
+                "/versions/qt",
+                "/versions/xri"
+            ],
+            "normalized_bytes": 755,
+            "schemas": [
+            ]
+        },
+        "psf_models.json": {
+            "bytes": 6093,
+            "keys": [
+                "/models",
+                "/models/1_test",
+                "/models/1_test/amplitude",
+                "/models/1_test/centroid_fit_rms_detector_pixels",
+                "/models/1_test/column_line",
+                "/models/1_test/correlation",
+                "/models/1_test/detector_mm_per_sample_mm",
+                "/models/1_test/detector_pitch_mm",
+                "/models/1_test/detector_pixels_per_sample_mm",
+                "/models/1_test/fit_r2_min",
+                "/models/1_test/fitted_x_max",
+                "/models/1_test/fitted_x_min",
+                "/models/1_test/model_selection",
+                "/models/1_test/model_selection/calibration_offset",
+                "/models/1_test/model_selection/fold_rmse",
+                "/models/1_test/model_selection/fold_rmse/[]/constant_gaussian",
+                "/models/1_test/model_selection/fold_rmse/[]/varying_gaussian",
+                "/models/1_test/model_selection/fold_rmse/[]/x_mm",
+                "/models/1_test/model_selection/fwhm_reference",
+                "/models/1_test/model_selection/median_asymmetry",
+                "/models/1_test/model_selection/relative_l2",
+                "/models/1_test/model_selection/relative_l2/constant_gaussian",
+                "/models/1_test/model_selection/relative_l2/varying_gaussian",
+                "/models/1_test/model_selection/scored_positions",
+                "/models/1_test/model_selection/selected_model",
+                "/models/1_test/model_selection/status",
+                "/models/1_test/model_selection/template_baseline_folds",
+                "/models/1_test/model_selection/template_interior_predictions",
+                "/models/1_test/model_selection/template_status",
+                "/models/1_test/observations",
+                "/models/1_test/observations/[]/calibration_offset",
+                "/models/1_test/observations/[]/column",
+                "/models/1_test/observations/[]/r_squared",
+                "/models/1_test/observations/[]/row",
+                "/models/1_test/observations/[]/x",
+                "/models/1_test/projected_psf_fwhm_sample_mm",
+                "/models/1_test/row_line",
+                "/models/1_test/sample_mm_per_detector_pixel",
+                "/models/1_test/sigma_col",
+                "/models/1_test/sigma_row",
+                "/models/1_test/valid_observations",
+                "/rejected"
+            ],
+            "normalized_bytes": 6093,
+            "schemas": [
+            ]
+        },
+        "reconstruction.h5": {
+            "bytes": 15274,
+            "hdf5": {
+                "/": {
+                    "attributes": [
+                        "calibration_energy_mode",
+                        "crystal_gains",
+                        "crystal_keys",
+                        "detector_pixel_pitch_mm",
+                        "foil_thickness_mm",
+                        "gain_fit_converged",
+                        "nnls_converged",
+                        "no_geometric_postprocessing",
+                        "provisional",
+                        "sample_background_subtracted",
+                        "sample_x_spacing_mm",
+                        "schema",
+                        "solver",
+                        "source_inputs",
+                        "spatial_response_verification_status",
+                        "tv_converged",
+                        "tv_lambda",
+                        "tv_requested",
+                        "variance_weighted"
+                    ],
+                    "dtype": "Group",
+                    "schema": "XRI.result.v1",
+                    "shape": [
+                    ]
+                },
+                "/gram_eigenvalues": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/reinterp_insect_ck": {
+                    "attributes": [
+                        "DIMENSION_LABELS",
+                        "DIMENSION_LIST",
+                        "absolute_density_calibrated",
+                        "axes",
+                        "background_subtracted",
+                        "energy_integrated",
+                        "quantity",
+                        "units"
+                    ],
+                    "dtype": "float32",
+                    "shape": [
+                        21,
+                        2,
+                        2
+                    ]
+                },
+                "/sensitivity_x": {
+                    "attributes": [
+                        "definition"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/x_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/y_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/z_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                }
+            }
+        },
+        "reconstruction_nnls.h5": {
+            "bytes": 15274,
+            "hdf5": {
+                "/": {
+                    "attributes": [
+                        "calibration_energy_mode",
+                        "crystal_gains",
+                        "crystal_keys",
+                        "detector_pixel_pitch_mm",
+                        "foil_thickness_mm",
+                        "gain_fit_converged",
+                        "nnls_converged",
+                        "no_geometric_postprocessing",
+                        "provisional",
+                        "sample_background_subtracted",
+                        "sample_x_spacing_mm",
+                        "schema",
+                        "solver",
+                        "source_inputs",
+                        "spatial_response_verification_status",
+                        "tv_converged",
+                        "tv_lambda",
+                        "tv_requested",
+                        "variance_weighted"
+                    ],
+                    "dtype": "Group",
+                    "schema": "XRI.result.v1",
+                    "shape": [
+                    ]
+                },
+                "/gram_eigenvalues": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/reinterp_insect_ck": {
+                    "attributes": [
+                        "DIMENSION_LABELS",
+                        "DIMENSION_LIST",
+                        "absolute_density_calibrated",
+                        "axes",
+                        "background_subtracted",
+                        "energy_integrated",
+                        "quantity",
+                        "units"
+                    ],
+                    "dtype": "float32",
+                    "shape": [
+                        21,
+                        2,
+                        2
+                    ]
+                },
+                "/sensitivity_x": {
+                    "attributes": [
+                        "definition"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/x_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/y_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/z_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                }
+            }
+        },
+        "reconstruction_tv.h5": {
+            "bytes": 15274,
+            "hdf5": {
+                "/": {
+                    "attributes": [
+                        "calibration_energy_mode",
+                        "crystal_gains",
+                        "crystal_keys",
+                        "detector_pixel_pitch_mm",
+                        "foil_thickness_mm",
+                        "gain_fit_converged",
+                        "nnls_converged",
+                        "no_geometric_postprocessing",
+                        "provisional",
+                        "sample_background_subtracted",
+                        "sample_x_spacing_mm",
+                        "schema",
+                        "solver",
+                        "source_inputs",
+                        "spatial_response_verification_status",
+                        "tv_converged",
+                        "tv_lambda",
+                        "tv_requested",
+                        "variance_weighted"
+                    ],
+                    "dtype": "Group",
+                    "schema": "XRI.result.v1",
+                    "shape": [
+                    ]
+                },
+                "/gram_eigenvalues": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/reinterp_insect_ck": {
+                    "attributes": [
+                        "DIMENSION_LABELS",
+                        "DIMENSION_LIST",
+                        "absolute_density_calibrated",
+                        "axes",
+                        "background_subtracted",
+                        "energy_integrated",
+                        "quantity",
+                        "units"
+                    ],
+                    "dtype": "float32",
+                    "shape": [
+                        21,
+                        2,
+                        2
+                    ]
+                },
+                "/sensitivity_x": {
+                    "attributes": [
+                        "definition"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/x_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/y_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/z_mm": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                }
+            }
+        },
+        "run.log": {
+            "bytes": 734,
+            "normalized_bytes": 672
+        },
+        "solver_diagnostics.h5": {
+            "bytes": 343170,
+            "hdf5": {
+                "/gain_relative_change_history": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1
+                    ]
+                },
+                "/gains": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1
+                    ]
+                },
+                "/gram_eigenvalues": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/roi_keys": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                        1
+                    ]
+                },
+                "/rois/1_test/measured_pyz": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        2,
+                        2
+                    ]
+                },
+                "/rois/1_test/operator_px": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        21
+                    ]
+                },
+                "/rois/1_test/pixels_rc": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        893,
+                        2
+                    ]
+                },
+                "/rois/1_test/predicted_nnls_pyz": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        2,
+                        2
+                    ]
+                },
+                "/rois/1_test/predicted_tv_pyz": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        2,
+                        2
+                    ]
+                },
+                "/rois/1_test/residual_nnls_pyz": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        2,
+                        2
+                    ]
+                },
+                "/rois/1_test/residual_tv_pyz": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        2,
+                        2
+                    ]
+                },
+                "/rois/1_test/response_px": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        21
+                    ]
+                },
+                "/sensitivity_x": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                },
+                "/x_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        21
+                    ]
+                }
+            }
+        },
+        "spatial_response_verification.json": {
+            "bytes": 329,
+            "keys": [
+                "/calibration_file",
+                "/reconstruction_roi_keys",
+                "/sample_energies_kev",
+                "/schema",
+                "/status"
+            ],
+            "normalized_bytes": 267,
+            "schemas": [
+                "/schema=XRI.spatial-response-verification.v1"
+            ]
+        },
+        "summary.json": {
+            "bytes": 4212,
+            "keys": [
+                "/accepted_roi_count",
+                "/calibration_x_positions",
+                "/detector_pixel_pitch_mm",
+                "/energy_integration",
+                "/energy_integration/calibration_mode",
+                "/energy_integration/calibration_range_kev",
+                "/energy_integration/discarded_sample_energies_kev",
+                "/energy_integration/discarded_sample_frames",
+                "/energy_integration/original_sample_range_kev",
+                "/energy_integration/used_range_kev",
+                "/energy_integration/used_sample_energies_kev",
+                "/energy_integration/used_sample_frames",
+                "/energy_points",
+                "/energy_range_kev",
+                "/fitted_reference_offset_in_forward_model",
+                "/foil_calibration_cache",
+                "/foil_calibration_cache/status",
+                "/foil_thickness_mm",
+                "/gain_anchor",
+                "/gain_fit_converged",
+                "/gain_fit_enabled",
+                "/gain_fit_iterations",
+                "/gain_relative_change",
+                "/gains_at_bounds",
+                "/gains_by_roi",
+                "/gains_by_roi/1_test",
+                "/gram_eigenvalue_relative_cutoff",
+                "/input_roi_count",
+                "/limitations",
+                "/nnls_converged",
+                "/nnls_final_iterations",
+                "/nnls_projected_kkt_relative",
+                "/nnls_relative_l2_residual",
+                "/numerical_response_rank",
+                "/postprocessing_crop",
+                "/postprocessing_smooth",
+                "/ranges_xyz_mm",
+                "/rejected_psf_models",
+                "/relative_residual_reference",
+                "/roi_keys",
+                "/roi_relative_l2_residual",
+                "/roi_relative_l2_residual/1_test",
+                "/sample_background_subtracted",
+                "/shape_xyz",
+                "/solver",
+                "/spacing_xyz_mm",
+                "/spatial_response_verification_status",
+                "/statistics",
+                "/statistics/background_yz_mm",
+                "/statistics/blank_exposure_s",
+                "/statistics/blank_nxs",
+                "/statistics/sigma_floor",
+                "/statistics/variance_weighted",
+                "/status",
+                "/symmetry_constraint",
+                "/threads",
+                "/timings",
+                "/timings/calibration",
+                "/timings/calibration/bytes",
+                "/timings/calibration/wall_ms",
+                "/timings/export_volume",
+                "/timings/export_volume/bytes",
+                "/timings/export_volume/wall_ms",
+                "/timings/fit_operators",
+                "/timings/fit_operators/bytes",
+                "/timings/fit_operators/wall_ms",
+                "/timings/nnls",
+                "/timings/nnls/bytes",
+                "/timings/nnls/wall_ms",
+                "/timings/sample",
+                "/timings/sample/bytes",
+                "/timings/sample/wall_ms",
+                "/timings/tv",
+                "/timings/tv/bytes",
+                "/timings/tv/wall_ms",
+                "/tv_converged",
+                "/tv_dual_relative_change",
+                "/tv_enabled",
+                "/tv_iterations",
+                "/tv_lambda",
+                "/tv_primal_relative_change",
+                "/tv_relative_l2_residual",
+                "/variance_floors_by_roi",
+                "/weighted_residual_sum_squares",
+                "/x_cells",
+                "/x_grid_policy",
+                "/x_step_source"
+            ],
+            "normalized_bytes": 4212,
+            "schemas": [
+            ]
+        },
+        "tomography_inputs.h5": {
+            "bytes": 36642,
+            "hdf5": {
+                "/": {
+                    "attributes": [
+                        "actual_frames",
+                        "background_subtracted",
+                        "calibration_energy_mode",
+                        "calibration_file",
+                        "canonical_order_verified",
+                        "expected_frames",
+                        "exposure_s",
+                        "integration",
+                        "monitor",
+                        "schema",
+                        "source_file"
+                    ],
+                    "dtype": "Group",
+                    "schema": "XRI.inputs.v1",
+                    "shape": [
+                    ]
+                },
+                "/complete_spectrum_yz": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        2,
+                        2
+                    ]
+                },
+                "/dose_yze": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2,
+                        2,
+                        2
+                    ]
+                },
+                "/energy_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/energy_weights_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/frame_energy_index": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        8
+                    ]
+                },
+                "/frame_y_index": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        8
+                    ]
+                },
+                "/frame_z_index": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        8
+                    ]
+                },
+                "/i0": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        8
+                    ]
+                },
+                "/integration_energy_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/occupancy_yze": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        2,
+                        2,
+                        2
+                    ]
+                },
+                "/reference_effective_energy_weights_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3
+                    ]
+                },
+                "/roi_keys": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                        1
+                    ]
+                },
+                "/rois/1_test": {
+                    "attributes": [
+                        "detector",
+                        "label",
+                        "placeholder",
+                        "source_id",
+                        "source_label"
+                    ],
+                    "dtype": "Group",
+                    "shape": [
+                    ]
+                },
+                "/rois/1_test/D_band_pyz": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        2,
+                        2
+                    ]
+                },
+                "/rois/1_test/D_variance_pyz": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        2,
+                        2
+                    ]
+                },
+                "/rois/1_test/R_matched_px": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        9
+                    ]
+                },
+                "/rois/1_test/R_matched_variance_px": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        893,
+                        9
+                    ]
+                },
+                "/rois/1_test/bbox_rc": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        4
+                    ]
+                },
+                "/rois/1_test/pixels_rc": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        893,
+                        2
+                    ]
+                },
+                "/x_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        9
+                    ]
+                },
+                "/y_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/z_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                }
+            }
+        }
+    },
+    "ixs": {
+        "volume.h5": {
+            "bytes": 44195,
+            "embedded_diagnostics": {
+                "keys": [
+                    "/crystals",
+                    "/crystals/[]/analyzer_kev",
+                    "/crystals/[]/angle_deg",
+                    "/crystals/[]/column_line",
+                    "/crystals/[]/fwhm_mm",
+                    "/crystals/[]/key",
+                    "/crystals/[]/label",
+                    "/crystals/[]/mm_per_pixel",
+                    "/crystals/[]/pixels_xy",
+                    "/crystals/[]/q_inv_angstrom",
+                    "/crystals/[]/row_line",
+                    "/crystals/[]/trajectory_rms",
+                    "/diagnostics",
+                    "/diagnostics/I0_ref",
+                    "/diagnostics/anchor",
+                    "/diagnostics/background_processing",
+                    "/diagnostics/channel_counts",
+                    "/diagnostics/config",
+                    "/diagnostics/config/acquisition",
+                    "/diagnostics/config/acquisition/calibration_exposure_s",
+                    "/diagnostics/config/acquisition/detector",
+                    "/diagnostics/config/acquisition/detector_pixel_pitch_mm",
+                    "/diagnostics/config/acquisition/foil_thickness_mm",
+                    "/diagnostics/config/acquisition/monitor",
+                    "/diagnostics/config/acquisition/sample_exposure_s",
+                    "/diagnostics/config/concentration",
+                    "/diagnostics/config/concentration/floor",
+                    "/diagnostics/config/concentration/off_channel",
+                    "/diagnostics/config/concentration/on_channel",
+                    "/diagnostics/config/direct",
+                    "/diagnostics/config/direct/analytic",
+                    "/diagnostics/config/direct/analytic/anchor",
+                    "/diagnostics/config/direct/analytic/col_at_x0",
+                    "/diagnostics/config/direct/analytic/fit_magnification",
+                    "/diagnostics/config/direct/analytic/fwhm_px",
+                    "/diagnostics/config/direct/analytic/magnification",
+                    "/diagnostics/config/direct/analytic/row_at_x0",
+                    "/diagnostics/config/direct/analytic/trajectory_angle_deg",
+                    "/diagnostics/config/direct/analytic/x_origin_mm",
+                    "/diagnostics/config/direct/analyzer_kev",
+                    "/diagnostics/config/direct/elastic_scan_nxs",
+                    "/diagnostics/config/direct/geometry_source",
+                    "/diagnostics/config/direct/geometry_table",
+                    "/diagnostics/config/direct/module_angles_deg",
+                    "/diagnostics/config/direct/module_pitch_degrees",
+                    "/diagnostics/config/direct/monitor_normalized",
+                    "/diagnostics/config/direct/splat",
+                    "/diagnostics/config/direct/store_crystals",
+                    "/diagnostics/config/direct/validate_against_reference",
+                    "/diagnostics/config/grid",
+                    "/diagnostics/config/grid/x_step_mm",
+                    "/diagnostics/config/input",
+                    "/diagnostics/config/input/calibration_nxs",
+                    "/diagnostics/config/input/roi_table",
+                    "/diagnostics/config/input/sample_nxs",
+                    "/diagnostics/config/output",
+                    "/diagnostics/config/output/plots",
+                    "/diagnostics/config/output/save_avizo",
+                    "/diagnostics/config/output/save_diagnostics",
+                    "/diagnostics/config/psf",
+                    "/diagnostics/config/psf/auto_select_model",
+                    "/diagnostics/config/psf/edge_margin_pixels",
+                    "/diagnostics/config/psf/max_fit_evaluations",
+                    "/diagnostics/config/psf/max_trajectory_rms_pixels",
+                    "/diagnostics/config/psf/min_observations",
+                    "/diagnostics/config/psf/min_peak_fraction",
+                    "/diagnostics/config/psf/min_r_squared",
+                    "/diagnostics/config/psf/sigma_bounds_pixels",
+                    "/diagnostics/config/roi",
+                    "/diagnostics/config/roi/excluded_ids",
+                    "/diagnostics/config/roi/label_overrides",
+                    "/diagnostics/config/roi/label_overrides/1",
+                    "/diagnostics/config/runtime",
+                    "/diagnostics/config/runtime/chunk_frames",
+                    "/diagnostics/config/runtime/output_dir",
+                    "/diagnostics/config/scan_loops",
+                    "/diagnostics/config/scan_loops/calibration_dcm_points",
+                    "/diagnostics/config/scan_loops/calibration_order",
+                    "/diagnostics/config/scan_loops/calibration_x_points",
+                    "/diagnostics/config/scan_loops/sample_dcm_points",
+                    "/diagnostics/config/scan_loops/sample_order",
+                    "/diagnostics/config/scan_loops/sample_y_points",
+                    "/diagnostics/config/scan_loops/sample_z_points",
+                    "/diagnostics/config/spatial_calibration",
+                    "/diagnostics/config/spatial_calibration/cache_directory",
+                    "/diagnostics/estimated_peak_bytes",
+                    "/diagnostics/foil_calibration_cache",
+                    "/diagnostics/foil_calibration_cache/status",
+                    "/diagnostics/foil_input",
+                    "/diagnostics/foil_input/dwell_s",
+                    "/diagnostics/foil_input/incident_energy_kev",
+                    "/diagnostics/foil_input/x_mm",
+                    "/diagnostics/geometry_rejected",
+                    "/diagnostics/geometry_source",
+                    "/diagnostics/input_validation",
+                    "/diagnostics/input_validation/calibration",
+                    "/diagnostics/input_validation/calibration/actual_frames",
+                    "/diagnostics/input_validation/calibration/axes",
+                    "/diagnostics/input_validation/calibration/axes/M_DCM_B5Energy",
+                    "/diagnostics/input_validation/calibration/axes/M_Stage_X",
+                    "/diagnostics/input_validation/calibration/expected_grid_cells",
+                    "/diagnostics/input_validation/calibration/exposure_s",
+                    "/diagnostics/input_validation/calibration/grid_shape",
+                    "/diagnostics/input_validation/calibration/image_shape",
+                    "/diagnostics/input_validation/calibration/loop_counts_outer_to_inner",
+                    "/diagnostics/input_validation/calibration/loop_order_outer_to_inner",
+                    "/diagnostics/input_validation/calibration/repeated_frames",
+                    "/diagnostics/input_validation/calibration/source_file",
+                    "/diagnostics/input_validation/excluded_roi_ids",
+                    "/diagnostics/input_validation/roi_keys",
+                    "/diagnostics/input_validation/roi_pixels",
+                    "/diagnostics/input_validation/sample",
+                    "/diagnostics/input_validation/sample/actual_frames",
+                    "/diagnostics/input_validation/sample/axes",
+                    "/diagnostics/input_validation/sample/axes/M_DCM_B5Energy",
+                    "/diagnostics/input_validation/sample/axes/M_Stage_Y",
+                    "/diagnostics/input_validation/sample/axes/M_Stage_Z",
+                    "/diagnostics/input_validation/sample/expected_grid_cells",
+                    "/diagnostics/input_validation/sample/exposure_s",
+                    "/diagnostics/input_validation/sample/grid_shape",
+                    "/diagnostics/input_validation/sample/image_shape",
+                    "/diagnostics/input_validation/sample/loop_counts_outer_to_inner",
+                    "/diagnostics/input_validation/sample/loop_order_outer_to_inner",
+                    "/diagnostics/input_validation/sample/repeated_frames",
+                    "/diagnostics/input_validation/sample/source_file",
+                    "/diagnostics/memory_warning",
+                    "/diagnostics/mode",
+                    "/diagnostics/module_angles_degrees",
+                    "/diagnostics/module_angles_degrees/HL",
+                    "/diagnostics/module_angles_degrees/VU",
+                    "/diagnostics/module_pitch_degrees",
+                    "/diagnostics/monitor_normalized",
+                    "/diagnostics/out_of_range_counts_by_crystal",
+                    "/diagnostics/out_of_range_pixels_by_crystal",
+                    "/diagnostics/q_definition",
+                    "/diagnostics/raw_counts_by_crystal",
+                    "/diagnostics/resolution_fwhm_mm_max",
+                    "/diagnostics/resolution_fwhm_mm_median",
+                    "/diagnostics/retained_counts_before_float32",
+                    "/diagnostics/schema",
+                    "/diagnostics/source_revision",
+                    "/diagnostics/source_revision/calibration_nxs",
+                    "/diagnostics/source_revision/geometry_table",
+                    "/diagnostics/source_revision/roi_table",
+                    "/diagnostics/source_revision/sample_nxs",
+                    "/diagnostics/units",
+                    "/diagnostics/x_bin_mm",
+                    "/diagnostics/x_coordinate",
+                    "/diagnostics/x_outside_reference"
+                ],
+                "normalized_bytes": 17799,
+                "schemas": [
+                    "/diagnostics/schema=XRI.bond.v2"
+                ]
+            },
+            "hdf5": {
+                "/entry/bond/direct": {
+                    "attributes": [
+                        "I0_ref",
+                        "anchor",
+                        "axis_order",
+                        "geometry_source",
+                        "mode",
+                        "monitor_normalized",
+                        "resolution_fwhm_mm_max",
+                        "resolution_fwhm_mm_median",
+                        "schema",
+                        "units",
+                        "x_bin_mm",
+                        "x_coordinate"
+                    ],
+                    "dtype": "Group",
+                    "schema": "XRI.bond.v2",
+                    "shape": [
+                    ]
+                },
+                "/entry/bond/direct/channel_covered": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/entry/bond/direct/crystal_json": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                    ]
+                },
+                "/entry/bond/direct/dose": {
+                    "attributes": [
+                        "axis_order",
+                        "definition"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2,
+                        2,
+                        2
+                    ]
+                },
+                "/entry/bond/direct/dwell": {
+                    "attributes": [
+                        "axis_order",
+                        "units"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2,
+                        2,
+                        2
+                    ]
+                },
+                "/entry/bond/direct/incident_energy_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/entry/bond/direct/rate": {
+                    "attributes": [
+                        "I0_ref",
+                        "anchor",
+                        "axis_order",
+                        "geometry_source",
+                        "mode",
+                        "monitor_normalized",
+                        "resolution_fwhm_mm_max",
+                        "resolution_fwhm_mm_median",
+                        "schema",
+                        "units",
+                        "x_bin_mm",
+                        "x_coordinate"
+                    ],
+                    "dtype": "float32",
+                    "schema": "XRI.bond.v2",
+                    "shape": [
+                        2,
+                        2,
+                        49,
+                        2,
+                        2
+                    ]
+                },
+                "/entry/bond/direct/x_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        49
+                    ]
+                },
+                "/entry/bond/direct/y_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/entry/bond/direct/z_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                }
+            }
+        },
+        "volume_inputs/": {
+            "directory": true
+        },
+        "volume_inputs/calibration.h5": {
+            "bytes": 10808,
+            "hdf5": {
+                "/dwell": {
+                    "attributes": [
+                        "axis_order",
+                        "units"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        9,
+                        3
+                    ]
+                },
+                "/incident_energy_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3
+                    ]
+                },
+                "/x_mm": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        9
+                    ]
+                }
+            }
+        },
+        "volume_inputs/input_validation.json": {
+            "bytes": 1991,
+            "keys": [
+                "/calibration",
+                "/calibration/actual_frames",
+                "/calibration/axes",
+                "/calibration/axes/M_DCM_B5Energy",
+                "/calibration/axes/M_Stage_X",
+                "/calibration/expected_grid_cells",
+                "/calibration/exposure_s",
+                "/calibration/grid_shape",
+                "/calibration/image_shape",
+                "/calibration/loop_counts_outer_to_inner",
+                "/calibration/loop_order_outer_to_inner",
+                "/calibration/repeated_frames",
+                "/calibration/source_file",
+                "/excluded_roi_ids",
+                "/geometry_source",
+                "/roi_keys",
+                "/roi_pixels",
+                "/sample",
+                "/sample/actual_frames",
+                "/sample/axes",
+                "/sample/axes/M_DCM_B5Energy",
+                "/sample/axes/M_Stage_Y",
+                "/sample/axes/M_Stage_Z",
+                "/sample/expected_grid_cells",
+                "/sample/exposure_s",
+                "/sample/grid_shape",
+                "/sample/image_shape",
+                "/sample/loop_counts_outer_to_inner",
+                "/sample/loop_order_outer_to_inner",
+                "/sample/repeated_frames",
+                "/sample/source_file",
+                "/x_outside_reference"
+            ],
+            "normalized_bytes": 1867,
+            "schemas": [
+            ]
+        },
+        "volume_inputs/summary.json": {
+            "bytes": 5607,
+            "keys": [
+                "/I0_ref",
+                "/anchor",
+                "/background_processing",
+                "/channel_counts",
+                "/config",
+                "/config/acquisition",
+                "/config/acquisition/calibration_exposure_s",
+                "/config/acquisition/detector",
+                "/config/acquisition/detector_pixel_pitch_mm",
+                "/config/acquisition/foil_thickness_mm",
+                "/config/acquisition/monitor",
+                "/config/acquisition/sample_exposure_s",
+                "/config/concentration",
+                "/config/concentration/floor",
+                "/config/concentration/off_channel",
+                "/config/concentration/on_channel",
+                "/config/direct",
+                "/config/direct/analytic",
+                "/config/direct/analytic/anchor",
+                "/config/direct/analytic/col_at_x0",
+                "/config/direct/analytic/fit_magnification",
+                "/config/direct/analytic/fwhm_px",
+                "/config/direct/analytic/magnification",
+                "/config/direct/analytic/row_at_x0",
+                "/config/direct/analytic/trajectory_angle_deg",
+                "/config/direct/analytic/x_origin_mm",
+                "/config/direct/analyzer_kev",
+                "/config/direct/elastic_scan_nxs",
+                "/config/direct/geometry_source",
+                "/config/direct/geometry_table",
+                "/config/direct/module_angles_deg",
+                "/config/direct/module_pitch_degrees",
+                "/config/direct/monitor_normalized",
+                "/config/direct/splat",
+                "/config/direct/store_crystals",
+                "/config/direct/validate_against_reference",
+                "/config/grid",
+                "/config/grid/x_step_mm",
+                "/config/input",
+                "/config/input/calibration_nxs",
+                "/config/input/roi_table",
+                "/config/input/sample_nxs",
+                "/config/output",
+                "/config/output/plots",
+                "/config/output/save_avizo",
+                "/config/output/save_diagnostics",
+                "/config/psf",
+                "/config/psf/auto_select_model",
+                "/config/psf/edge_margin_pixels",
+                "/config/psf/max_fit_evaluations",
+                "/config/psf/max_trajectory_rms_pixels",
+                "/config/psf/min_observations",
+                "/config/psf/min_peak_fraction",
+                "/config/psf/min_r_squared",
+                "/config/psf/sigma_bounds_pixels",
+                "/config/roi",
+                "/config/roi/excluded_ids",
+                "/config/roi/label_overrides",
+                "/config/roi/label_overrides/1",
+                "/config/runtime",
+                "/config/runtime/chunk_frames",
+                "/config/runtime/output_dir",
+                "/config/runtime/threads",
+                "/config/scan_loops",
+                "/config/scan_loops/calibration_dcm_points",
+                "/config/scan_loops/calibration_order",
+                "/config/scan_loops/calibration_x_points",
+                "/config/scan_loops/sample_dcm_points",
+                "/config/scan_loops/sample_order",
+                "/config/scan_loops/sample_y_points",
+                "/config/scan_loops/sample_z_points",
+                "/config/spatial_calibration",
+                "/config/spatial_calibration/cache_directory",
+                "/estimated_peak_bytes",
+                "/foil_calibration_cache",
+                "/foil_calibration_cache/status",
+                "/geometry_rejected",
+                "/geometry_source",
+                "/memory_warning",
+                "/mode",
+                "/module_angles_degrees",
+                "/module_angles_degrees/HL",
+                "/module_angles_degrees/VU",
+                "/module_pitch_degrees",
+                "/monitor_normalized",
+                "/out_of_range_counts_by_crystal",
+                "/out_of_range_pixels_by_crystal",
+                "/q_definition",
+                "/raw_counts_by_crystal",
+                "/resolution_fwhm_mm_max",
+                "/resolution_fwhm_mm_median",
+                "/retained_counts_before_float32",
+                "/schema",
+                "/source_revision",
+                "/source_revision/calibration_nxs",
+                "/source_revision/geometry_table",
+                "/source_revision/roi_table",
+                "/source_revision/sample_nxs",
+                "/threads",
+                "/timings",
+                "/timings/build",
+                "/timings/build/bytes",
+                "/timings/build/wall_ms",
+                "/timings/counts_compute",
+                "/timings/counts_compute/bytes",
+                "/timings/counts_compute/wall_ms",
+                "/timings/counts_pipeline",
+                "/timings/counts_pipeline/bytes",
+                "/timings/counts_pipeline/wall_ms",
+                "/timings/counts_read",
+                "/timings/counts_read/bytes",
+                "/timings/counts_read/wall_ms",
+                "/timings/prepare_geometry",
+                "/timings/prepare_geometry/bytes",
+                "/timings/prepare_geometry/wall_ms",
+                "/units",
+                "/x_bin_mm",
+                "/x_coordinate",
+                "/x_outside_reference"
+            ],
+            "normalized_bytes": 5049,
+            "schemas": [
+                "/schema=XRI.bond.v2"
+            ]
+        },
+        "volume_inputs/tomography_inputs.h5": {
+            "bytes": 13270,
+            "hdf5": {
+                "/dose": {
+                    "attributes": [
+                        "axis_order",
+                        "definition"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2,
+                        2,
+                        2
+                    ]
+                },
+                "/dwell": {
+                    "attributes": [
+                        "axis_order",
+                        "units"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2,
+                        2,
+                        2
+                    ]
+                }
+            }
+        }
+    },
+    "near-edge": {
+        "edge.h5": {
+            "bytes": 21729,
+            "hdf5": {
+                "/entry/spectrum": {
+                    "attributes": [
+                        "schema"
+                    ],
+                    "dtype": "Group",
+                    "schema": "xri-spectrum-1",
+                    "shape": [
+                    ]
+                },
+                "/entry/spectrum/background": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1,
+                        6
+                    ]
+                },
+                "/entry/spectrum/background_fit_json": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                    ]
+                },
+                "/entry/spectrum/background_linear": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1,
+                        6
+                    ]
+                },
+                "/entry/spectrum/corrected": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1,
+                        6
+                    ]
+                },
+                "/entry/spectrum/crystal_labels": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                        1
+                    ]
+                },
+                "/entry/spectrum/energy_transfer_ev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        6
+                    ]
+                },
+                "/entry/spectrum/intensity": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1,
+                        6
+                    ]
+                },
+                "/entry/spectrum/intensity_unit": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                    ]
+                }
+            }
+        },
+        "edge.txt": {
+            "bytes": 318,
+            "normalized_bytes": 318
+        }
+    },
+    "spectroscopy": {
+        "VB-A1_data.txt": {
+            "bytes": 1113,
+            "normalized_bytes": 1113
+        },
+        "VB-A2_data.txt": {
+            "bytes": 1067,
+            "normalized_bytes": 1067
+        },
+        "VD-A1_data.txt": {
+            "bytes": 1153,
+            "normalized_bytes": 1153
+        },
+        "adjusted_roi.roi.json": {
+            "bytes": 17792,
+            "keys": [
+                "/coordinate_convention",
+                "/crystals",
+                "/crystals/[]/add",
+                "/crystals/[]/detector",
+                "/crystals/[]/roi_label",
+                "/crystals/[]/state",
+                "/crystals/[]/x1",
+                "/crystals/[]/x2",
+                "/crystals/[]/y1",
+                "/crystals/[]/y2",
+                "/detector_sizes",
+                "/schema",
+                "/source",
+                "/version"
+            ],
+            "normalized_bytes": 17730,
+            "schemas": [
+                "/schema=xri-crystal-roi"
+            ]
+        },
+        "original_roi.roi.json": {
+            "bytes": 17792,
+            "keys": [
+                "/coordinate_convention",
+                "/crystals",
+                "/crystals/[]/add",
+                "/crystals/[]/detector",
+                "/crystals/[]/roi_label",
+                "/crystals/[]/state",
+                "/crystals/[]/x1",
+                "/crystals/[]/x2",
+                "/crystals/[]/y1",
+                "/crystals/[]/y2",
+                "/detector_sizes",
+                "/schema",
+                "/source",
+                "/version"
+            ],
+            "normalized_bytes": 17730,
+            "schemas": [
+                "/schema=xri-crystal-roi"
+            ]
+        },
+        "spectra.h5": {
+            "bytes": 20169,
+            "hdf5": {
+                "/entry/spectrum": {
+                    "attributes": [
+                        "schema"
+                    ],
+                    "dtype": "Group",
+                    "schema": "xri-spectrum-1",
+                    "shape": [
+                    ]
+                },
+                "/entry/spectrum/analyzer_energy_kev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3
+                    ]
+                },
+                "/entry/spectrum/crystal_labels": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                        3
+                    ]
+                },
+                "/entry/spectrum/energy_transfer_ev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        51
+                    ]
+                },
+                "/entry/spectrum/intensity": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3,
+                        51
+                    ]
+                },
+                "/entry/spectrum/intensity_unit": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                    ]
+                },
+                "/entry/spectrum/q_mean_inv_angstrom": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3
+                    ]
+                },
+                "/entry/spectrum/source_files": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/entry/spectrum/two_theta_deg": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        3
+                    ]
+                }
+            }
+        },
+        "spectrum_all_data.txt": {
+            "bytes": 1735,
+            "normalized_bytes": 1735
+        },
+        "spectrum_data.txt": {
+            "bytes": 2111,
+            "normalized_bytes": 2111
+        },
+        "spectrum_info.json": {
+            "bytes": 24801,
+            "keys": [
+                "/angle_source",
+                "/auto_roi",
+                "/center_max_keV",
+                "/center_min_keV",
+                "/combination",
+                "/corrections",
+                "/corrections/[]/crystal",
+                "/corrections/[]/x_expand",
+                "/corrections/[]/x_shift",
+                "/corrections/[]/y_expand",
+                "/corrections/[]/y_shift",
+                "/created",
+                "/crystal_diameter_mm",
+                "/crystal_distance_mm",
+                "/elastic_energy_path",
+                "/elastic_file",
+                "/elastic_i0_path",
+                "/energy_step_eV",
+                "/excluded_crystals",
+                "/filter_fraction",
+                "/fit_model",
+                "/glitch_interpolation",
+                "/glitch_ratio",
+                "/max_fwhm_eV",
+                "/min_r_squared",
+                "/module_angles_degrees",
+                "/module_angles_degrees/HB",
+                "/module_angles_degrees/HL",
+                "/module_angles_degrees/VB",
+                "/module_angles_degrees/VD",
+                "/module_angles_degrees/VU",
+                "/module_pitch_degrees",
+                "/modules",
+                "/normalize_elastic",
+                "/normalize_xrs",
+                "/overlap_pixels",
+                "/q_max_A^-1",
+                "/q_min_A^-1",
+                "/remove_overlap",
+                "/repair_i0_glitches",
+                "/roi_size",
+                "/scans",
+                "/scans/[]/energy_keV",
+                "/scans/[]/energy_path",
+                "/scans/[]/file",
+                "/scans/[]/glitches",
+                "/scans/[]/i0_after",
+                "/scans/[]/i0_before",
+                "/scans/[]/i0_path",
+                "/use_filter",
+                "/version"
+            ],
+            "normalized_bytes": 24615,
+            "schemas": [
+            ]
+        },
+        "spectrum_info.txt": {
+            "bytes": 24801,
+            "normalized_bytes": 24615
+        },
+        "spectrum_masks.json": {
+            "bytes": 8604,
+            "keys": [
+                "/[]/crystal",
+                "/[]/filtered_pixels",
+                "/[]/pixels"
+            ],
+            "normalized_bytes": 8604,
+            "schemas": [
+            ]
+        },
+        "spectrum_rois.txt": {
+            "bytes": 6638,
+            "normalized_bytes": 6638
+        }
+    }
+}
