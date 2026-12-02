@@ -13,8 +13,8 @@ UTF-8 TSV 首行是列名。能量列接受 `Energy Transfer (eV)` 和 `Energy(e
 | 字段 | 内容 |
 | --- | --- |
 | `name`、`activeGroup` | 项目显示名和当前组 ID |
-| `defaults` | 新建组继承 `normalization`、`window` 和 `widthMm`。现有组保留各自参数 |
-| `groups[]` | 每组的 ID、名称、能区窗口、图宽、归一化、比较方式和坐标设置 |
+| `defaults` | 新建组继承 `normalization`、`widthMm` 和导入前的初始 `window` |
+| `groups[]` | 每组的 ID、名称、能区窗口、`autoWindow`、图宽、归一化、比较方式和坐标设置 |
 | `groups[].series[]` | 源路径、通道、标签、颜色、标记、线宽、显示状态、倍率、偏移及可选归一化覆盖 |
 
 路径尽可能相对于项目目录保存。Windows 的跨卷路径保留为绝对路径。项目源文件缺失时，系列仍会显示在树中并标为「缺失」。迁移项目时，可连同引用的结果目录搬移并保留相对位置。
@@ -22,6 +22,8 @@ UTF-8 TSV 首行是列名。能量列接受 `Energy Transfer (eV)` 和 `Energy(e
 `window`、`normalization.edge`、`normalization.baseline.range` 和可选的 `plot.xRange` 均使用 eV。范围写作 `[下限, 上限]`。自动量程、继承组归一化分别写作 `null`。比值参考 `comparison.reference` 使用组内系列 ID。覆盖对象 `normalizationOverride` 包含独立的 `window`、`mode`、`percent`、`edge` 和 `baseline`。
 
 ## 归一化与绘图
+
+新建组默认勾选「窗口 (eV)」旁的「自动」。下限取组内可用谱线的最低能量，上限取最高能量。添加、复制或移除谱线时重新计算；暂无可用谱线时沿用当前窗口。取消勾选后可手动设置。旧项目使用原先保存的窗口，可手动勾选「自动」。
 
 如启用扣基线，先用基线区间内的实际采样点做最小二乘直线拟合，再从整条谱扣除。以下处理使用扣除后的强度。组窗口与谱线能量范围的交集宽度除以组窗口宽度即为覆盖率。覆盖率低于 90% 有警告。无交集时系列标为无效。
 

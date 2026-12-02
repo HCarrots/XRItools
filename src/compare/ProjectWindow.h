@@ -64,6 +64,7 @@ private:
     SpectrumSeries *series();
     void refresh(const QString &selected = {});
     void loadControls();
+    bool resolveWindow(EnergyGroup &group);
     void draw();
     void applyGroup();
     void applySeries();
@@ -93,6 +94,7 @@ private:
 
     RangeFields window_, xRange_, yRange_;
     NormFields norm_;
+    QCheckBox *autoWindow_ = nullptr;
     QComboBox *comparison_ = nullptr, *reference_ = nullptr;
     QDoubleSpinBox *step_ = nullptr;
     QCheckBox *reverse_ = nullptr, *manualX_ = nullptr, *manualY_ = nullptr;

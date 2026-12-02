@@ -147,8 +147,9 @@ CompareProject CompareProject::create(const QString &name) {
 EnergyGroup &CompareProject::addGroup() {
     EnergyGroup group;
     group.id = newId();
-    group.name = QStringLiteral("%1–%2 eV").arg(defaults.window.low).arg(defaults.window.high);
+    group.name = QStringLiteral("能区组 %1").arg(groups.size() + 1);
     group.window = defaults.window;
+    group.autoWindow = true;
     group.widthMm = defaults.widthMm;
     group.normalization.mode = defaults.normalization;
     group.normalization.edge = group.normalization.baseline =
@@ -190,6 +191,7 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
             group.id = uniqueId(object, groupIds);
             group.name = object.string("name");
             group.window = object.range("window");
+            group.autoWindow = object.boolean("autoWindow");
             group.normalization = decodeNormalization(object.object("normalization"), group.window);
             group.widthMm = width(object, loaded.defaults.widthMm);
             const auto comparison = object.object("comparison");
@@ -266,7 +268,8 @@ bool CompareProject::save(const QString &path, QString &error) const {
                 {"scale", series.scale}, {"visible", series.visible}, {"normalizationOverride", over}});
         }
         groupsJson.append(QJsonObject{{"id", group.id}, {"name", group.name}, {"window", encodeRange(group.window)},
-            {"widthMm", group.widthMm}, {"normalization", encodeNormalization(group.normalization)},
+            {"autoWindow", group.autoWindow}, {"widthMm", group.widthMm},
+            {"normalization", encodeNormalization(group.normalization)},
             {"comparison", QJsonObject{{"mode", comparisonKey(group.comparison.mode)},
                 {"offset", group.comparison.offset}, {"reference", group.comparison.reference},
                 {"reverse", group.comparison.reverse}}},

@@ -84,25 +84,21 @@ void ProjectWindow::exportCurrent(bool all) {
     QStringList errors;
     for (qsizetype i = 0; i < outputs.size(); ++i) {
         const auto &entry = all ? project_->groups[i] : *active;
-        const auto save = [&](const RootCanvas &canvas) {
+        const auto save = [&](const EnergyGroup &group, const RootCanvas &canvas) {
             QString error;
-            if (!exportGroup(outputs[i], outputFormat, widthMm > 0 ? widthMm : entry.widthMm, entry, canvas, error))
+            if (!exportGroup(outputs[i], outputFormat, widthMm > 0 ? widthMm : group.widthMm, group, canvas, error))
                 errors.append(QStringLiteral("%1：%2").arg(QFileInfo(outputs[i]).fileName(), error));
         };
         if (!all) {
-            save(*canvas_);
+            save(entry, *canvas_);
             continue;
         }
         // Re-evaluate sources for every group. These settings are independent of the active canvas.
         auto ready = entry;
-        for (auto &series : ready.series) {
-            series.available = QFileInfo(series.sourcePath).isFile();
-            if (series.available && !files_.contains(series.sourcePath))
-                files_.insert(series.sourcePath, SpectrumFile::read(series.sourcePath));
-        }
+        resolveWindow(ready);
         RootCanvas canvas;
         canvas.setData(ready, prepare(ready, files_));
-        save(canvas);
+        save(ready, canvas);
     }
     if (!errors.isEmpty())
         QMessageBox::critical(this, "导出失败", errors.join('\n'));

@@ -24,6 +24,7 @@ struct EnergyGroup {
     QString id;
     QString name;
     Range window;
+    bool autoWindow = false;
     Normalization normalization;
     Comparison comparison;
     PlotOptions plot;

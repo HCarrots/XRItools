@@ -307,7 +307,10 @@ QWidget *ProjectWindow::groupPanel() {
     auto *norm = column(layout, 0);
     auto *comparison = column(layout, 1);
     auto *axes = column(layout, 2);
-    norm->addRow("窗口 (eV)", window_.create(page, "compareWindow"));
+    autoWindow_ = new QCheckBox("自动", page);
+    autoWindow_->setObjectName("compareAutoWindow");
+    autoWindow_->setToolTip("取组内谱线的最低和最高能量。");
+    norm->addRow("窗口 (eV)", row(page, {window_.create(page, "compareWindow"), autoWindow_}));
     norm_.add(norm, page);
     norm_.mode->setObjectName("compareNormalization");
 
@@ -338,7 +341,7 @@ QWidget *ProjectWindow::groupPanel() {
     const auto apply = [this] { applyGroup(); };
     for (auto *combo : {norm_.mode, comparison_, reference_})
         connect(combo, &QComboBox::currentIndexChanged, this, apply);
-    for (auto *check : {norm_.percent, norm_.baseline, reverse_, manualX_, manualY_, log_, grid_, invert_})
+    for (auto *check : {autoWindow_, norm_.percent, norm_.baseline, reverse_, manualX_, manualY_, log_, grid_, invert_})
         connect(check, &QCheckBox::toggled, this, apply);
     for (const auto &range : {window_, norm_.edge, norm_.background, xRange_, yRange_})
         for (auto *field : {range.low, range.high})
@@ -590,7 +593,10 @@ void ProjectWindow::loadControls() {
     up_->setEnabled(index > 0);
     down_->setEnabled(index + 1 < project_->groups.size());
     delete_->setEnabled(project_->groups.size() > 1);
+    autoWindow_->setChecked(active->autoWindow);
     window_.set(active->window);
+    window_.low->setEnabled(!active->autoWindow);
+    window_.high->setEnabled(!active->autoWindow);
     norm_.set(active->normalization);
     comparison_->setCurrentIndex(int(active->comparison.mode));
     step_->setValue(active->comparison.offset);
@@ -635,19 +641,41 @@ void ProjectWindow::loadControls() {
     channel_->setEnabled(channel_->count() > 1);
 }
 
+bool ProjectWindow::resolveWindow(EnergyGroup &group) {
+    std::optional<Range> extent;
+    for (auto &entry : group.series) {
+        entry.available = QFileInfo(entry.sourcePath).isFile();
+        if (entry.available && !files_.contains(entry.sourcePath))
+            files_.insert(entry.sourcePath, SpectrumFile::read(entry.sourcePath));
+        else if (!entry.available)
+            files_.remove(entry.sourcePath);
+        if (!group.autoWindow || !entry.available)
+            continue;
+        const auto file = files_.constFind(entry.sourcePath);
+        if (!file->error.isEmpty() || file->energy.isEmpty() || !file->channels.contains(entry.channel))
+            continue;
+        const Range span{file->energy.first(), file->energy.last()};
+        if (!extent)
+            extent = span;
+        else {
+            extent->low = std::min(extent->low, span.low);
+            extent->high = std::max(extent->high, span.high);
+        }
+    }
+    if (!extent || !extent->valid() || (extent->low == group.window.low && extent->high == group.window.high))
+        return false;
+    group.window = *extent;
+    return true;
+}
+
 void ProjectWindow::draw() {
     auto *active = group();
     if (!active) {
         canvas_->setData({}, {});
         return;
     }
-    for (auto &entry : active->series) {
-        entry.available = QFileInfo(entry.sourcePath).isFile();
-        if (entry.available && !files_.contains(entry.sourcePath))
-            files_.insert(entry.sourcePath, SpectrumFile::read(entry.sourcePath));
-        else if (!entry.available)
-            files_.remove(entry.sourcePath);
-    }
+    if (resolveWindow(*active))
+        modified();
     auto curves = prepare(*active, files_);
     auto *root = tree_->topLevelItem(0);
     QTreeWidgetItem *groupItem = nullptr;
@@ -709,7 +737,8 @@ void ProjectWindow::applyGroup() {
     auto *active = group();
     if (!active)
         return;
-    const auto window = window_.get();
+    const bool automatic = autoWindow_->isChecked();
+    const auto window = automatic || active->autoWindow ? active->window : window_.get();
     const auto normalization = norm_.get();
     const PlotOptions plot{manualX_->isChecked() ? std::make_optional(xRange_.get()) : std::nullopt,
         manualY_->isChecked() ? std::make_optional(yRange_.get()) : std::nullopt,
@@ -729,20 +758,22 @@ void ProjectWindow::applyGroup() {
     const auto &old = active->normalization;
     const auto &c = active->comparison;
     const auto &p = active->plot;
-    if (same(active->window, window) && old.mode == normalization.mode && old.percent == normalization.percent &&
+    if (active->autoWindow == automatic && same(active->window, window) &&
+        old.mode == normalization.mode && old.percent == normalization.percent &&
         same(old.edge, normalization.edge) && old.baselineEnabled == normalization.baselineEnabled &&
         same(old.baseline, normalization.baseline) &&
         c.mode == comparison.mode && c.offset == comparison.offset && c.reference == comparison.reference &&
         c.reverse == comparison.reverse && sameRange(p.xRange, plot.xRange) && sameRange(p.yRange, plot.yRange) &&
         p.logY == plot.logY && p.grid == plot.grid && p.invertX == plot.invertX)
         return;
+    active->autoWindow = automatic;
     active->window = window;
     active->normalization = normalization;
     active->comparison = comparison;
     active->plot = plot;
     modified();
-    loadControls();
     draw();
+    loadControls();
 }
 
 void ProjectWindow::applySeries() {
@@ -991,7 +1022,11 @@ void ProjectWindow::copySeries() {
     }
     bool accepted = false;
     const auto name = QInputDialog::getItem(this, "复制系列", "目标能区组", names, 0, false, &accepted);
-    if (accepted && !insertSeries(*destinations[names.indexOf(name)], *series(), false).isEmpty()) {
+    if (!accepted)
+        return;
+    auto &target = *destinations[names.indexOf(name)];
+    if (!insertSeries(target, *series(), false).isEmpty()) {
+        resolveWindow(target);
         modified();
         refresh(selection_);
     }

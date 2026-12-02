@@ -10,6 +10,7 @@
 #include <QRawFont>
 #include "compare/Export.h"
 #include <QAction>
+#include <QCheckBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QPdfDocument>
@@ -36,6 +37,7 @@ private slots:
     void projects();
     void comparisonAndRender();
     void windowGroups();
+    void automaticGroupWindow();
     void importArbitraryNames();
     void exports();
     void realCarbon();
@@ -152,6 +154,8 @@ void CompareTests::projects() {
     CompareProject loaded;
     QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
     QCOMPARE(loaded.activeGroup, second);
+    QVERIFY(loaded.groups[0].autoWindow);
+    QVERIFY(loaded.groups[1].autoWindow);
     QCOMPARE(loaded.groups[0].window.low, 280.0);
     QCOMPARE(loaded.groups[0].normalization.mode, NormalizationMode::Area);
     QCOMPARE(loaded.groups[0].widthMm, 86.36);
@@ -256,9 +260,21 @@ void CompareTests::windowGroups() {
     series.displayName = "Trace";
     project.groups[0].series.append(series);
     project.defaults = {NormalizationMode::Peak, {500, 520}, 177.8};
-    project.addGroup().series.append(series);
+    auto &manual = project.addGroup();
+    manual.autoWindow = false;
+    manual.series.append(series);
     QString error;
     QVERIFY2(project.save(path, error), qPrintable(error));
+    // A v0.6.1 project has no autoWindow field, and its window is manual.
+    QFile legacy(path);
+    QVERIFY(legacy.open(QIODevice::ReadOnly));
+    auto bytes = legacy.readAll();
+    legacy.close();
+    QVERIFY(bytes.contains("\"autoWindow\": false,"));
+    bytes.replace("\"autoWindow\": false,", "");
+    QVERIFY(legacy.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(legacy.write(bytes), bytes.size());
+    legacy.close();
 
     ProjectWindow window;
     QVERIFY(window.openProject(path));
@@ -266,12 +282,15 @@ void CompareTests::windowGroups() {
     auto *low = window.findChild<QDoubleSpinBox *>("compareWindowLow");
     auto *high = window.findChild<QDoubleSpinBox *>("compareWindowHigh");
     auto *mode = window.findChild<QComboBox *>("compareNormalization");
+    auto *automatic = window.findChild<QCheckBox *>("compareAutoWindow");
     auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
-    QVERIFY(tree && low && high && mode && canvas);
+    QVERIFY(tree && low && high && mode && automatic && canvas);
+    QVERIFY(!automatic->isChecked());
     QCOMPARE(low->value(), 500.0);
     QCOMPARE(mode->currentIndex(), int(NormalizationMode::Peak));
     QVERIFY(!canvas->curves()[0].error.isEmpty());
     tree->setCurrentItem(tree->topLevelItem(0)->child(0));
+    QVERIFY(automatic->isChecked());
     QCOMPARE(low->value(), 280.0);
     QCOMPARE(high->value(), 310.0);
     QCOMPARE(mode->currentIndex(), int(NormalizationMode::Area));
@@ -288,6 +307,66 @@ void CompareTests::windowGroups() {
     QCOMPARE(missing->foreground(0).color(), QColor("#656f79"));
     QVERIFY(canvas->curves()[0].plotted.isEmpty());
 }
+
+void CompareTests::automaticGroupWindow() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto first = writeFile(directory, "Energy(eV)\tIntensity\n519.25\t2\n535\t3\n552\t2\n", "first");
+    const auto higher = writeFile(directory, "Energy(eV)\tIntensity\n520.5\t2\n551\t3\n555.75\t2\n", "higher");
+    const auto wider = writeFile(directory, "Energy(eV)\tIntensity\n518.125\t2\n540\t3\n563.25\t2\n", "wider");
+    QVERIFY(!first.isEmpty() && !higher.isEmpty() && !wider.isEmpty());
+    const auto path = directory.filePath("window.compare.json");
+    QString error;
+    QVERIFY2(CompareProject::create("Window").save(path, error), qPrintable(error));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.show();
+    auto *automatic = window.findChild<QCheckBox *>("compareAutoWindow");
+    auto *low = window.findChild<QDoubleSpinBox *>("compareWindowLow");
+    auto *high = window.findChild<QDoubleSpinBox *>("compareWindowHigh");
+    const auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
+    QVERIFY(automatic && low && high && canvas);
+    QVERIFY(automatic->isChecked());
+    QVERIFY(!low->isEnabled() && !high->isEnabled());
+
+    dropUrls(window, {QUrl::fromLocalFile(first)});
+    QCOMPARE(low->value(), 519.25);
+    QCOMPARE(high->value(), 552.0);
+    QCOMPARE(canvas->curves().first().normalized.coverage, 1.0);
+    dropUrls(window, {QUrl::fromLocalFile(higher)});
+    QCOMPARE(low->value(), 519.25);
+    QCOMPARE(high->value(), 555.75);
+    QCOMPARE(canvas->curves().first().effective.window.high, 555.75);
+
+    automatic->setChecked(false);
+    QVERIFY(low->isEnabled() && high->isEnabled());
+    high->setValue(548);
+    QVERIFY(QMetaObject::invokeMethod(high, "editingFinished", Qt::DirectConnection));
+    dropUrls(window, {QUrl::fromLocalFile(wider)});
+    QCOMPARE(low->value(), 519.25);
+    QCOMPARE(high->value(), 548.0);
+    automatic->setChecked(true);
+    QCOMPARE(low->value(), 518.125);
+    QCOMPARE(high->value(), 563.25);
+
+    const auto actions = window.findChildren<QAction *>();
+    const auto remove = std::find_if(actions.cbegin(), actions.cend(), [](const QAction *action) {
+        return action->text() == QStringLiteral("移除系列");
+    });
+    QVERIFY(remove != actions.cend() && (*remove)->isEnabled());
+    (*remove)->trigger();
+    QCOMPARE(low->value(), 519.25);
+    QCOMPARE(high->value(), 555.75);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
+    CompareProject loaded;
+    QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
+    QVERIFY(loaded.groups.first().autoWindow);
+    QCOMPARE(loaded.groups.first().window.low, 519.25);
+    QCOMPARE(loaded.groups.first().window.high, 555.75);
+}
+
 void CompareTests::importArbitraryNames() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -421,6 +500,7 @@ void CompareTests::realCarbon() {
     auto project = CompareProject::create("Carbon K");
     auto &group = project.groups.first();
     group.name = "C K edge";
+    group.autoWindow = false;
     QString error;
     const auto projectPath = QDir(qa).filePath("Carbon-K.compare.json");
     QVERIFY2(project.save(projectPath, error), qPrintable(error));
