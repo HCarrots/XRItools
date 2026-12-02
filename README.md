@@ -8,6 +8,8 @@ C++17 / Qt 6 Widgets / HDF5 编写的 Windows 和 Linux 同步辐射数据浏览
 
 Windows 便携包完整解压后运行 `XRI/XRI.exe`。Linux 安装包安装后从应用菜单打开 XRI，或在终端运行 `XRI`。
 
+同目录的 `XRICompare.exe` 用于按能区组比较已导出的谱线。用法见 [XRICompare 多谱比较](docs/spectrum-comparison.md)。
+
 直接启动时会弹出「加载数据」。可多次使用「添加本地文件」和「添加数据库文件」，将两种来源的文件加入同一份清单。数据库入口会搜索选定目录及其子目录。核对文件名和完整路径后，点击「导入」。也可以取消，进入主界面后使用「文件」菜单导入或拖入数据文件。
 
 通过「文件 → 保存工作区」生成工作区 JSON。下次启动时，在「加载数据」中点击「恢复工作区」，选择这份 JSON，即可恢复输出目录、已导入文件、当前文件及上次浏览的数据集、帧和预览页。JSON 记录原始数据的路径。若要一起迁移工作区和原始数据，可将文件放在 JSON 所在目录或它的子目录内后再保存。恢复时如有文件无法打开，其他可用文件仍会载入。
@@ -291,7 +293,7 @@ Qt 部署使用官方 [windeployqt](https://doc.qt.io/qt-6/windows-deployment.ht
 在 Ubuntu 上用系统 Qt 和 HDF5 构建。Windows 与 Linux 应分别使用各自的构建目录。
 
 ```sh
-sudo apt install build-essential cmake ninja-build file qt6-base-dev qt6-l10n-tools qt6-translations-l10n libqt6svg6 libhdf5-dev fonts-noto-cjk
+sudo apt install build-essential cmake ninja-build file qt6-base-dev qt6-l10n-tools qt6-translations-l10n qt6-svg-dev qt6-pdf-dev libhdf5-dev fonts-noto-cjk
 cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/linux --parallel 2
 ctest --test-dir build/linux --output-on-failure

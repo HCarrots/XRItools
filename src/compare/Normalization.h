@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QVector>
+#include <limits>
 
 namespace compare {
 struct Range {
@@ -21,7 +22,7 @@ struct Normalization {
 
 struct NormalizedSpectrum {
     QVector<double> values;
-    double area = 0;
+    double area = std::numeric_limits<double>::quiet_NaN();
     double coverage = 0;
     double divisor = 1;
     QString error;

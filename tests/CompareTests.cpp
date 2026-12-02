@@ -4,6 +4,14 @@
 
 #include "compare/ProjectWindow.h"
 #include "compare/RootStyle.h"
+#include "UiTheme.h"
+#include <QDragEnterEvent>
+#include <QMimeData>
+#include <QRawFont>
+#include "compare/Export.h"
+#include <QDir>
+#include <QPdfDocument>
+#include <QSvgRenderer>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
@@ -18,11 +26,14 @@ using namespace compare;
 class CompareTests : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase();
     void parseTsv();
     void normalization();
     void projects();
     void comparisonAndRender();
     void windowGroups();
+    void exports();
+    void realCarbon();
 };
 
 static QString writeFile(const QTemporaryDir &directory, const QByteArray &bytes) {
@@ -33,6 +44,10 @@ static QString writeFile(const QTemporaryDir &directory, const QByteArray &bytes
     return path;
 }
 
+void CompareTests::initTestCase() {
+    UiTheme::configure(*qApp);
+    QVERIFY(QRawFont::fromFont(RootStyle::font(14)).supportsCharacter(QLatin1Char('E')));
+}
 void CompareTests::parseTsv() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -81,6 +96,8 @@ void CompareTests::normalization() {
     settings.mode = NormalizationMode::EdgeStep;
     settings.edge = {.25, 1.25};
     QCOMPARE(normalize(x, x, {0, 2}, settings).divisor, .75);
+    settings.edge = {0, 4};
+    QCOMPARE(normalize({0, 1, 4}, {0, 1, 5}, {0, 4}, settings).divisor, 2.0);
     settings.mode = NormalizationMode::None;
     settings.baselineEnabled = true;
     settings.baseline = {0, 2};
@@ -253,6 +270,111 @@ void CompareTests::windowGroups() {
     QVERIFY(missing->text(0).contains(QStringLiteral("缺失")));
     QCOMPARE(missing->foreground(0).color(), QColor("#656f79"));
     QVERIFY(canvas->curves()[0].plotted.isEmpty());
+}
+void CompareTests::exports() {
+    QTemporaryDir directory;
+    const auto path = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n290\t4\n310\t2\n");
+    EnergyGroup group;
+    group.name = "Carbon";
+    SpectrumSeries series;
+    series.sourcePath = path;
+    series.channel = "Intensity";
+    series.displayName = "carbon";
+    series.available = true;
+    group.series.append(series);
+    QHash<QString, SpectrumFile> sources{{path, SpectrumFile::read(path)}};
+    RootCanvas canvas;
+    canvas.setData(group, prepare(group, sources));
+    QString error;
+
+    for (const auto &[width, size] : {std::pair{86.36, QSize(1020, 714)}, std::pair{177.8, QSize(2100, 1470)}}) {
+        const auto png = directory.filePath("figure.png");
+        QVERIFY2(exportGroup(png, ExportFormat::Png, width, group, canvas, error), qPrintable(error));
+        const QImage image(png);
+        QCOMPARE(image.size(), size);
+        QCOMPARE(image.dotsPerMeterX(), 11811);
+        QCOMPARE(image.dotsPerMeterY(), 11811);
+    }
+
+    const auto svg = directory.filePath("figure.svg");
+    QVERIFY2(exportGroup(svg, ExportFormat::Svg, 86.36, group, canvas, error), qPrintable(error));
+    QSvgRenderer renderer(svg);
+    QVERIFY(renderer.isValid());
+    const auto pdf = directory.filePath("figure.pdf");
+    QVERIFY2(exportGroup(pdf, ExportFormat::Pdf, 86.36, group, canvas, error), qPrintable(error));
+    QPdfDocument document;
+    QCOMPARE(document.load(pdf), QPdfDocument::Error::None);
+    QCOMPARE(document.pageCount(), 1);
+    QVERIFY(!document.render(0, QSize(480, 336)).isNull());
+
+    const auto tsv = directory.filePath("spectra.tsv");
+    QVERIFY2(exportGroup(tsv, ExportFormat::Tsv, 86.36, group, canvas, error), qPrintable(error));
+    QFile file(tsv);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto bytes = file.readAll();
+    file.close();
+    QVERIFY(bytes.contains("# 1\tcarbon\tIntensity\tarea\t280\t310\t90\t1\t0"));
+    QVERIFY(bytes.contains("energy\t1_carbon_raw\t1_carbon_normalized"));
+    QVERIFY(bytes.contains("280\t2\t"));
+    QVERIFY(!exportGroup(tsv, ExportFormat::Png, 10, group, canvas, error));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), bytes);
+}
+
+void CompareTests::realCarbon() {
+    const auto input = qEnvironmentVariable("XRI_COMPARE_REAL_ROOT");
+    if (input.isEmpty() || !QFileInfo(input).isDir())
+        QSKIP("Local spectroscopy results are unavailable.");
+    const QDir results(input);
+    const auto diamond = results.entryList({"Diamond_C_K_raw_*"}, QDir::Dirs, QDir::Name | QDir::Reversed);
+    const auto graphite = results.entryList({"graphite_C_K_raw_*"}, QDir::Dirs, QDir::Name | QDir::Reversed);
+    if (diamond.isEmpty() || graphite.isEmpty())
+        QSKIP("Diamond and graphite carbon K-edge samples are unavailable.");
+
+    QTemporaryDir directory;
+    const auto acceptance = qEnvironmentVariable("XRI_COMPARE_ACCEPTANCE_DIRECTORY");
+    const auto qa = acceptance.isEmpty() ? directory.path() : acceptance;
+    QVERIFY(QDir().mkpath(qa));
+    auto project = CompareProject::create("Carbon K");
+    auto &group = project.groups.first();
+    group.name = "C K edge";
+    QString error;
+    const auto projectPath = QDir(qa).filePath("Carbon-K.compare.json");
+    QVERIFY2(project.save(projectPath, error), qPrintable(error));
+
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    ProjectWindow window;
+    QVERIFY(window.openProject(projectPath));
+    window.show();
+    QMimeData dropped;
+    dropped.setUrls({QUrl::fromLocalFile(results.absoluteFilePath(diamond.first())),
+                     QUrl::fromLocalFile(results.absoluteFilePath(graphite.first()))});
+    QDragEnterEvent enter(QPoint(400, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&window, &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(QPointF(400, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&window, &drop);
+    QVERIFY(drop.isAccepted());
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
+    const auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
+    QVERIFY(canvas);
+    QCOMPARE(canvas->curves().size(), 2);
+    for (const auto &curve : canvas->curves()) {
+        QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
+        QCOMPARE(curve.normalized.coverage, 1.0);
+        QCOMPARE(curve.plotted.size(), curve.energy.size());
+        QVERIFY(curve.normalized.area > 0);
+        const auto unitArea = normalize(curve.energy, curve.normalized.values, group.window, {}).area;
+        QVERIFY(std::abs(unitArea - 1) < 1e-12);
+    }
+
+    if (!acceptance.isEmpty()) {
+        for (const auto &[format, file] : {std::pair{ExportFormat::Png, "Carbon-K.png"},
+                 {ExportFormat::Svg, "Carbon-K.svg"}, {ExportFormat::Pdf, "Carbon-K.pdf"},
+                 {ExportFormat::Tsv, "Carbon-K.tsv"}})
+            QVERIFY2(exportGroup(QDir(qa).filePath(file), format, 177.8, group, *canvas, error), qPrintable(error));
+    }
 }
 QTEST_MAIN(CompareTests)
 #include "CompareTests.moc"

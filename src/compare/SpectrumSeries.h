@@ -23,5 +23,6 @@ struct SpectrumSeries {
     double scale = 1;
     std::optional<SeriesNormalization> normalizationOverride;
     bool available = false;
+    QString originalPath;
 };
 } // namespace compare

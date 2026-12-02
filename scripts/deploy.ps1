@@ -42,24 +42,34 @@ if ($PSBoundParameters.ContainsKey('SigningCertificateThumbprint')) {
 & "$PSScriptRoot\build.ps1" -QtRoot $QtRoot -Hdf5Root $Hdf5Root -BuildDirectory $BuildDirectory -Test
 if (![IO.Path]::IsPathRooted($BuildDirectory)) { $BuildDirectory = Join-Path $projectRoot $BuildDirectory }
 if (![IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory = Join-Path $projectRoot $OutputDirectory }
-$app = Join-Path $BuildDirectory 'XRI.exe'
-$signingCopy = $null
+$executables = @('XRI.exe', 'XRICompare.exe')
+$deploySources = @{}
+$signingCopies = @()
 try {
-    if ($certificate) {
-        $signingCopy = Join-Path $BuildDirectory ("XRI-sign-{0}.exe" -f [Guid]::NewGuid())
-        Copy-Item -LiteralPath $app -Destination $signingCopy
-        $signArgs = @('sign', '/sha1', $thumbprint, '/fd', 'SHA256', '/tr', $TimestampUrl, '/td', 'SHA256')
-        if ($machineStore) { $signArgs += '/sm' }
-        & $signTool @signArgs $signingCopy
-        if ($LASTEXITCODE -ne 0) { throw 'Authenticode signing failed. The portable executable was not changed.' }
-        & $signTool verify /pa /tw /v $signingCopy
-        if ($LASTEXITCODE -ne 0) { throw 'Authenticode verification failed. The portable executable was not changed.' }
-        $app = $signingCopy
+    foreach ($executable in $executables) {
+        $source = Join-Path $BuildDirectory $executable
+        if ($certificate) {
+            $signingCopy = Join-Path $BuildDirectory ("{0}-sign-{1}.exe" -f [IO.Path]::GetFileNameWithoutExtension($executable), [Guid]::NewGuid())
+            $signingCopies += $signingCopy
+            Copy-Item -LiteralPath $source -Destination $signingCopy
+            $signArgs = @('sign', '/sha1', $thumbprint, '/fd', 'SHA256', '/tr', $TimestampUrl, '/td', 'SHA256')
+            if ($machineStore) { $signArgs += '/sm' }
+            & $signTool @signArgs $signingCopy
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $executable." }
+            & $signTool verify /pa /tw /v $signingCopy
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed for $executable." }
+            $source = $signingCopy
+        }
+        $deploySources[$executable] = $source
     }
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-    Copy-Item -LiteralPath $app -Destination (Join-Path $OutputDirectory 'XRI.exe') -Force
+    foreach ($executable in $executables) {
+        Copy-Item -LiteralPath $deploySources[$executable] -Destination (Join-Path $OutputDirectory $executable) -Force
+    }
 } finally {
-    if ($signingCopy -and (Test-Path -LiteralPath $signingCopy)) { Remove-Item -LiteralPath $signingCopy }
+    foreach ($signingCopy in $signingCopies) {
+        if (Test-Path -LiteralPath $signingCopy) { Remove-Item -LiteralPath $signingCopy }
+    }
 }
 $modelSource = "$projectRoot\build\roi-maskrcnn\roi-maskrcnn.pt"
 if (Test-Path -LiteralPath $modelSource -PathType Leaf) {
@@ -78,6 +88,8 @@ if (!$deployTool) { throw 'windeployqt.exe was not found in the Qt SDK.' }
 $qtpaths = @("$QtRoot\bin\qtpaths6.exe", "$QtRoot\bin\qtpaths.exe", "$QtRoot\lib\qt6\bin\qtpaths6.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 & $deployTool --qtpaths $qtpaths --release --no-translations --no-opengl-sw --compiler-runtime "$OutputDirectory\XRI.exe"
 if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
+& $deployTool --qtpaths $qtpaths --release --no-translations --no-opengl-sw --compiler-runtime "$OutputDirectory\XRICompare.exe"
+if ($LASTEXITCODE) { throw 'XRICompare Qt deployment failed.' }
 $qtTranslations = & $qtpaths --query QT_INSTALL_TRANSLATIONS
 if ($LASTEXITCODE -eq 0 -and $qtTranslations) {
     $qtChinese = Join-Path $qtTranslations 'qtbase_zh_CN.qm'
@@ -91,10 +103,12 @@ $cmake = (Get-Command cmake.exe -ErrorAction SilentlyContinue).Source
 if (!$cmake) { $cmake = (Get-ChildItem -LiteralPath "$env:ProgramFiles\Microsoft Visual Studio" -Filter cmake.exe -Recurse | Select-Object -First 1).FullName }
 & $cmake "-DAPP=$OutputDirectory/XRI.exe" "-DOUTPUT=$OutputDirectory" "-DSEARCH_PATHS=$QtRoot/bin;$Hdf5Root/bin;$QtRoot/lib/qt6/bin" -P "$PSScriptRoot\copy-runtime.cmake"
 if ($LASTEXITCODE) { throw 'Runtime dependency deployment failed.' }
+& $cmake "-DAPP=$OutputDirectory/XRICompare.exe" "-DOUTPUT=$OutputDirectory" "-DSEARCH_PATHS=$QtRoot/bin;$QtRoot/lib/qt6/bin" -P "$PSScriptRoot\copy-runtime.cmake"
+if ($LASTEXITCODE) { throw 'XRICompare runtime dependency deployment failed.' }
 Copy-Item -LiteralPath "$projectRoot\README.md", "$projectRoot\LICENSE", "$projectRoot\THIRD_PARTY.md" -Destination $OutputDirectory -Force
 $docsDirectory = Join-Path $OutputDirectory 'docs'
 New-Item -ItemType Directory -Path $docsDirectory -Force | Out-Null
-Copy-Item -LiteralPath "$projectRoot\docs\data-layout.md" -Destination $docsDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\docs\data-layout.md", "$projectRoot\docs\spectrum-comparison.md" -Destination $docsDirectory -Force
 # Conda packages retain their upstream notices in the package cache.
 $binaryNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter '*.dll' | ForEach-Object { [void]$binaryNames.Add($_.Name) }
@@ -150,3 +164,4 @@ foreach ($example in @('DT_Be_ROI.txt', 'imaging.15469.json')) {
     }
 }
 Write-Host "Ready: $OutputDirectory\XRI.exe"
+Write-Host "Ready: $OutputDirectory\XRICompare.exe"

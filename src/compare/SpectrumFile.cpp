@@ -74,6 +74,10 @@ SpectrumFile SpectrumFile::read(const QString &path) {
         }
         rows.append(std::move(row));
     }
+    if (file.error() != QFileDevice::NoError) {
+        data.error = file.errorString();
+        return data;
+    }
     QList<qsizetype> selected;
     for (qsizetype i = 0; i < numeric.size(); ++i) {
         if (!numeric[i])

@@ -208,6 +208,7 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
                 const auto source = fields.string("path");
                 if (source.isEmpty())
                     JsonObject::fail(QStringLiteral("path"));
+                series.originalPath = source;
                 series.sourcePath = QDir::cleanPath(directory.absoluteFilePath(source));
                 series.available = QFileInfo(series.sourcePath).isFile();
                 series.channel = fields.string("channel");
@@ -255,7 +256,11 @@ bool CompareProject::save(const QString &path, QString &error) const {
                 object.insert("window", encodeRange(series.normalizationOverride->window));
                 over = object;
             }
-            seriesJson.append(QJsonObject{{"id", series.id}, {"path", directory.relativeFilePath(series.sourcePath)},
+            auto storedPath = directory.relativeFilePath(series.sourcePath);
+            if (!series.available && !series.originalPath.isEmpty() &&
+                QDir::cleanPath(directory.absoluteFilePath(series.originalPath)) == series.sourcePath)
+                storedPath = series.originalPath;
+            seriesJson.append(QJsonObject{{"id", series.id}, {"path", storedPath},
                 {"channel", series.channel}, {"label", series.displayName}, {"color", series.colorKey},
                 {"marker", series.marker}, {"lineWidth", series.lineWidth}, {"offset", series.offset},
                 {"scale", series.scale}, {"visible", series.visible}, {"normalizationOverride", over}});

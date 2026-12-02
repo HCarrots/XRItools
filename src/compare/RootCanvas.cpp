@@ -49,7 +49,7 @@ QString annotation(const EnergyGroup &group) {
 
 Range extent(double low, double high, bool log) {
     if (!std::isfinite(low) || !std::isfinite(high))
-        return log ? Range{0, 1} : Range{0, 1};
+        return {0, 1};
     if (high == low) {
         const double padding = log ? .5 : std::max(1., std::abs(high) * .05);
         return {low - padding, high + padding};
@@ -298,7 +298,7 @@ void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
     const QFontMetricsF metrics(p.font());
     QStringList names;
     double legendWidth = 0;
-    const double nameSpace = std::max(10., box.width() * .44 - 46);
+    const double nameSpace = std::max(10., box.width() * .65 - 46);
     for (const auto &curve : curves_) {
         if (curve.plotted.isEmpty())
             continue;

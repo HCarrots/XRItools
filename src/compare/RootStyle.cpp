@@ -1,14 +1,6 @@
 #include "RootStyle.h"
 
-#include <QFontDatabase>
-#include <QStringList>
-
 namespace compare::RootStyle {
-void loadFonts() {
-    QFontDatabase::addApplicationFont(QStringLiteral(":/assets/fonts/NotoSans-Regular.ttf"));
-    QFontDatabase::addApplicationFont(QStringLiteral(":/assets/fonts/NotoSans-Bold.ttf"));
-}
-
 QColor color(qsizetype index) {
     static const QColor colors[] = {Qt::black, QColor("#ff0000"), QColor("#0000ff"),
         QColor("#009900"), QColor("#ff00ff"), QColor("#ff9900"), QColor("#009999")};
@@ -16,7 +8,8 @@ QColor color(qsizetype index) {
 }
 
 QFont font(int pixels) {
-    QFont result(QStringLiteral("Noto Sans"));
+    QFont result;
+    result.setFamilies({QStringLiteral("Noto Sans"), QStringLiteral("Source Han Sans CN")});
     result.setPixelSize(pixels);
     return result;
 }

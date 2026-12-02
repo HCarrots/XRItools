@@ -108,12 +108,16 @@ NormalizedSpectrum normalize(const QVector<double> &x, const QVector<double> &y,
         break;
     }
     case NormalizationMode::EdgeStep: {
-        const auto edge = clipped(x, settings.edge);
-        if (!settings.edge.valid() || !edge.valid()) {
-            result.error = QStringLiteral("前边区与谱线无有效重叠。");
+        const auto first = std::lower_bound(x.begin(), x.end(), settings.edge.low) - x.begin();
+        const auto last = std::upper_bound(x.begin(), x.end(), settings.edge.high) - x.begin();
+        if (!settings.edge.valid() || first >= last) {
+            result.error = QStringLiteral("前边区内没有可用能量点。");
             return result;
         }
-        result.divisor = integrate(x, corrected, edge) / (edge.high - edge.low);
+        double sum = 0;
+        for (auto i = first; i < last; ++i)
+            sum += corrected[i];
+        result.divisor = sum / double(last - first);
         break;
     }
     }

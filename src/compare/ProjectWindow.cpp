@@ -169,6 +169,7 @@ void ProjectWindow::setupMenus() {
     auto *file = menuBar()->addMenu("项目");
     groupMenu_ = menuBar()->addMenu("能区组");
     seriesMenu_ = menuBar()->addMenu("系列");
+    auto *exports = menuBar()->addMenu("导出");
     auto *toolbar = addToolBar("项目");
     toolbar->setMovable(false);
     const auto add = [this](QMenu *menu, const QString &name, auto task,
@@ -222,6 +223,9 @@ void ProjectWindow::setupMenus() {
         modified();
         refresh();
     });
+    toolbar->addSeparator();
+    toolbar->addAction(add(exports, "导出当前组", [this] { exportCurrent(false); }));
+    add(exports, "导出全部组", [this] { exportCurrent(true); });
 }
 
 QWidget *ProjectWindow::startup() {
