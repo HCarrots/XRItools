@@ -1,17 +1,21 @@
 #include "MainWindow.h"
 #include "BondWorkspace.h"
 #include "ImagingDialog.h"
+#include "ImagingIO.h"
 #include "RoiDetectionDialog.h"
 #include "RoiDialog.h"
 #include "ScientificPlot.h"
 #include "SpectroscopyDialog.h"
+#include "UiLanguage.h"
 #include "WorkflowUi.h"
 #include "WorkspacePaths.h"
+#include <QDataStream>
 #include <QDirIterator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtWidgets>
@@ -19,11 +23,93 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 constexpr int PathRole = Qt::UserRole, GroupRole = Qt::UserRole + 1, LoadedRole = Qt::UserRole + 2,
-              DepthRole = Qt::UserRole + 3, FileRole = Qt::UserRole + 4;
+              DepthRole = Qt::UserRole + 3, FileRole = Qt::UserRole + 4, SessionRole = Qt::UserRole + 5,
+              LoadingRole = Qt::UserRole + 6;
+constexpr auto WorkspaceFormat = "xri-workspace";
+constexpr int WorkspaceVersion = 1;
+#ifdef Q_OS_WIN
+constexpr auto FilePathCase = Qt::CaseInsensitive;
+#else
+constexpr auto FilePathCase = Qt::CaseSensitive;
+#endif
+
+QString resolvedFilePath(const QString &path) {
+    const QFileInfo info(path);
+    const auto canonical = info.canonicalFilePath();
+    return canonical.isEmpty() ? info.absoluteFilePath() : canonical;
+}
+
+struct FileCheck {
+    QString file, error;
+};
+
+FileCheck checkFile(const QString &path) {
+    const auto file = resolvedFilePath(path);
+    try {
+        HdfFile::checkReadable(file);
+        return {file, {}};
+    } catch (const std::exception &e) {
+        return {{}, QFileInfo(file).fileName() + "\n" + QString::fromUtf8(e.what())};
+    }
+}
+
+struct Branch {
+    QVector<HdfNode> children;
+    QString error;
+};
+
+Branch readBranch(const QString &file, const QString &path) {
+    try {
+        return {HdfFile::children(file, path), {}};
+    } catch (const std::exception &e) {
+        return {{}, QString::fromUtf8(e.what())};
+    }
+}
+
+qsizetype memoryCost(const HdfNode &node) {
+    qsizetype bytes = sizeof(node) + node.dims.size() * sizeof(quint64) +
+                      2 * (node.name.size() + node.path.size() + node.type.size() + node.shape.size() +
+                           node.link.size());
+    for (const auto &[name, value] : node.attributes)
+        bytes += sizeof(QPair<QString, QString>) + 2 * (name.size() + value.size());
+    return bytes;
+}
+
+qsizetype memoryCost(const DataSlice &slice) {
+    return sizeof(slice) + slice.values.size() * sizeof(double) +
+           (slice.dims.size() + slice.starts.size() + slice.strides.size()) * sizeof(quint64) +
+           2 * (slice.path.size() + slice.text.size());
+}
+
+QString filePathKey(const QString &path) {
+    return FilePathCase == Qt::CaseInsensitive ? path.toCaseFolded() : path;
+}
+
+QTreeWidget *importFileList(QWidget *parent) {
+    auto list = new QTreeWidget(parent);
+    list->setHeaderLabels({QCoreApplication::translate("MainWindow", "文件名"),
+                           QCoreApplication::translate("MainWindow", "完整路径")});
+    list->setColumnWidth(0, 240);
+    list->setRootIsDecorated(false);
+    list->setAlternatingRowColors(true);
+    list->setUniformRowHeights(true);
+    return list;
+}
+
+void appendImportFile(QTreeWidget *list, const QString &path) {
+    const auto displayPath = QDir::toNativeSeparators(path);
+    auto item = new QTreeWidgetItem(list, {QFileInfo(path).fileName(), displayPath});
+    item->setData(0, FileRole, path);
+    item->setToolTip(0, displayPath);
+    item->setToolTip(1, displayPath);
+}
+
 QString sourceFile(QTreeWidgetItem *item) {
     if (!item)
         return {};
@@ -33,6 +119,36 @@ QString sourceFile(QTreeWidgetItem *item) {
 }
 QString value(double v) {
     return QString::number(v, 'g', 10);
+}
+
+void showAlert(QWidget *parent, QMessageBox::Icon severity, const QString &summary,
+               const QString &details = {}) {
+    const auto title = severity == QMessageBox::Warning ? QCoreApplication::translate("MainWindow", "警告")
+                                                        : QCoreApplication::translate("MainWindow", "报错");
+    QMessageBox dialog(severity, title, summary, QMessageBox::Ok, parent);
+    dialog.setTextFormat(Qt::PlainText);
+    dialog.button(QMessageBox::Ok)->setText(QCoreApplication::translate("MainWindow", "确定"));
+    if (!details.isEmpty())
+        dialog.setDetailedText(details);
+    dialog.exec();
+}
+
+void presentWindow(QWidget *window) {
+    window->setWindowState(window->windowState() & ~Qt::WindowMinimized);
+    window->show();
+    window->raise();
+    window->activateWindow();
+}
+
+void placeAnalysisWindow(QWidget *window, const QMenuBar *mainMenu) {
+    window->setWindowFlags(Qt::Window | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+    auto bounds = mainMenu->screen()->availableGeometry().adjusted(12, 36, -12, -12);
+    const auto belowMenu = mainMenu->mapToGlobal(QPoint(0, mainMenu->height())).y() + 8;
+    if (belowMenu > bounds.top() && bounds.bottom() - belowMenu + 1 >= window->minimumHeight())
+        bounds.setTop(belowMenu);
+    window->resize(window->size().boundedTo(bounds.size()));
+    window->move(bounds.topLeft() + QPoint(std::max(0, (bounds.width() - window->width()) / 2),
+                                           std::max(0, (bounds.height() - window->height()) / 2)));
 }
 
 class DatabaseFileModel : public QAbstractTableModel {
@@ -114,8 +230,9 @@ class SliceTableModel : public QAbstractTableModel {
     }
 };
 
-MainWindow::MainWindow(QWidget *parent, Relaunch relaunch)
-    : QMainWindow(parent), m_relaunch(std::move(relaunch)) {
+MainWindow::MainWindow(QWidget *parent, Relaunch relaunch, const QString &language)
+    : QMainWindow(parent), m_relaunch(std::move(relaunch)),
+      m_language(language.isEmpty() ? UiLanguage::preference() : language) {
     setObjectName("XRI.MainWindow");
     setWindowTitle(tr("XRI — 非共振非弹性散射成像数据处理工具"));
     resize(1440, 940);
@@ -125,13 +242,19 @@ MainWindow::MainWindow(QWidget *parent, Relaunch relaunch)
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(90);
     connect(&m_debounce, &QTimer::timeout, this, &MainWindow::startRead);
+    connect(&m_inspector, &QFutureWatcher<Inspection>::finished, this, &MainWindow::finishInspection);
     connect(&m_watcher, &QFutureWatcher<DataSlice>::finished, this, &MainWindow::finishRead);
     connect(&m_exportWatcher, &QFutureWatcher<QString>::finished, this, [this] {
         m_exporting = false;
         m_exportError = m_exportWatcher.result();
         m_exportProgress->hide();
         syncFiles();
-        statusBar()->showMessage(m_exportError.isEmpty() ? tr("HDF5 文件副本已导出") : m_exportError);
+        if (m_exportError.isEmpty())
+            statusBar()->showMessage(tr("导出完成"), 3500);
+        else if (m_exportError == tr("文件导出已取消。"))
+            statusBar()->showMessage(m_exportError, 3500);
+        else
+            showAlert(this, QMessageBox::Critical, tr("导出失败。\n%1").arg(m_exportError));
     });
     m_playTimer.setInterval(120);
     connect(&m_playTimer, &QTimer::timeout, this, [this] {
@@ -145,10 +268,12 @@ MainWindow::MainWindow(QWidget *parent, Relaunch relaunch)
     });
     QSettings settings;
     restoreGeometry(settings.value("geometry").toByteArray());
-    restoreState(settings.value("windowState").toByteArray());
+    if (!m_browser->restoreState(settings.value("browser/splitterState").toByteArray()))
+        m_browser->setSizes({310, width() - 310});
 }
 MainWindow::~MainWindow() {
     m_exportCancel.store(true);
+    m_readCancel.store(true);
     m_exportWatcher.waitForFinished();
     m_watcher.waitForFinished();
 }
@@ -156,46 +281,40 @@ MainWindow::~MainWindow() {
 void MainWindow::buildUi() {
     auto fileMenu = menuBar()->addMenu(tr("文件(&F)"));
     fileMenu->setObjectName("FileMenu");
-    auto selectWorkspace = fileMenu->addAction(WorkflowUi::icon("folder-open"), tr("指定工作区…"));
+    fileMenu->setToolTipsVisible(true);
+    auto selectWorkspace = fileMenu->addAction(WorkflowUi::icon("folder-open"), tr("工作区…"));
     selectWorkspace->setObjectName("SpecifyWorkspace");
-    const auto describeRoot = [this, selectWorkspace] {
+    const auto describeRoot = [selectWorkspace] {
         const auto path = WorkspacePaths::root();
-        selectWorkspace->setStatusTip(path.isEmpty()
-                                          ? tr("选择自动保存配置和结果的工作文件夹")
-                                          : tr("当前工作区 %1").arg(QDir::toNativeSeparators(path)));
+        selectWorkspace->setToolTip(path.isEmpty() ? QString{}
+                                                  : tr("当前工作区 %1").arg(QDir::toNativeSeparators(path)));
     };
     describeRoot();
+    connect(fileMenu, &QMenu::aboutToShow, this, describeRoot);
     connect(selectWorkspace, &QAction::triggered, this, [this, describeRoot] {
         const auto path = QFileDialog::getExistingDirectory(this, tr("指定工作区"), WorkspacePaths::root());
         if (path.isEmpty())
             return;
         try {
-            WorkspacePaths::setRoot(path);
-            if (m_imaging)
-                m_imaging->refreshOutputDestination();
-            if (m_bond)
-                m_bond->refreshOutputDestination();
+            setWorkspaceRoot(path);
             describeRoot();
             statusBar()->showMessage(
-                tr("当前工作区 %1").arg(QDir::toNativeSeparators(WorkspacePaths::root())));
+                tr("当前工作区 %1").arg(QDir::toNativeSeparators(WorkspacePaths::root())), 3500);
         } catch (const std::exception &error) {
-            QMessageBox::warning(this, tr("指定工作区"), QString::fromUtf8(error.what()));
+            showAlert(this, QMessageBox::Critical, tr("无法设置工作区。\n%1").arg(QString::fromUtf8(error.what())));
         }
     });
+    auto saveWorkspace = fileMenu->addAction(tr("保存工作区…"), this, &MainWindow::saveWorkspace);
+    saveWorkspace->setObjectName("SaveWorkspace");
     fileMenu->addSeparator();
     auto open =
-        fileMenu->addAction(WorkflowUi::icon("folder-open"), tr("导入 HDF5 文件(&O)…"), QKeySequence::Open);
+        fileMenu->addAction(WorkflowUi::icon("folder-open"), tr("导入(&O)…"), QKeySequence::Open);
     open->setObjectName("ImportHdfFiles");
-    connect(open, &QAction::triggered, this, [this] {
-        auto files = QFileDialog::getOpenFileNames(
-            this, tr("导入 HDF5 / NeXus 文件（可多选）"), QSettings().value("lastDirectory").toString(),
-            "HDF5 / NeXus (*.nxs *.h5 *.hdf5 *.hdf *.nx5);;All files (*)");
-        openFiles(files);
-    });
-    auto importDatabase = fileMenu->addAction(WorkflowUi::icon("folder-open"), tr("从数据库导入HDF5文件"));
+    connect(open, &QAction::triggered, this, &MainWindow::importHdfFiles);
+    auto importDatabase = fileMenu->addAction(WorkflowUi::icon("folder-open"), tr("从数据库导入…"));
     importDatabase->setObjectName("ImportDatabaseHdfFiles");
     connect(importDatabase, &QAction::triggered, this, &MainWindow::importDatabaseFiles);
-    m_exportAction = fileMenu->addAction(WorkflowUi::icon("download"), tr("导出当前文件副本…"));
+    m_exportAction = fileMenu->addAction(WorkflowUi::icon("download"), tr("导出副本…"));
     m_exportAction->setObjectName("ExportHdfFile");
     connect(m_exportAction, &QAction::triggered, this, [this] {
         auto path = QFileDialog::getSaveFileName(this, tr("导出完整 HDF5 / NeXus 文件副本"),
@@ -206,7 +325,7 @@ void MainWindow::buildUi() {
         if (!path.isEmpty())
             exportFile(path);
     });
-    m_cancelExportAction = fileMenu->addAction(WorkflowUi::icon("square"), tr("取消文件导出"));
+    m_cancelExportAction = fileMenu->addAction(WorkflowUi::icon("square"), tr("停止导出"));
     m_cancelExportAction->setObjectName("CancelHdfExport");
     connect(m_cancelExportAction, &QAction::triggered, this, [this] { m_exportCancel.store(true); });
     fileMenu->addSeparator();
@@ -217,75 +336,53 @@ void MainWindow::buildUi() {
     m_closeAllAction->setObjectName("CloseAllBrowserFiles");
     fileMenu->addSeparator();
     fileMenu->addAction(tr("退出(&X)"), QKeySequence::Quit, this, &QWidget::close);
-    auto viewMenu = menuBar()->addMenu(tr("数据浏览器(&B)"));
-    viewMenu->setObjectName("DataBrowserMenu");
-    auto showBrowser = viewMenu->addAction(tr("显示数据浏览器"));
-    showBrowser->setObjectName("ShowDataBrowser");
-    connect(showBrowser, &QAction::triggered, this, [this] { showWorkspace(m_browser); });
-    viewMenu->addSeparator();
-    const QStringList modes{tr("图像 / 曲线"), tr("数据表"), tr("文本 / 元数据")};
-    for (int i = 0; i < modes.size(); ++i) {
-        auto action = viewMenu->addAction(modes[i]);
-        action->setObjectName(QString("BrowserMode%1").arg(i));
-        connect(action, &QAction::triggered, this, [this, i] {
-            showWorkspace(m_browser);
-            m_tabs->setCurrentIndex(i);
-        });
-    }
-    viewMenu->addSeparator();
-    auto reset = viewMenu->addAction(WorkflowUi::icon("rotate-ccw"), tr("复位图表"));
-    reset->setObjectName("ResetBrowserPlot");
-    connect(reset, &QAction::triggered, this, [this] { m_plot->resetView(); });
     auto roiMenu = menuBar()->addMenu(tr("ROI(&R)"));
     roiMenu->setObjectName("RoiMenu");
     m_roiAction = roiMenu->addAction(tr("手动选取 ROI"));
     m_roiAction->setObjectName("SelectCrystalRois");
     m_roiAction->setEnabled(false);
     connect(m_roiAction, &QAction::triggered, this, [this] { openRoi(); });
-    m_automaticRoiAction = roiMenu->addAction(tr("自动选取 ROI"));
+    m_automaticRoiAction = roiMenu->addAction(tr("自动识别 ROI"));
     m_automaticRoiAction->setObjectName("DetectSpotRois");
     connect(m_automaticRoiAction, &QAction::triggered, this, &MainWindow::openAutomaticRoi);
-    auto textRoi = roiMenu->addAction(tr("文本式ROI转换"));
+    auto textRoi = roiMenu->addAction(tr("转换旧版 ROI…"));
     textRoi->setObjectName("ConvertTextRois");
     connect(textRoi, &QAction::triggered, this, &MainWindow::convertTextRois);
-    auto exportRoi = roiMenu->addAction(tr("JSON 转旧版 ROI 文本…"));
+    auto exportRoi = roiMenu->addAction(tr("导出旧版 ROI…"));
     exportRoi->setObjectName("ExportTextRois");
     connect(exportRoi, &QAction::triggered, this, &MainWindow::exportTextRois);
-    auto spectroscopyMenu = menuBar()->addMenu(tr("谱学(&S)"));
-    auto spectrum = spectroscopyMenu->addAction(WorkflowUi::icon("chart-line"), tr("打开谱学处理工作区"));
+    auto analysisMenu = menuBar()->addMenu(tr("分析(&A)"));
+    analysisMenu->setObjectName("AnalysisMenu");
+    auto spectrum = analysisMenu->addAction(WorkflowUi::icon("chart-line"), tr("谱学"));
     spectrum->setObjectName("SpectroscopyStep0");
     connect(spectrum, &QAction::triggered, this, [this] { openSpectroscopy(); });
-    auto imagingMenu = menuBar()->addMenu(tr("成像(&I)"));
-    auto imaging = imagingMenu->addAction(WorkflowUi::icon("image"), tr("打开成像处理工作区"));
+    auto imaging = analysisMenu->addAction(WorkflowUi::icon("image"), tr("成像"));
     imaging->setObjectName("ImagingStep0");
     connect(imaging, &QAction::triggered, this, [this] { openImaging(); });
-    auto chemicalBondMenu = menuBar()->addMenu(tr("IXS衬度成像(&O)"));
-    chemicalBondMenu
-        ->addAction(WorkflowUi::icon("layers"), tr("打开四维衬度工作区"), this, [this] { openBondImaging(); })
+    analysisMenu
+        ->addAction(WorkflowUi::icon("layers"), tr("IXS 衬度分析"), this, [this] { openBondImaging(); })
         ->setObjectName("OpenBondWorkspace");
     auto language = menuBar()->addMenu(tr("语言(&L)"));
     language->setObjectName("LanguageMenu");
     auto choices = new QActionGroup(language);
-    const auto savedLanguage = QSettings().value("ui/language").toString();
     auto addLanguage = [&](const QString &name, const QString &code) {
         auto action = language->addAction(name);
         action->setObjectName("Language_" + code);
         action->setCheckable(true);
-        action->setChecked(code == (savedLanguage == "en" ? "en" : "zh_CN"));
+        action->setChecked(code == m_language);
         action->setData(code);
         choices->addAction(action);
     };
     addLanguage(tr("简体中文"), "zh_CN");
     addLanguage(QStringLiteral("English"), "en");
     connect(choices, &QActionGroup::triggered, this, [this, choices](QAction *action) {
-        const auto before = QSettings().value("ui/language").toString() == "en" ? "en" : "zh_CN";
-        if (action->data().toString() != before && !restartForLanguage(action->data().toString())) {
+        if (action->data().toString() != m_language && !restartForLanguage(action->data().toString())) {
             for (auto *option : choices->actions())
-                option->setChecked(option->data().toString() == before);
+                option->setChecked(option->data().toString() == m_language);
         }
     });
     auto help = menuBar()->addMenu(tr("帮助(&H)"));
-    help->addAction(tr("关于 XRI"), this, [this] {
+    help->addAction(tr("关于"), this, [this] {
         QMessageBox::about(
             this, tr("关于 XRI"),
             tr("<h3>XRI %1</h3>"
@@ -300,14 +397,27 @@ void MainWindow::buildUi() {
                "<p>源代码：<a href=\"https://github.com/HCarrots/XRItools\">HCarrots/XRItools</a></p>")
                 .arg(QCoreApplication::applicationVersion()));
     });
-    auto explorer = new QDockWidget(tr("文件列表与结构"), this);
-    explorer->setObjectName("ExplorerDock");
     auto explorerBody = new QWidget;
     auto explorerLayout = new QVBoxLayout(explorerBody);
     explorerLayout->setContentsMargins(6, 6, 6, 6);
     explorerLayout->setSpacing(6);
+    auto explorerHeader = new QHBoxLayout;
+    m_fileCount = new QLabel;
+    m_fileCount->setObjectName("BrowserFileCount");
+    auto explorerFont = m_fileCount->font();
+    explorerFont.setBold(true);
+    m_fileCount->setFont(explorerFont);
+    explorerHeader->addWidget(m_fileCount);
+    explorerHeader->addStretch();
+    m_importedFiles = new QToolButton;
+    m_importedFiles->setObjectName("ShowImportedFiles");
+    m_importedFiles->setText(tr("文件清单"));
+    explorerHeader->addWidget(m_importedFiles);
+    connect(m_importedFiles, &QToolButton::clicked, this, &MainWindow::showImportedFiles);
+    explorerLayout->addLayout(explorerHeader);
     m_filter = new QLineEdit;
-    m_filter->setPlaceholderText(tr("筛选已展开节点…"));
+    m_filter->setPlaceholderText(tr("筛选"));
+    m_filter->setToolTip(tr("筛选已展开节点"));
     m_filter->setClearButtonEnabled(true);
     explorerLayout->addWidget(m_filter);
     m_tree = new QTreeWidget;
@@ -320,65 +430,33 @@ void MainWindow::buildUi() {
     m_tree->setMinimumWidth(270);
     m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
     explorerLayout->addWidget(m_tree);
-    auto hint = new QLabel(tr("双击组以展开 · 选择数据集以预览"));
-    hint->setWordWrap(true);
-    explorerLayout->addWidget(hint);
-    explorer->setWidget(explorerBody);
-    addDockWidget(Qt::LeftDockWidgetArea, explorer);
-    viewMenu->addAction(explorer->toggleViewAction());
     connect(m_filter, &QLineEdit::textChanged, this, &MainWindow::updateFilter);
-    connect(m_tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) {
-        if (!item->data(0, LoadedRole).toBool()) {
-            populate(item, item->data(0, PathRole).toString(), item->data(0, DepthRole).toInt() + 1);
-            updateFilter(m_filter->text());
+    connect(m_tree, &QTreeWidget::itemExpanded, this, &MainWindow::expandBranch);
+    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item, QTreeWidgetItem *) {
+        if (item && !item->parent() && sourceFile(item) != m_file)
+            activateFile(sourceFile(item));
+        else if (item)
+            selectItem(item);
+        else if (!m_file.isEmpty()) {
+            rememberFile();
+            clearPreview();
         }
     });
-    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item, QTreeWidgetItem *) {
-        if (item)
-            selectItem(item);
-        else if (!m_file.isEmpty())
-            clearPreview();
+    connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int) {
+        if (!item->parent() && item == m_tree->currentItem())
+            selectItem(item, true);
     });
 
     auto center = new QWidget;
     auto layout = new QVBoxLayout(center);
     layout->setContentsMargins(6, 4, 6, 4);
     layout->setSpacing(4);
-    auto fileRow = new QHBoxLayout;
-    fileRow->addWidget(new QLabel(tr("当前文件")));
-    m_files = new QComboBox;
-    m_files->setObjectName("BrowserFiles");
-    m_files->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_files->setMinimumContentsLength(35);
-    fileRow->addWidget(m_files, 1);
-    m_fileCount = new QLabel;
-    fileRow->addWidget(m_fileCount);
-    layout->addLayout(fileRow);
-    connect(m_files, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (index >= 0)
-            activateFile(m_files->itemData(index).toString());
-        else if (!m_file.isEmpty()) {
-            rememberFile();
-            QSignalBlocker block(m_tree);
-            m_tree->setCurrentItem(nullptr);
-            clearPreview();
-        }
-    });
-    m_path = new QLabel(tr("未选择数据集"));
-    QFont pathFont = m_path->font();
-    pathFont.setBold(true);
-    m_path->setFont(pathFont);
-    m_path->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_path->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_summary = new QLabel(tr("支持标量、字符串、一维信号和多维探测器数据"));
-    m_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    auto dataset = new QHBoxLayout;
-    dataset->addWidget(m_path, 1);
-    dataset->addWidget(m_summary);
-    layout->addLayout(dataset);
-    auto plotToolsBody = new QWidget;
-    auto plotTools = new QHBoxLayout(plotToolsBody);
-    plotTools->setContentsMargins(0, 0, 0, 0);
+    auto plotPage = new QWidget;
+    auto plotLayout = new QVBoxLayout(plotPage);
+    plotLayout->setContentsMargins(0, 0, 0, 0);
+    plotLayout->setSpacing(4);
+    auto plotTools = new QHBoxLayout;
+    plotTools->setContentsMargins(4, 2, 0, 0);
     plotTools->addWidget(new QLabel(tr("X 轴")));
     m_xAxis = new QComboBox;
     m_xAxis->setMinimumWidth(100);
@@ -392,32 +470,51 @@ void MainWindow::buildUi() {
     auto palette = new QComboBox;
     palette->addItems({"Viridis", "Inferno", tr("灰度")});
     plotTools->addWidget(palette);
-    auto log = new QCheckBox("signed log1p");
+    auto log = new QCheckBox(tr("对数"));
     log->setToolTip(tr("符号保留的 log(1+|值|)，支持零及负数"));
     plotTools->addWidget(log);
     auto aspect = new QCheckBox(tr("等比例"));
     aspect->setChecked(true);
     plotTools->addWidget(aspect);
-    layout->addWidget(plotToolsBody);
+    auto reset = new QToolButton;
+    reset->setObjectName("ResetBrowserPlot");
+    reset->setText(tr("重置视图"));
+    reset->setIcon(WorkflowUi::icon("rotate-ccw"));
+    reset->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    plotTools->addWidget(reset);
+    plotLayout->addLayout(plotTools);
     m_tabs = new QTabWidget;
     m_tabs->setObjectName("BrowserModes");
     m_tabs->setDocumentMode(true);
     m_plot = new ScientificPlot;
     m_plot->setObjectName("ScientificPlot");
-    m_tabs->addTab(m_plot, tr("图像 / 曲线"));
+    connect(reset, &QToolButton::clicked, m_plot, &ScientificPlot::resetView);
+    plotLayout->addWidget(m_plot, 1);
+    m_tabs->addTab(plotPage, tr("图形"));
     auto table = new QTableView;
     m_tableModel = new SliceTableModel(this);
     table->setModel(m_tableModel);
     table->setAlternatingRowColors(true);
     table->horizontalHeader()->setDefaultSectionSize(105);
     table->verticalHeader()->setDefaultSectionSize(24);
-    m_tabs->addTab(table, tr("数据表"));
+    m_tabs->addTab(table, tr("表格"));
     m_text = new QPlainTextEdit;
     m_text->setReadOnly(true);
-    m_text->setFont(QFont("Consolas", 10));
-    m_tabs->addTab(m_text, tr("文本 / 元数据"));
-    connect(m_tabs, &QTabWidget::currentChanged, plotToolsBody,
-            [plotToolsBody](int tab) { plotToolsBody->setVisible(tab == 0); });
+    m_tabs->addTab(m_text, tr("详情"));
+    auto previewActions = new QWidget;
+    auto previewLayout = new QHBoxLayout(previewActions);
+    previewLayout->setContentsMargins(0, 0, 0, 2);
+    m_sampleNote = new QLabel(tr("采样预览"));
+    m_sampleNote->setToolTip(tr("统计仅包含预览中的采样点"));
+    m_sampleNote->hide();
+    previewLayout->addWidget(m_sampleNote);
+    m_stats = new QToolButton;
+    m_stats->setObjectName("BrowserStatistics");
+    m_stats->setText(tr("切片统计"));
+    m_stats->setEnabled(false);
+    previewLayout->addWidget(m_stats);
+    connect(m_stats, &QToolButton::clicked, this, &MainWindow::showStatistics);
+    m_tabs->setCornerWidget(previewActions);
     layout->addWidget(m_tabs, 1);
     m_frameControls = new QWidget;
     auto frames = new QHBoxLayout(m_frameControls);
@@ -430,8 +527,11 @@ void MainWindow::buildUi() {
     m_play->setIconSize(QSize(16, 16));
     m_play->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_play->setCheckable(true);
+    UiTheme::setTone(m_play, UiTheme::Tone::Ready);
     frames->addWidget(m_play);
-    frames->addWidget(new QLabel(tr("帧 / 首个固定维度")));
+    auto frameLabel = new QLabel(tr("帧"));
+    frameLabel->setToolTip(tr("首个固定维度的索引"));
+    frames->addWidget(frameLabel);
     m_slider = new QSlider(Qt::Horizontal);
     m_slider->setObjectName("FrameSlider");
     frames->addWidget(m_slider, 1);
@@ -441,11 +541,14 @@ void MainWindow::buildUi() {
     frames->addWidget(m_frame);
     layout->addWidget(m_frameControls);
     m_frameControls->hide();
-    m_stats = new QLabel;
-    m_stats->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_stats->setWordWrap(true);
-    layout->addWidget(m_stats);
-    m_browser = center;
+    m_browser = new QSplitter(Qt::Horizontal);
+    m_browser->setObjectName("DataBrowserSplitter");
+    m_browser->setChildrenCollapsible(false);
+    m_browser->setHandleWidth(6);
+    m_browser->addWidget(explorerBody);
+    m_browser->addWidget(center);
+    m_browser->setStretchFactor(0, 0);
+    m_browser->setStretchFactor(1, 1);
     m_backToBrowser = new QToolButton;
     m_backToBrowser->setText(tr("返回数据浏览器"));
     m_backToBrowser->setAutoRaise(true);
@@ -457,7 +560,7 @@ void MainWindow::buildUi() {
     m_backToBrowser->hide();
     m_workspaces = new QStackedWidget;
     m_workspaces->setObjectName("ProcessingWorkspaces");
-    m_workspaces->addWidget(center);
+    m_workspaces->addWidget(m_browser);
     setCentralWidget(m_workspaces);
     connect(m_backToBrowser, &QToolButton::clicked, this, [this] { showWorkspace(m_browser); });
     connect(palette, &QComboBox::currentIndexChanged, m_plot, &ScientificPlot::setPalette);
@@ -501,16 +604,18 @@ void MainWindow::buildUi() {
     connect(m_play, &QToolButton::toggled, this, [this, playIcon, pauseIcon](bool play) {
         m_play->setText(play ? tr("暂停") : tr("播放"));
         m_play->setIcon(play ? pauseIcon : playIcon);
+        UiTheme::setTone(m_play, play ? UiTheme::Tone::Active : UiTheme::Tone::Ready);
         if (play)
             m_playTimer.start();
         else
             m_playTimer.stop();
     });
     connect(m_plot, &ScientificPlot::cursorChanged, this,
-            [this](const QString &s) { statusBar()->showMessage(s); });
+            [this](const QString &s) { statusBar()->showMessage(s, 1600); });
     m_progress = new QProgressBar;
     m_progress->setRange(0, 0);
     m_progress->setMaximumWidth(140);
+    m_progress->setToolTip(tr("正在读取切片…"));
     m_progress->hide();
     statusBar()->addPermanentWidget(m_progress);
     m_exportProgress = new QProgressBar;
@@ -519,24 +624,298 @@ void MainWindow::buildUi() {
     m_exportProgress->setFormat(tr("文件导出 %p%"));
     m_exportProgress->hide();
     statusBar()->addPermanentWidget(m_exportProgress);
-    statusBar()->addPermanentWidget(new QLabel(tr("只读 · HDF5 / NeXus")));
-    statusBar()->showMessage(tr("就绪"));
-    resizeDocks({explorer}, {310}, Qt::Horizontal);
     syncFiles();
 }
 
+void MainWindow::setWorkspaceRoot(const QString &path) {
+    WorkspacePaths::setRoot(path);
+    if (m_imaging)
+        m_imaging->refreshOutputDestination();
+    if (m_bond)
+        m_bond->refreshOutputDestination();
+}
+
+void MainWindow::saveWorkspace() {
+    const auto root = WorkspacePaths::root();
+    const auto initial = QFileInfo(root).isDir() ? root : QSettings().value("lastDirectory").toString();
+    QFileDialog picker(this, tr("保存工作区"), QDir(initial).filePath("XRI.workspace.json"),
+                       tr("XRI 工作区 (*.workspace.json *.json)"));
+    picker.setAcceptMode(QFileDialog::AcceptSave);
+    picker.setDefaultSuffix("json");
+    if (picker.exec() != QDialog::Accepted)
+        return;
+    const auto path = picker.selectedFiles().constFirst();
+    if (QFileInfo(path).suffix().compare("json", Qt::CaseInsensitive) != 0) {
+        showAlert(this, QMessageBox::Critical, tr("请选择扩展名为 .json 的文件名。"));
+        return;
+    }
+    if (fileRoot(path)) {
+        showAlert(this, QMessageBox::Critical, tr("工作区 JSON 不能覆盖已导入的数据文件。"));
+        return;
+    }
+    const auto base = QFileInfo(path).absoluteDir();
+    const auto storedPath = [&base](const QString &file) {
+        if (file.isEmpty())
+            return file;
+        const auto relative = base.relativeFilePath(file);
+        return relative == ".." || relative.startsWith("../") ? file : relative;
+    };
+    rememberFile();
+    QJsonArray files;
+    for (const auto &file : openedFiles()) {
+        QJsonObject entry{{"path", storedPath(file)}};
+        if (const auto view = m_fileViews.constFind(file); view != m_fileViews.cend()) {
+            QJsonArray indices;
+            for (auto index : view->indices)
+                indices.append(qint64(index));
+            entry.insert("view", QJsonObject{{"dataset", view->path}, {"xAxis", view->x}, {"yAxis", view->y},
+                                            {"indices", indices}, {"tab", view->tab}});
+        }
+        files.append(entry);
+    }
+    const QJsonObject json{{"format", WorkspaceFormat}, {"version", WorkspaceVersion}, {"root", storedPath(root)},
+                           {"activeFile", storedPath(m_file)}, {"files", files}};
+    const auto manifest = QJsonDocument(json).toJson();
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly) || output.write(manifest) != manifest.size() || !output.commit())
+        showAlert(this, QMessageBox::Critical, tr("无法保存工作区。"), output.errorString());
+}
+
+MainWindow::WorkspaceSnapshot MainWindow::readWorkspace(const QString &path) {
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly))
+        ImageUtil::fail(input.errorString());
+    const auto manifest = input.readAll();
+    if (input.error() != QFileDevice::NoError)
+        ImageUtil::fail(input.errorString());
+    QJsonParseError error;
+    const auto document = QJsonDocument::fromJson(manifest, &error);
+    if (error.error != QJsonParseError::NoError)
+        ImageUtil::fail(error.errorString());
+    const auto json = document.object();
+    if (json.value("format").toString() != WorkspaceFormat)
+        ImageUtil::fail(tr("请选择由 XRI 保存的工作区 JSON。"));
+    if (json.value("version").toInt() != WorkspaceVersion)
+        ImageUtil::fail(tr("此工作区 JSON 版本不受支持。"));
+    if (!json.value("files").isArray())
+        ImageUtil::fail(tr("工作区文件清单无效。"));
+
+    const auto base = QFileInfo(path).absoluteDir();
+    const auto resolved = [&base](const QString &file) {
+        return file.isEmpty() ? QString{} : resolvedFilePath(base.absoluteFilePath(QDir::fromNativeSeparators(file)));
+    };
+    WorkspaceSnapshot workspace;
+    workspace.root = resolved(json.value("root").toString());
+    workspace.activeFile = resolved(json.value("activeFile").toString());
+    QSet<QString> seen;
+    for (const auto &value : json.value("files").toArray()) {
+        const auto entry = value.toObject();
+        const auto name = entry.value("path").toString();
+        if (name.trimmed().isEmpty())
+            ImageUtil::fail(tr("工作区文件清单无效。"));
+        const auto file = resolved(name);
+        const auto key = filePathKey(file);
+        if (seen.contains(key))
+            continue;
+        seen.insert(key);
+        workspace.files.append(file);
+        const auto view = entry.value("view").toObject();
+        const auto dataset = view.value("dataset").toString();
+        if (!dataset.startsWith('/') || dataset == "/")
+            continue;
+        FileView saved{dataset, {}, view.value("xAxis").toInt(-1), view.value("yAxis").toInt(-1),
+                       view.value("tab").toInt()};
+        for (const auto &index : view.value("indices").toArray())
+            saved.indices.append(quint64(std::max(qint64(0), index.toInteger())));
+        workspace.views.insert(key, saved);
+    }
+    return workspace;
+}
+
+void MainWindow::restoreWorkspace(const WorkspaceSnapshot &workspace) {
+    if (!workspace.root.isEmpty()) {
+        try {
+            setWorkspaceRoot(workspace.root);
+        } catch (const std::exception &error) {
+            showAlert(this, QMessageBox::Warning,
+                      tr("无法恢复工作区目录 %1。").arg(QDir::toNativeSeparators(workspace.root)),
+                      QString::fromUtf8(error.what()));
+        }
+    }
+    importSelectedFiles(workspace.files);
+    for (const auto &file : openedFiles())
+        if (const auto view = workspace.views.constFind(filePathKey(file)); view != workspace.views.cend())
+            m_fileViews.insert(file, *view);
+    const auto active = !workspace.activeFile.isEmpty() && fileRoot(workspace.activeFile) ? workspace.activeFile
+                                                                                        : m_file;
+    if (!active.isEmpty())
+        activateFile(active);
+}
+
+void MainWindow::promptToLoadData() {
+    QDialog dialog(this);
+    dialog.setObjectName("StartupDataImport");
+    dialog.setWindowTitle(tr("加载数据"));
+    dialog.resize(820, 460);
+    auto layout = new QVBoxLayout(&dialog);
+    auto sources = new QHBoxLayout;
+    auto hdf = new QPushButton(tr("添加本地文件…"));
+    hdf->setObjectName("StartupImportHdf");
+    hdf->setAutoDefault(false);
+    auto database = new QPushButton(tr("添加数据库文件…"));
+    database->setObjectName("StartupImportDatabase");
+    database->setAutoDefault(false);
+    sources->addWidget(hdf);
+    sources->addWidget(database);
+    sources->addStretch();
+    auto restore = new QPushButton(tr("恢复工作区…"));
+    restore->setObjectName("StartupRestoreWorkspace");
+    restore->setAutoDefault(false);
+    sources->addWidget(restore);
+    layout->addLayout(sources);
+
+    auto list = importFileList(&dialog);
+    list->setObjectName("PendingImportFiles");
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    auto count = new QLabel;
+    auto queueActions = new QHBoxLayout;
+    queueActions->addWidget(count);
+    queueActions->addStretch();
+    auto remove = new QPushButton(tr("移除所选文件"));
+    remove->setObjectName("RemovePendingImportFiles");
+    remove->setAutoDefault(false);
+    queueActions->addWidget(remove);
+    layout->addLayout(queueActions);
+    layout->addWidget(list, 1);
+
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    auto confirm = buttons->addButton(tr("导入"), QDialogButtonBox::AcceptRole);
+    UiTheme::setTone(confirm, UiTheme::Tone::Warning);
+    confirm->setObjectName("ConfirmStartupImport");
+    layout->addWidget(buttons);
+    confirm->setDefault(true);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    QSet<QString> queued;
+    const auto updateSelection = [&] {
+        count->setText(tr("待导入文件（%1）").arg(list->topLevelItemCount()));
+        confirm->setEnabled(list->topLevelItemCount() > 0);
+        remove->setEnabled(!list->selectedItems().isEmpty());
+    };
+    const auto addFiles = [&](const QStringList &paths) {
+        for (const auto &path : paths) {
+            const auto resolved = resolvedFilePath(path);
+            const auto key = filePathKey(resolved);
+            if (!queued.contains(key)) {
+                queued.insert(key);
+                appendImportFile(list, resolved);
+            }
+        }
+        updateSelection();
+    };
+    connect(hdf, &QPushButton::clicked, &dialog, [&] { addFiles(chooseHdfFiles(&dialog)); });
+    connect(database, &QPushButton::clicked, &dialog, [&] { addFiles(chooseDatabaseFiles(&dialog)); });
+    std::optional<WorkspaceSnapshot> workspace;
+    connect(restore, &QPushButton::clicked, &dialog, [&] {
+        const auto path = QFileDialog::getOpenFileName(&dialog, tr("恢复工作区"), WorkspacePaths::root(),
+                                                       tr("XRI 工作区 (*.workspace.json *.json)"));
+        if (path.isEmpty())
+            return;
+        try {
+            workspace = readWorkspace(path);
+            dialog.accept();
+        } catch (const std::exception &error) {
+            showAlert(&dialog, QMessageBox::Critical, tr("无法恢复工作区。"), QString::fromUtf8(error.what()));
+        }
+    });
+    connect(list, &QTreeWidget::itemSelectionChanged, &dialog, updateSelection);
+    connect(remove, &QPushButton::clicked, &dialog, [&] {
+        for (auto item : list->selectedItems()) {
+            queued.remove(filePathKey(item->data(0, FileRole).toString()));
+            delete item;
+        }
+        updateSelection();
+    });
+    updateSelection();
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    if (workspace) {
+        restoreWorkspace(*workspace);
+        return;
+    }
+
+    QStringList paths;
+    for (int row = 0; row < list->topLevelItemCount(); ++row)
+        paths.append(list->topLevelItem(row)->data(0, FileRole).toString());
+    importSelectedFiles(paths);
+}
+
+void MainWindow::showImportedFiles() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("已导入文件"));
+    dialog.resize(820, 450);
+    auto layout = new QVBoxLayout(&dialog);
+    auto list = importFileList(&dialog);
+    list->setObjectName("ImportedBrowserFiles");
+    for (const auto &file : openedFiles())
+        appendImportFile(list, file);
+    layout->addWidget(list);
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(list, &QTreeWidget::itemActivated, &dialog, [this, &dialog](QTreeWidgetItem *item) {
+        activateFile(item->data(0, FileRole).toString());
+        dialog.accept();
+    });
+    dialog.exec();
+}
+
+void MainWindow::showStatistics() {
+    if (m_slice.values.isEmpty() || !m_slice.error.isEmpty())
+        return;
+    const auto text = tr("%1 · %2 × %3\n最小值 %4\n最大值 %5\n平均值 %6\n总和 %7\n有限值 %8 / %9")
+                          .arg(m_slice.sampled ? tr("采样预览") : tr("完整切片"))
+                          .arg(m_slice.width)
+                          .arg(m_slice.height)
+                          .arg(value(m_slice.minimum), value(m_slice.maximum), value(m_slice.mean),
+                               value(m_slice.sum))
+                          .arg(m_slice.finiteCount)
+                          .arg(m_slice.values.size());
+    QMessageBox dialog(QMessageBox::Information, tr("切片统计"), text, QMessageBox::Ok, this);
+    dialog.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    dialog.button(QMessageBox::Ok)->setText(tr("关闭"));
+    dialog.exec();
+}
+
+void MainWindow::importHdfFiles() {
+    importSelectedFiles(chooseHdfFiles(this));
+}
+
+QStringList MainWindow::chooseHdfFiles(QWidget *parent) {
+    return QFileDialog::getOpenFileNames(
+        parent, tr("导入 HDF5 / NeXus 文件（可多选）"), QSettings().value("lastDirectory").toString(),
+        "HDF5 / NeXus (*.nxs *.h5 *.hdf5 *.hdf *.nx5);;All files (*)");
+}
+
 void MainWindow::importDatabaseFiles() {
+    importSelectedFiles(chooseDatabaseFiles(this));
+}
+
+QStringList MainWindow::chooseDatabaseFiles(QWidget *parent) {
     QSettings settings;
     const auto root = QFileDialog::getExistingDirectory(
-        this, tr("选择数据库目录"),
+        parent, tr("选择数据库目录"),
         settings.value("databaseDirectory", settings.value("lastDirectory")).toString());
     if (root.isEmpty())
-        return;
+        return {};
     settings.setValue("databaseDirectory", root);
 
-    QDialog dialog(this);
+    QDialog dialog(parent);
     dialog.setObjectName("DatabaseHdfFilePicker");
-    dialog.setWindowTitle(tr("从数据库导入HDF5文件"));
+    dialog.setWindowTitle(tr("选择数据库文件"));
     dialog.resize(820, 520);
     auto layout = new QVBoxLayout(&dialog);
     auto folder = new QLabel(QDir::toNativeSeparators(root));
@@ -557,14 +936,15 @@ void MainWindow::importDatabaseFiles() {
     list->horizontalHeader()->setStretchLastSection(true);
     layout->addWidget(list);
     auto progress = new QProgressBar;
-    progress->setObjectName("DatabaseImportProgress");
     progress->setRange(0, 0);
     layout->addWidget(progress);
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-    auto import = buttons->addButton(tr("导入所选文件"), QDialogButtonBox::AcceptRole);
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    auto import = buttons->addButton(tr("确认"), QDialogButtonBox::AcceptRole);
     import->setObjectName("ImportSelectedDatabaseFiles");
     import->setEnabled(false);
     layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     connect(list->selectionModel(), &QItemSelectionModel::selectionChanged, &dialog,
             [list, import] { import->setEnabled(list->selectionModel()->hasSelection()); });
@@ -592,75 +972,80 @@ void MainWindow::importDatabaseFiles() {
             files.sort(Qt::CaseInsensitive);
         return files;
     }));
+    const auto result = dialog.exec();
+    stop->store(true);
+    if (result != QDialog::Accepted)
+        return {};
+
+    auto selection = list->selectionModel()->selectedRows();
+    std::sort(selection.begin(), selection.end(),
+              [](const QModelIndex &a, const QModelIndex &b) { return a.row() < b.row(); });
+    const QDir base(root);
     QStringList files;
+    for (const auto &index : selection)
+        files.append(base.filePath(model->pathAt(index.row())));
+    return files;
+}
+
+void MainWindow::importSelectedFiles(const QStringList &paths) {
+    if (paths.isEmpty())
+        return;
+    showWorkspace(m_browser);
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("正在导入数据"));
+    dialog.setMinimumWidth(400);
+    auto layout = new QVBoxLayout(&dialog);
+    auto status = new QLabel(tr("正在导入 %1").arg(QFileInfo(paths.first()).fileName()));
+    status->setTextFormat(Qt::PlainText);
+    layout->addWidget(status);
+    auto progress = new QProgressBar;
+    progress->setObjectName("DataImportProgress");
+    progress->setRange(0, int(paths.size()));
+    progress->setValue(0);
+    progress->setFormat(tr("%v / %m 个文件"));
+    layout->addWidget(progress);
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    UiTheme::setTone(buttons->button(QDialogButtonBox::Cancel), UiTheme::Tone::Stop);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
     int completed = 0;
-    QTimer importTimer;
-    importTimer.setSingleShot(true);
-    importTimer.setInterval(20);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-        if (!files.isEmpty())
-            return;
-        auto selection = list->selectionModel()->selectedRows();
-        if (selection.isEmpty())
-            return;
-        std::sort(selection.begin(), selection.end(),
-                  [](const QModelIndex &a, const QModelIndex &b) { return a.row() < b.row(); });
-        const QDir base(root);
-        for (const auto &index : selection)
-            files.append(base.filePath(model->pathAt(index.row())));
-        list->setEnabled(false);
-        import->setEnabled(false);
-        progress->setRange(0, int(files.size()));
-        progress->setValue(0);
-        progress->setFormat(tr("%v / %m 个文件"));
-        progress->show();
-        showWorkspace(m_browser);
-        status->setText(tr("正在导入 %1").arg(QFileInfo(files.first()).fileName()));
-        importTimer.start();
-    });
-    connect(&importTimer, &QTimer::timeout, &dialog, [&] {
-        openFile(files[completed]);
+    QStringList errors;
+    QFutureWatcher<FileCheck> watcher;
+    const auto start = [&] {
+        const auto path = paths[completed];
+        watcher.setFuture(QtConcurrent::run([path] { return checkFile(path); }));
+    };
+    connect(&watcher, &QFutureWatcher<FileCheck>::finished, &dialog, [&] {
+        const auto result = watcher.result();
+        if (result.error.isEmpty())
+            registerFile(result.file);
+        else
+            errors.append(result.error);
         progress->setValue(++completed);
-        if (completed == files.size()) {
+        if (completed == paths.size()) {
             status->setText(tr("已处理 %1 个文件").arg(completed));
             QTimer::singleShot(150, &dialog, &QDialog::accept);
         } else {
-            status->setText(tr("正在导入 %1").arg(QFileInfo(files[completed]).fileName()));
-            importTimer.start();
+            status->setText(tr("正在导入 %1").arg(QFileInfo(paths[completed]).fileName()));
+            start();
         }
     });
-
+    start();
     dialog.exec();
-    stop->store(true);
+    reportImportErrors(errors);
 }
 
 void MainWindow::showWorkspace(QWidget *page, const QString &title) {
     m_play->setChecked(false);
     const auto previous = m_workspaces->currentWidget();
-    if (previous != page && (previous == m_spectroscopy || previous == m_imaging || previous == m_bond))
+    if (previous != page)
         statusBar()->clearMessage();
-    if (auto editor = qobject_cast<RoiDialog *>(m_workspaces->currentWidget()); editor && editor != page) {
-        const auto file = m_roiEditors.key(editor);
-        const auto path = editor->currentSchemePath();
-        if (m_spectroscopy)
-            m_spectroscopy->useRoiDraft(file, path);
-        if (m_imaging)
-            m_imaging->useRoiDraft(file, path);
-        if (m_bond)
-            m_bond->useRoiDraft(file, path);
-    }
-    auto explorer = findChild<QDockWidget *>("ExplorerDock");
-    if (m_workspaces->currentWidget() == m_browser && page != m_browser)
-        m_explorerVisible = !explorer->isHidden();
-    explorer->setVisible(page == m_browser && m_explorerVisible);
+    if (auto editor = qobject_cast<RoiDialog *>(previous); editor && editor != page)
+        shareRoiDraft(m_roiEditors.key(editor), editor->currentSchemePath());
     m_workspaces->setCurrentWidget(page);
     page->show();
-    if (page == m_spectroscopy)
-        statusBar()->showMessage(m_spectroscopy->statusText());
-    else if (page == m_imaging)
-        statusBar()->showMessage(m_imaging->statusText());
-    else if (page == m_bond)
-        statusBar()->showMessage(m_bond->statusText());
     if (page == m_browser)
         updateBrowserTitle();
     else
@@ -679,94 +1064,96 @@ void MainWindow::updateBrowserTitle() {
 SpectroscopyDialog *MainWindow::openSpectroscopy(int step) {
     if (!m_spectroscopy) {
         m_spectroscopy = new SpectroscopyDialog(m_file, this);
-        m_spectroscopy->setWindowFlags(Qt::Widget);
-        m_spectroscopy->setMinimumSize(0, 0);
-        m_spectroscopy->useGlobalStatus();
-        m_spectroscopy->findChild<QPushButton *>("CloseWorkflow")->hide();
-        m_workspaces->addWidget(m_spectroscopy);
-        connect(m_spectroscopy, &SpectroscopyDialog::statusChanged, this, [this](const QString &text) {
-            if (m_workspaces->currentWidget() == m_spectroscopy)
-                statusBar()->showMessage(text);
-        });
+        placeAnalysisWindow(m_spectroscopy, menuBar());
         connect(m_spectroscopy, &SpectroscopyDialog::roiRequested, this, [this](const QString &file) {
-            openRoi(file, m_spectroscopy->findChild<QLineEdit *>("SpectrumRoiScheme")->text());
+            openAnalysisRoi(m_spectroscopy, file, m_spectroscopy->findChild<QLineEdit *>("SpectrumRoiScheme")->text());
         });
     }
     m_spectroscopy->setAvailableFiles(openedFiles());
     if (step >= 0)
         m_spectroscopy->selectStep(step);
-    showWorkspace(m_spectroscopy, tr("谱学 · scan → 弹性标定 → XRS 提取 → 叠加与保存"));
+    presentWindow(m_spectroscopy);
     return m_spectroscopy;
 }
 ImagingDialog *MainWindow::openImaging(int step) {
     if (!m_imaging) {
         m_imaging = new ImagingDialog(m_file, this);
-        m_imaging->setWindowFlags(Qt::Widget);
-        m_imaging->setMinimumSize(0, 0);
-        m_imaging->useGlobalStatus();
-        m_imaging->findChild<QPushButton *>("CloseWorkflow")->hide();
-        m_workspaces->addWidget(m_imaging);
-        connect(m_imaging, &ImagingDialog::statusChanged, this, [this](const QString &text) {
-            if (m_workspaces->currentWidget() == m_imaging)
-                statusBar()->showMessage(text);
-        });
+        placeAnalysisWindow(m_imaging, menuBar());
         connect(m_imaging, &ImagingDialog::roiRequested, this, [this](const QString &file) {
-            openRoi(file, m_imaging->findChild<QLineEdit *>("input.roi_table")->text());
+            openAnalysisRoi(m_imaging, file, m_imaging->findChild<QLineEdit *>("input.roi_table")->text());
         });
         connect(m_imaging, &ImagingDialog::openFileRequested, this, [this](const QString &path) {
-            openFile(path);
+            const auto error = loadFile(path);
+            if (!error.isEmpty()) {
+                showAlert(m_imaging, QMessageBox::Critical, tr("无法打开文件。\n%1").arg(error));
+                return;
+            }
             selectPath("/reinterp_insect_ck");
+            m_imaging->hide();
             showWorkspace(m_browser);
+            presentWindow(this);
         });
     }
     m_imaging->setAvailableFiles(openedFiles());
     if (step >= 0)
         m_imaging->selectStep(step);
-    showWorkspace(m_imaging, tr("成像 · grid_scan → 输入检查 → 三维重建 → 结果与诊断"));
+    presentWindow(m_imaging);
     return m_imaging;
 }
 BondWorkspace *MainWindow::openBondImaging() {
     if (!m_bond) {
         m_bond = new BondWorkspace(m_file, this);
-        m_bond->useGlobalStatus();
-        m_workspaces->addWidget(m_bond);
-        connect(m_bond, &BondWorkspace::statusChanged, this, [this](const QString &text) {
-            if (m_workspaces->currentWidget() == m_bond)
-                statusBar()->showMessage(text);
-        });
+        m_bond->setWindowTitle(tr("IXS 衬度分析"));
+        m_bond->resize(1280, 820);
+        placeAnalysisWindow(m_bond, menuBar());
         connect(m_bond, &BondWorkspace::roiRequested, this, [this](const QString &file) {
-            openRoi(file, m_bond->findChild<QLineEdit *>("input.roi_table")->text());
+            openAnalysisRoi(m_bond, file, m_bond->findChild<QLineEdit *>("input.roi_table")->text());
         });
     }
     m_bond->setAvailableFiles(openedFiles());
-    showWorkspace(m_bond, tr("IXS衬度成像 · 三维差值与四维体素谱"));
+    presentWindow(m_bond);
     return m_bond;
 }
+
+void MainWindow::shareRoiDraft(const QString &file, const QString &path) {
+    if (!QFileInfo(path).isFile())
+        return;
+    if (m_spectroscopy)
+        m_spectroscopy->useRoiDraft(file, path);
+    if (m_imaging)
+        m_imaging->useRoiDraft(file, path);
+    if (m_bond)
+        m_bond->useRoiDraft(file, path);
+}
+
+void MainWindow::openAnalysisRoi(QWidget *owner, const QString &source, const QString &scheme) {
+    const auto file = QFileInfo(source).canonicalFilePath();
+    if (file.isEmpty()) {
+        showAlert(owner, QMessageBox::Warning, tr("请先为当前处理步骤选择有效的数据文件。"));
+        return;
+    }
+    RoiDialog editor(file, tr("ROI"), owner);
+    if (QFileInfo(scheme).isFile() &&
+        resolvedFilePath(scheme).compare(resolvedFilePath(editor.currentSchemePath()), FilePathCase) != 0)
+        editor.loadFrom(scheme);
+    editor.exec();
+    const auto path = editor.currentSchemePath();
+    if (!QFileInfo(path).isFile())
+        return;
+    if (auto manual = m_roiEditors.value(file))
+        manual->loadFrom(path);
+    shareRoiDraft(file, path);
+}
+
 RoiDialog *MainWindow::openRoi(const QString &source, const QString &scheme) {
     if (source.isEmpty())
         if (auto current = qobject_cast<RoiDialog *>(m_workspaces->currentWidget()))
             return current;
-    QString roiScheme = scheme;
-    QString selected = source.isEmpty() ? m_file : source;
-    if (source.isEmpty() && m_workspaces->currentWidget() == m_spectroscopy) {
-        selected = m_spectroscopy->findChild<QLineEdit *>("ElasticFile")->text();
-        roiScheme = m_spectroscopy->findChild<QLineEdit *>("SpectrumRoiScheme")->text();
-    }
-    if (source.isEmpty() && m_workspaces->currentWidget() == m_imaging) {
-        selected = m_imaging->findChild<QLineEdit *>("input.sample_nxs")->text();
-        roiScheme = m_imaging->findChild<QLineEdit *>("input.roi_table")->text();
-    }
-    if (source.isEmpty() && m_workspaces->currentWidget() == m_bond) {
-        selected = m_bond->findChild<QLineEdit *>("input.sample_nxs")->text();
-        roiScheme = m_bond->findChild<QLineEdit *>("input.roi_table")->text();
-    }
-    const QString file = QFileInfo(selected).canonicalFilePath();
+    const QString file = QFileInfo(source.isEmpty() ? m_file : source).canonicalFilePath();
     if (file.isEmpty()) {
-        statusBar()->showMessage(tr("请先为当前处理步骤选择有效的数据文件。"));
+        showAlert(this, QMessageBox::Warning, tr("请先为当前处理步骤选择有效的数据文件。"));
         return nullptr;
     }
-    if (!qobject_cast<RoiDialog *>(m_workspaces->currentWidget()))
-        m_roiReturn = m_workspaces->currentWidget();
     auto editor = m_roiEditors.value(file);
     if (!editor) {
         editor = new RoiDialog(file, tr("ROI"), this);
@@ -774,19 +1161,10 @@ RoiDialog *MainWindow::openRoi(const QString &source, const QString &scheme) {
         editor->setMinimumSize(0, 0);
         m_workspaces->addWidget(editor);
         m_roiEditors.insert(file, editor);
-        connect(editor, &QDialog::finished, this, [this](int) {
-            if (m_roiReturn == m_spectroscopy)
-                openSpectroscopy(0);
-            else if (m_roiReturn == m_imaging)
-                openImaging(0);
-            else if (m_roiReturn == m_bond)
-                openBondImaging()->selectStage(BondWorkspace::Inputs);
-            else
-                showWorkspace(m_browser);
-        });
+        connect(editor, &QDialog::finished, this, [this] { showWorkspace(m_browser); });
     }
-    if (roiScheme.endsWith(".json", Qt::CaseInsensitive) && QFileInfo::exists(roiScheme))
-        editor->loadFrom(roiScheme);
+    if (scheme.endsWith(".json", Qt::CaseInsensitive) && QFileInfo(scheme).isFile())
+        editor->loadFrom(scheme);
     showWorkspace(editor, tr("ROI · 75 个分析晶体 — %1").arg(QFileInfo(file).fileName()));
     return editor;
 }
@@ -797,7 +1175,8 @@ void MainWindow::openAutomaticRoi() {
     if (!m_automaticRoi) {
         m_automaticRoi = new RoiDetectionDialog(m_file, this);
         m_workspaces->addWidget(m_automaticRoi);
-    }
+    } else
+        m_automaticRoi->setBrowserSource(m_file);
     showWorkspace(m_automaticRoi, m_automaticRoi->windowTitle());
 }
 
@@ -858,7 +1237,7 @@ void MainWindow::convertTextRois() {
             message.setDetailedText(notes.join('\n'));
         message.exec();
     } catch (const std::exception &error) {
-        QMessageBox::warning(this, title, QString::fromUtf8(error.what()));
+        showAlert(this, QMessageBox::Critical, tr("ROI 转换失败。\n%1").arg(QString::fromUtf8(error.what())));
     }
 }
 
@@ -881,11 +1260,12 @@ void MainWindow::exportTextRois() {
         QStringList approximatedMasks;
         const auto tables = CrystalRois::exportTextTables(input.readAll(), &approximatedMasks);
         if (!approximatedMasks.isEmpty()) {
-            QMessageBox message(QMessageBox::Warning, title,
+            QMessageBox message(QMessageBox::Warning, tr("警告"),
                                 tr("旧版 TXT 只能保存矩形。%1 个有效 ROI 将使用外接矩形，处理时会包含矩形内的额外像素。")
                                     .arg(approximatedMasks.size()),
                                 QMessageBox::Yes | QMessageBox::Cancel, this);
-            message.button(QMessageBox::Yes)->setText(tr("导出外接矩形"));
+            message.button(QMessageBox::Yes)->setText(tr("导出"));
+            message.button(QMessageBox::Cancel)->setText(tr("取消"));
             message.setDefaultButton(QMessageBox::Cancel);
             message.setDetailedText(approximatedMasks.join('\n'));
             if (message.exec() != QMessageBox::Yes)
@@ -933,72 +1313,169 @@ void MainWindow::exportTextRois() {
                                  tr("已保存旧版 ROI 表。\n%1\n%2")
                                      .arg(QDir::toNativeSeparators(destination), written.join('\n')));
     } catch (const std::exception &error) {
-        QMessageBox::warning(this, title, QString::fromUtf8(error.what()));
+        showAlert(this, QMessageBox::Critical, tr("ROI 导出失败。\n%1").arg(QString::fromUtf8(error.what())));
     }
 }
 
-void MainWindow::populate(QTreeWidgetItem *parent, const QString &path, int depth) {
+QString MainWindow::populate(QTreeWidgetItem *parent, const QString &path, int depth) {
     if (depth > 32) {
-        parent->setToolTip(0, tr("已达到 32 层浏览深度，避免循环链接。"));
-        return;
-    }
-    try {
-        auto nodes = HdfFile::children(sourceFile(parent), path);
         parent->setData(0, LoadedRole, true);
-        for (const auto &n : nodes) {
-            auto item = new QTreeWidgetItem(parent, {n.name, n.shape});
-            item->setData(0, PathRole, n.path);
-            item->setData(0, GroupRole, n.group);
-            item->setData(0, DepthRole, depth);
-            item->setToolTip(0, n.path + "\n" + n.type);
-            item->setIcon(0, style()->standardIcon(n.group ? QStyle::SP_DirIcon : QStyle::SP_FileIcon));
-            if (n.group)
-                item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
-        }
-    } catch (const std::exception &e) {
-        statusBar()->showMessage(QString::fromUtf8(e.what()));
+        parent->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicator);
+        showAlert(this, QMessageBox::Warning, tr("已达到 32 层浏览深度，避免循环链接。"));
+        return {};
+    }
+    const auto branch = readBranch(sourceFile(parent), path);
+    if (branch.error.isEmpty())
+        installChildren(parent, branch.children, depth);
+    return branch.error;
+}
+
+void MainWindow::installChildren(QTreeWidgetItem *parent, const QVector<HdfNode> &nodes, int depth) {
+    parent->setData(0, LoadedRole, true);
+    parent->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicatorWhenChildless);
+    const auto folder = style()->standardIcon(QStyle::SP_DirIcon);
+    const auto dataset = style()->standardIcon(QStyle::SP_FileIcon);
+    for (const auto &n : nodes) {
+        auto item = new QTreeWidgetItem(parent, {n.name, n.shape});
+        item->setData(0, PathRole, n.path);
+        item->setData(0, GroupRole, n.group);
+        item->setData(0, DepthRole, depth);
+        item->setToolTip(0, n.path + "\n" + n.type);
+        item->setIcon(0, n.group ? folder : dataset);
+        if (n.group)
+            item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
     }
 }
-void MainWindow::openFile(const QString &path) {
-    auto file = QFileInfo(path).canonicalFilePath();
-    try {
-        HdfFile::inspect(path, "/");
-    } catch (const std::exception &e) {
-        QMessageBox::critical(this, tr("打开失败"), QString::fromUtf8(e.what()));
+
+void MainWindow::expandBranch(QTreeWidgetItem *parent) {
+    if (parent->data(0, LoadedRole).toBool() || parent->data(0, LoadingRole).toBool())
+        return;
+    const auto path = parent->data(0, PathRole).toString();
+    const int depth = parent->data(0, DepthRole).toInt() + 1;
+    if (depth > 32) {
+        populate(parent, path, depth);
         return;
     }
+    const auto file = sourceFile(parent);
+    auto root = parent;
+    while (root->parent())
+        root = root->parent();
+    const auto session = root->data(0, SessionRole).toULongLong();
+    const QPersistentModelIndex index(m_tree->indexFromItem(parent));
+    parent->setData(0, LoadingRole, true);
+    auto watcher = new QFutureWatcher<Branch>(this);
+    connect(watcher, &QFutureWatcher<Branch>::finished, this, [this, watcher, index, session, depth] {
+        const auto branch = watcher->result();
+        watcher->deleteLater();
+        auto item = index.isValid() ? m_tree->itemFromIndex(index) : nullptr;
+        if (!item)
+            return;
+        auto root = item;
+        while (root->parent())
+            root = root->parent();
+        if (root->data(0, SessionRole).toULongLong() != session)
+            return;
+        item->setData(0, LoadingRole, false);
+        if (item->data(0, LoadedRole).toBool())
+            return;
+        if (!branch.error.isEmpty()) {
+            item->setExpanded(false);
+            showAlert(this, QMessageBox::Critical, tr("无法展开文件结构。\n%1").arg(branch.error));
+            return;
+        }
+        installChildren(item, branch.children, depth);
+        updateFilter(m_filter->text());
+    });
+    watcher->setFuture(QtConcurrent::run([file, path] { return readBranch(file, path); }));
+}
+void MainWindow::openFile(const QString &path) {
+    const auto error = loadFile(path);
+    if (!error.isEmpty())
+        reportImportErrors({error});
+}
+QString MainWindow::loadFile(const QString &path) {
+    const auto result = checkFile(path);
+    if (result.error.isEmpty())
+        registerFile(result.file);
+    return result.error;
+}
+
+void MainWindow::registerFile(const QString &file) {
     if (auto existing = fileRoot(file)) {
         rememberFile();
-        auto name = sourceFile(existing);
-        m_fileViews.remove(name);
-        m_file.clear();
+        m_fileViews.remove(sourceFile(existing));
+        removeCachedFile(existing->data(0, SessionRole).toULongLong());
+        {
+            QSignalBlocker block(m_tree);
+            existing->setExpanded(false);
+            qDeleteAll(existing->takeChildren());
+            existing->setData(0, LoadedRole, false);
+            existing->setData(0, LoadingRole, false);
+            existing->setData(0, SessionRole, ++m_nextSession);
+            existing->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+            m_tree->setCurrentItem(existing);
+        }
         m_node = {};
-        m_indices.clear();
-        activateFile(name);
+        m_filter->clear();
+        selectItem(existing);
+        m_tree->scrollToItem(existing);
         return;
     }
     QFileInfo info(file);
-    QSettings().setValue("lastDirectory", info.absolutePath());
     auto format = HdfFile::formatFromFileName(file);
     auto label = format == ScanFormat::Scan       ? tr("scan · 一维扫描")
                  : format == ScanFormat::GridScan ? tr("grid_scan · 网格扫描")
                                                   : tr("通用 HDF5 / NeXus");
-    auto root = new QTreeWidgetItem(m_tree, {info.fileName(), label});
+    auto root = std::make_unique<QTreeWidgetItem>(QStringList{info.fileName(), label});
     root->setToolTip(0, file + "\n" + label);
     root->setToolTip(1, label);
     root->setData(0, PathRole, "/");
     root->setData(0, FileRole, file);
     root->setData(0, GroupRole, true);
     root->setData(0, DepthRole, 0);
-    populate(root, "/", 1);
-    root->setExpanded(true);
+    root->setData(0, SessionRole, ++m_nextSession);
+    root->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    QSettings().setValue("lastDirectory", info.absolutePath());
+    m_tree->addTopLevelItem(root.release());
     activateFile(file);
+}
+
+void MainWindow::removeCachedFile(quint64 session) {
+    const auto prefix = QByteArray::number(session) + ':';
+    const auto remove = [&prefix](auto &cache) {
+        for (const auto &key : cache.keys())
+            if (key.startsWith(prefix))
+                cache.remove(key);
+    };
+    remove(m_metadataCache);
+    remove(m_sliceCache);
+}
+
+QByteArray MainWindow::cacheKey(const QString &path) const {
+    const QFileInfo info(m_file);
+    if (!info.isFile())
+        return {};
+    QByteArray key = QByteArray::number(m_fileSession) + ':';
+    QDataStream stream(&key, QIODevice::Append | QIODevice::WriteOnly);
+    stream << info.size() << info.lastModified() << info.metadataChangeTime() << path;
+    return key;
 }
 void MainWindow::openFiles(const QStringList &paths) {
     if (!paths.isEmpty())
         showWorkspace(m_browser);
-    for (const auto &path : paths)
-        openFile(path);
+    QStringList errors;
+    for (const auto &path : paths) {
+        const auto error = loadFile(path);
+        if (!error.isEmpty())
+            errors.append(error);
+    }
+    reportImportErrors(errors);
+}
+void MainWindow::reportImportErrors(const QStringList &errors) {
+    if (errors.size() == 1)
+        showAlert(this, QMessageBox::Critical, tr("无法打开文件。\n%1").arg(errors.first()));
+    else if (!errors.isEmpty())
+        showAlert(this, QMessageBox::Critical, tr("%1 个文件未能打开。").arg(errors.size()), errors.join("\n\n"));
 }
 QStringList MainWindow::openedFiles() const {
     QStringList files;
@@ -1007,12 +1484,10 @@ QStringList MainWindow::openedFiles() const {
     return files;
 }
 QTreeWidgetItem *MainWindow::fileRoot(const QString &file) const {
-    auto name = QFileInfo(file).canonicalFilePath();
-    if (name.isEmpty())
-        name = QFileInfo(file).absoluteFilePath();
+    const auto name = resolvedFilePath(file);
     for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
         auto root = m_tree->topLevelItem(i);
-        if (sourceFile(root).compare(name, Qt::CaseInsensitive) == 0)
+        if (sourceFile(root).compare(name, FilePathCase) == 0)
             return root;
     }
     return nullptr;
@@ -1023,28 +1498,22 @@ void MainWindow::rememberFile() {
                                m_yAxis->currentData().toInt(), m_tabs->currentIndex()};
 }
 void MainWindow::syncFiles() {
-    if (m_automaticRoi)
+    const auto files = openedFiles();
+    if (m_automaticRoi && m_workspaces->currentWidget() == m_automaticRoi)
         m_automaticRoi->setBrowserSource(m_file);
     if (m_spectroscopy)
-        m_spectroscopy->setAvailableFiles(openedFiles());
+        m_spectroscopy->setAvailableFiles(files);
     if (m_imaging)
-        m_imaging->setAvailableFiles(openedFiles());
+        m_imaging->setAvailableFiles(files);
     if (m_bond)
-        m_bond->setAvailableFiles(openedFiles());
-    QSignalBlocker block(m_files);
-    m_files->clear();
-    for (const auto &file : openedFiles()) {
-        m_files->addItem(QFileInfo(file).fileName(), file);
-        m_files->setItemData(m_files->count() - 1, file, Qt::ToolTipRole);
-    }
-    m_files->setCurrentIndex(m_files->findData(m_file));
-    m_files->setEnabled(m_files->count() > 0);
-    m_fileCount->setText(tr("共 %1 个文件").arg(m_files->count()));
+        m_bond->setAvailableFiles(files);
+    m_fileCount->setText(tr("文件（%1）").arg(files.size()));
+    m_importedFiles->setEnabled(!files.isEmpty());
     m_roiAction->setEnabled(!m_file.isEmpty());
     m_automaticRoiAction->setEnabled(!m_file.isEmpty());
     m_exportAction->setEnabled(!m_file.isEmpty() && !m_exporting);
     m_closeFileAction->setEnabled(!m_file.isEmpty());
-    m_closeAllAction->setEnabled(m_files->count() > 0);
+    m_closeAllAction->setEnabled(!files.isEmpty());
     m_cancelExportAction->setEnabled(m_exporting);
 }
 void MainWindow::activateFile(const QString &file) {
@@ -1056,23 +1525,19 @@ void MainWindow::activateFile(const QString &file) {
         if (other != root)
             other->setExpanded(false);
     }
-    root->setExpanded(true);
     auto name = sourceFile(root);
     auto desired = m_fileViews.value(name).path;
     QTreeWidgetItem *target = nullptr;
     if (!desired.isEmpty())
         target = itemAtPath(root, desired);
     if (!target)
-        target = itemAtPath(root, "/entry/data/D_LAMBDA");
-    if (!target)
-        target = itemAtPath(root, "/reinterp_insect_ck");
-    if (!target)
         target = root;
     m_filter->clear();
-    if (m_tree->currentItem() == target)
-        selectItem(target);
-    else
+    {
+        QSignalBlocker block(m_tree);
         m_tree->setCurrentItem(target);
+    }
+    selectItem(target);
     m_tree->scrollToItem(target);
 }
 QTreeWidgetItem *MainWindow::itemAtPath(QTreeWidgetItem *root, const QString &path) {
@@ -1082,8 +1547,14 @@ QTreeWidgetItem *MainWindow::itemAtPath(QTreeWidgetItem *root, const QString &pa
     QString prefix;
     for (const auto &part : path.split('/', Qt::SkipEmptyParts)) {
         prefix += '/' + part;
-        if (!current->data(0, LoadedRole).toBool())
-            populate(current, current->data(0, PathRole).toString(), current->data(0, DepthRole).toInt() + 1);
+        if (!current->data(0, LoadedRole).toBool()) {
+            const auto error =
+                populate(current, current->data(0, PathRole).toString(), current->data(0, DepthRole).toInt() + 1);
+            if (!error.isEmpty()) {
+                showAlert(this, QMessageBox::Critical, tr("无法展开文件结构。\n%1").arg(error));
+                return nullptr;
+            }
+        }
         QTreeWidgetItem *next = nullptr;
         for (int i = 0; i < current->childCount(); ++i)
             if (current->child(i)->data(0, PathRole).toString() == prefix) {
@@ -1107,9 +1578,22 @@ void MainWindow::selectPath(const QString &path) {
         m_tree->setCurrentItem(item);
     m_tree->scrollToItem(item);
 }
+
+void MainWindow::selectDefaultDataset() {
+    auto root = fileRoot(m_file);
+    auto item = itemAtPath(root, QStringLiteral("/entry/data/D_LAMBDA"));
+    if (!item)
+        item = itemAtPath(root, QStringLiteral("/reinterp_insect_ck"));
+    if (item)
+        m_tree->setCurrentItem(item);
+}
+
 void MainWindow::clearPreview() {
     ++m_generation;
     m_pending = false;
+    m_pendingPath.clear();
+    m_deferredIndices.clear();
+    m_readCancel.store(true);
     m_debounce.stop();
     m_play->setChecked(false);
     m_file.clear();
@@ -1120,10 +1604,9 @@ void MainWindow::clearPreview() {
     m_plot->setData({});
     m_tableModel->setSlice({});
     m_text->clear();
-    m_stats->clear();
-    m_path->setText(tr("未选择数据集"));
-    m_path->setToolTip({});
-    m_summary->setText(tr("通过“文件 → 导入 HDF5 文件”添加一个或多个文件"));
+    m_stats->setEnabled(false);
+    m_sampleNote->hide();
+    m_tabs->setCurrentIndex(0);
     configureAxes();
     updateBrowserTitle();
     syncFiles();
@@ -1133,6 +1616,7 @@ void MainWindow::closeCurrentFile() {
     if (!root)
         return;
     auto file = sourceFile(root);
+    removeCachedFile(root->data(0, SessionRole).toULongLong());
     int index = m_tree->indexOfTopLevelItem(root);
     {
         QSignalBlocker block(m_tree);
@@ -1149,6 +1633,8 @@ void MainWindow::closeAllFiles() {
         m_tree->clear();
     }
     m_fileViews.clear();
+    m_metadataCache.clear();
+    m_sliceCache.clear();
     clearPreview();
 }
 bool MainWindow::exportFile(const QString &destination) {
@@ -1158,9 +1644,9 @@ bool MainWindow::exportFile(const QString &destination) {
     if (name.isEmpty())
         name = QFileInfo(destination).absoluteFilePath();
     for (const auto &file : openedFiles())
-        if (name.compare(file, Qt::CaseInsensitive) == 0) {
+        if (name.compare(file, FilePathCase) == 0) {
             m_exportError = tr("导出路径不能是任何已导入的原始文件，请选择新文件名。");
-            statusBar()->showMessage(m_exportError);
+            showAlert(this, QMessageBox::Warning, m_exportError);
             return false;
         }
     const auto source = m_file;
@@ -1210,43 +1696,92 @@ bool MainWindow::exportFile(const QString &destination) {
     }));
     return true;
 }
-void MainWindow::selectItem(QTreeWidgetItem *item) {
+void MainWindow::selectItem(QTreeWidgetItem *item, bool inspectRoot) {
     rememberFile();
-    const auto file = sourceFile(item);
-    if (file != m_file) {
-        m_indices.clear();
-        m_node = {};
-    }
-    m_file = file;
-    m_format = HdfFile::formatFromFileName(file);
+    m_file = sourceFile(item);
+    auto root = item;
+    while (root->parent())
+        root = root->parent();
+    m_fileSession = root->data(0, SessionRole).toULongLong();
+    m_format = HdfFile::formatFromFileName(m_file);
     ++m_generation;
     m_pending = false;
+    m_pendingPath.clear();
+    m_deferredIndices.clear();
+    m_readCancel.store(true);
     m_debounce.stop();
     m_play->setChecked(false);
     m_slice = {};
     m_plot->setData({});
     m_tableModel->setSlice({});
-    m_stats->clear();
+    m_stats->setEnabled(false);
+    m_sampleNote->hide();
     m_text->clear();
+    m_node = {};
+    m_indices.clear();
+    configureAxes();
     syncFiles();
     updateBrowserTitle();
-    try {
-        m_node = HdfFile::inspect(m_file, item->data(0, PathRole).toString());
-    } catch (const std::exception &e) {
-        statusBar()->showMessage(QString::fromUtf8(e.what()));
+    const auto path = item->data(0, PathRole).toString();
+    if (item == root && !inspectRoot) {
+        HdfNode placeholder;
+        placeholder.path = path;
+        placeholder.type = QStringLiteral("Group");
+        placeholder.group = true;
+        applyMetadata(placeholder);
+    } else {
+        m_pendingPath = path;
+        startInspection();
+    }
+}
+
+void MainWindow::startInspection() {
+    if (m_inspecting || m_pendingPath.isEmpty())
+        return;
+    const auto path = std::exchange(m_pendingPath, QString{});
+    const auto file = m_file;
+    m_inspectKey = cacheKey(path);
+    if (const auto cached = m_metadataCache.object(m_inspectKey)) {
+        applyMetadata(*cached);
         return;
     }
-    m_path->setText(m_node.path);
-    m_path->setToolTip(m_node.path);
-    m_summary->setText(formatLabel() + "    |    " + m_node.type + "    " + m_node.shape);
-    QString text = "File: " + m_file + "\n" + m_node.path + "\nScan format: " + formatLabel() +
-                   "\nType: " + m_node.type + "\nShape: " + m_node.shape + "\n";
-    for (const auto &attr : m_node.attributes)
-        text += "\n@" + attr.first + " = " + attr.second;
-    m_text->setPlainText(text);
+    m_inspecting = true;
+    m_inspectGeneration = m_generation;
+    m_progress->show();
+    m_inspector.setFuture(QtConcurrent::run([file, path] {
+        try {
+            return Inspection{HdfFile::inspect(file, path), {}};
+        } catch (const std::exception &e) {
+            return Inspection{{}, QString::fromUtf8(e.what())};
+        }
+    }));
+}
+
+void MainWindow::finishInspection() {
+    m_inspecting = false;
+    if (!m_reading)
+        m_progress->hide();
+    if (m_inspectGeneration == m_generation) {
+        const auto result = m_inspector.result();
+        if (!result.error.isEmpty()) {
+            m_deferredIndices.clear();
+            showAlert(this, QMessageBox::Critical, tr("无法读取数据集。\n%1").arg(result.error));
+        } else {
+            const auto &node = result.node;
+            if (node.cacheable && !m_inspectKey.isEmpty() && m_inspectKey == cacheKey(node.path))
+                m_metadataCache.insert(m_inspectKey, new HdfNode(node), memoryCost(node));
+            applyMetadata(node);
+        }
+    }
+    startInspection();
+}
+
+void MainWindow::applyMetadata(const HdfNode &node) {
+    m_node = node;
+    m_text->setPlainText(metadataText());
     m_tabs->setCurrentIndex(m_node.numeric ? 0 : 2);
     configureAxes();
-    const auto saved = m_fileViews.value(file);
+    const auto saved = m_fileViews.value(m_file);
     if (saved.path == m_node.path && !m_node.group) {
         m_configuring = true;
         int x = m_xAxis->findData(saved.x), y = m_yAxis->findData(saved.y);
@@ -1259,6 +1794,9 @@ void MainWindow::selectItem(QTreeWidgetItem *item) {
         m_configuring = false;
         m_tabs->setCurrentIndex(std::clamp(saved.tab, 0, 2));
     }
+    const auto deferred = std::exchange(m_deferredIndices, QHash<int, int>{});
+    for (auto it = deferred.cbegin(); it != deferred.cend(); ++it)
+        setSliceIndex(it.key(), it.value());
     if (!m_node.group)
         scheduleRead();
 }
@@ -1309,9 +1847,10 @@ void MainWindow::buildSliceControls() {
     m_frameControls->setVisible(enabled);
 }
 void MainWindow::scheduleRead() {
-    if (m_file.isEmpty() || m_node.group)
+    if (m_file.isEmpty() || m_node.path.isEmpty() || m_node.group)
         return;
     ++m_generation;
+    m_readCancel.store(true);
     m_pending = true;
     m_debounce.start();
 }
@@ -1326,44 +1865,56 @@ void MainWindow::startRead() {
     request.file = m_file;
     request.path = m_node.path;
     request.xAxis = m_node.dims.isEmpty() ? -1 : m_xAxis->currentData().toInt();
-    request.yAxis = m_yAxis->currentData().toInt();
+    request.yAxis = m_node.dims.isEmpty() ? -1 : m_yAxis->currentData().toInt();
     request.indices = m_indices;
+    m_readFileKey = m_node.cacheable ? cacheKey(request.path) : QByteArray{};
+    m_readKey = m_readFileKey;
+    if (!m_readKey.isEmpty()) {
+        QDataStream stream(&m_readKey, QIODevice::Append | QIODevice::WriteOnly);
+        stream << request.xAxis << request.yAxis << request.indices;
+        if (const auto cached = m_sliceCache.object(m_readKey)) {
+            presentSlice(*cached);
+            return;
+        }
+    }
     m_progress->show();
-    statusBar()->showMessage(tr("正在读取切片…"));
     m_reading = true;
-    m_watcher.setFuture(QtConcurrent::run([request] { return HdfFile::read(request); }));
+    m_readCancel.store(false);
+    m_watcher.setFuture(QtConcurrent::run([request, cancel = &m_readCancel] { return HdfFile::read(request, cancel); }));
 }
 void MainWindow::finishRead() {
     m_reading = false;
-    m_progress->hide();
+    if (!m_inspecting)
+        m_progress->hide();
     if (m_readGeneration == m_generation) {
-        m_slice = m_watcher.result();
-        m_plot->setData(m_slice);
-        m_tableModel->setSlice(m_slice);
-        if (!m_slice.error.isEmpty()) {
-            statusBar()->showMessage(m_slice.error);
-            m_stats->setText(tr("读取失败：") + m_slice.error);
-        } else if (m_slice.values.isEmpty()) {
-            m_text->setPlainText(m_node.path + "\nScan format: " + formatLabel() + "\nType: " + m_node.type +
-                                 "\nShape: " + m_node.shape + "\n\n" + m_slice.text);
-            m_tabs->setCurrentIndex(2);
-            statusBar()->showMessage(tr("文本预览已加载"));
-        } else {
-            m_stats->setText(QString("%1  ·  %2 × %3  ·  min %4   max %5   mean %6   Σ %7  ·  finite %8/%9")
-                                 .arg(m_slice.sampled ? tr("步进采样预览") : tr("完整切片"))
-                                 .arg(m_slice.width)
-                                 .arg(m_slice.height)
-                                 .arg(value(m_slice.minimum), value(m_slice.maximum), value(m_slice.mean),
-                                      value(m_slice.sum))
-                                 .arg(m_slice.finiteCount)
-                                 .arg(m_slice.values.size()));
-            statusBar()->showMessage(tr("切片已加载 · 滚轮缩放，双击复位"));
-        }
+        const auto slice = m_watcher.result();
+        if (slice.error.isEmpty() && !m_readKey.isEmpty() && m_readFileKey == cacheKey(slice.path))
+            m_sliceCache.insert(m_readKey, new DataSlice(slice), memoryCost(slice));
+        presentSlice(slice);
     }
     if (m_pending && !m_debounce.isActive())
         startRead();
 }
+void MainWindow::presentSlice(const DataSlice &slice) {
+    m_slice = slice;
+    const bool numeric = slice.error.isEmpty() && !slice.values.isEmpty();
+    m_plot->setData(numeric ? slice : DataSlice{});
+    m_tableModel->setSlice(numeric ? slice : DataSlice{});
+    m_stats->setEnabled(numeric);
+    m_sampleNote->setVisible(numeric && slice.sampled);
+    if (!slice.error.isEmpty()) {
+        m_play->setChecked(false);
+        showAlert(this, QMessageBox::Critical, tr("无法预览切片。\n%1").arg(slice.error));
+    } else if (!numeric) {
+        m_text->setPlainText(metadataText() + "\n\n" + slice.text);
+        m_tabs->setCurrentIndex(2);
+    }
+}
 void MainWindow::setSliceIndex(int dimension, int index) {
+    if (m_node.path.isEmpty() && (m_inspecting || !m_pendingPath.isEmpty())) {
+        m_deferredIndices.insert(dimension, index);
+        return;
+    }
     if (dimension < 0 || dimension >= m_indices.size())
         return;
     const int x = m_xAxis->currentData().toInt(), y = m_yAxis->currentData().toInt();
@@ -1389,6 +1940,21 @@ QString MainWindow::formatLabel() const {
     }
 }
 
+QString MainWindow::metadataText() const {
+    QStringList lines{tr("文件：%1").arg(QDir::toNativeSeparators(m_file)),
+                      tr("格式：%1").arg(formatLabel())};
+    if (m_node.path != "/")
+        lines.append(tr("路径：%1").arg(m_node.path));
+    if (!m_node.group) {
+        lines.append(tr("类型：%1").arg(m_node.type));
+        if (!m_node.shape.isEmpty())
+            lines.append(tr("尺寸：%1").arg(m_node.shape));
+    }
+    for (const auto &attr : m_node.attributes)
+        lines.append("@" + attr.first + " = " + attr.second);
+    return lines.join('\n');
+}
+
 void MainWindow::updateFilter(const QString &text) {
     std::function<bool(QTreeWidgetItem *)> filter = [&](QTreeWidgetItem *item) {
         bool show = text.isEmpty() || item->text(0).contains(text, Qt::CaseInsensitive);
@@ -1410,15 +1976,19 @@ void MainWindow::dropEvent(QDropEvent *e) {
         for (const auto &url : e->mimeData()->urls())
             if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile())
                 paths.append(url.toLocalFile());
-        openFiles(paths);
+        importSelectedFiles(paths);
         e->acceptProposedAction();
     }
 }
 void MainWindow::closeEvent(QCloseEvent *e) {
     m_playTimer.stop();
+    for (auto *window : {static_cast<QWidget *>(m_spectroscopy), static_cast<QWidget *>(m_imaging),
+                         static_cast<QWidget *>(m_bond)})
+        if (window)
+            window->close();
     QSettings settings;
     settings.setValue("geometry", saveGeometry());
-    settings.setValue("windowState", saveState());
+    settings.setValue("browser/splitterState", m_browser->saveState());
     QMainWindow::closeEvent(e);
 }
 
@@ -1427,14 +1997,14 @@ bool MainWindow::restartForLanguage(const QString &language) {
                                          [](const RoiDialog *editor) { return editor->isLoading(); });
     if (isReading() || isExporting() || loadingRois || (m_spectroscopy && m_spectroscopy->isBusy()) ||
         (m_imaging && m_imaging->isBusy()) || (m_bond && m_bond->isBusy())) {
-        statusBar()->showMessage(tr("请等待当前任务结束后再切换语言。"), 8000);
+        showAlert(this, QMessageBox::Warning, tr("请等待当前任务结束后再切换语言。"));
         return false;
     }
 
     auto files = openedFiles();
     if (files.removeOne(m_file))
         files.append(m_file);
-    QStringList arguments;
+    QStringList arguments{QStringLiteral("--language"), language};
     if (!files.isEmpty()) {
         if (!m_node.path.isEmpty() && !m_node.group)
             arguments << "--dataset" << m_node.path;
@@ -1443,34 +2013,15 @@ bool MainWindow::restartForLanguage(const QString &language) {
         arguments << "--" << files;
     }
 
-    QSettings settings;
-    const auto previous = settings.value("ui/language");
-    auto restoreLanguage = [&] {
-        if (previous.isValid())
-            settings.setValue("ui/language", previous);
-        else
-            settings.remove("ui/language");
-        settings.sync();
-    };
-    settings.setValue("ui/language", language);
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
-        restoreLanguage();
-        QMessageBox::warning(this, tr("语言"), tr("无法保存语言设置。"));
-        return false;
-    }
-
     const bool quitOnClose = QApplication::quitOnLastWindowClosed();
     QApplication::setQuitOnLastWindowClosed(false);
     const bool closed = close();
-    settings.sync();
     const bool relaunched = closed && m_relaunch && m_relaunch(arguments);
     QApplication::setQuitOnLastWindowClosed(quitOnClose);
     if (relaunched)
         return true;
-    restoreLanguage();
     if (closed)
         show();
-    QMessageBox::warning(this, tr("语言"), tr("无法重新启动 XRI。"));
+    showAlert(this, QMessageBox::Critical, tr("无法重新启动 XRI。"));
     return false;
 }

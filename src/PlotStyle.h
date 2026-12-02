@@ -1,4 +1,5 @@
 #pragma once
+#include "UiTheme.h"
 #include <QColor>
 #include <QFont>
 #include <QPainter>
@@ -115,7 +116,7 @@ inline void axis(QPainter &p, const QRectF &r, const Ticks &t, double lo, double
                           : r.bottom() - f * r.height();
     };
     p.save();
-    p.setFont(QFont(QStringLiteral("Arial"), fontPoints));
+    p.setFont(UiTheme::font(fontPoints));
     const QFontMetricsF metrics(p.font());
     for (int major = 0; major <= 1; ++major) {
         if (!major && !minor)

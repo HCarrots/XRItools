@@ -1,4 +1,5 @@
 #include "BondVolume.h"
+#include "AnalyzerGeometry.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
 #include <Eigen/QR>
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 using namespace ImageUtil;
 namespace {
@@ -56,9 +58,9 @@ Bracket bracket(const QVector<double> &axis, double at) {
     return {hi - 1, hi, (at - axis[hi - 1]) / (axis[hi] - axis[hi - 1])};
 }
 
-double valueAt(const double *data, qsizetype stride, Bracket b) {
+template <class T> double valueAt(const T *data, qsizetype stride, Bracket b) {
     const double first = data[b.first * stride];
-    return b.first == b.last ? first : first + b.fraction * (data[b.last * stride] - first);
+    return b.first == b.last ? first : first + b.fraction * (double(data[b.last * stride]) - first);
 }
 
 struct SpectralIntegral {
@@ -107,6 +109,110 @@ qsizetype BondVolume::voxelCount() const {
 
 qsizetype BondVolume::voxel(int x, int y, int z) const {
     return (qsizetype(x) * axes[2].size() + y) * axes[3].size() + z;
+}
+
+BondSpectralMean::BondSpectralMean(const DirectVolume &volume, const QString &module) {
+    if (volume.axes.size() != 4 || volume.axes[0].size() < 2 ||
+        volume.channelCovered.size() != volume.axes[0].size() || volume.rate.size() != volume.crystals.size())
+        return;
+    const auto &incident = volume.axes[0];
+    const auto voxels = volume.voxelCount();
+    double lo = -INFINITY, hi = INFINITY, gridReference = NAN;
+    for (qsizetype i = 0; i < volume.crystals.size(); ++i) {
+        const auto &crystal = volume.crystals[i];
+        if (!module.isEmpty() && AnalyzerGeometry::moduleForCrystal(crystal.label) != module)
+            continue;
+        ++m_total;
+        const double analyzer = crystal.analyzerKev;
+        if (!std::isfinite(analyzer) || analyzer <= 0. || volume.rate[i].size() != incident.size() * voxels)
+            continue;
+        m_crystals.append(i);
+        const double first = 1000. * (incident.first() - analyzer);
+        if (first > lo) {
+            lo = first;
+            gridReference = analyzer;
+        }
+        hi = std::min(hi, 1000. * (incident.last() - analyzer));
+    }
+    if (!(hi > lo))
+        return;
+    // Use native sampling from the crystal at the lower edge of the shared energy-loss range.
+    constexpr double roundoffEv = 1e-9;
+    m_energy.append(lo);
+    for (double value : incident) {
+        const double loss = 1000. * (value - gridReference);
+        if (loss - lo > roundoffEv && hi - loss > roundoffEv)
+            m_energy.append(loss);
+    }
+    m_energy.append(hi);
+    m_samples.reserve(m_energy.size());
+    for (const double loss : std::as_const(m_energy)) {
+        QVector<Sample> row;
+        row.reserve(m_crystals.size());
+        for (const auto crystal : std::as_const(m_crystals)) {
+            const auto interval = bracket(incident, volume.crystals[crystal].analyzerKev + loss / 1000.);
+            if (!volume.channelCovered[interval.first] || !volume.channelCovered[interval.last]) {
+                row.clear();
+                break;
+            }
+            row.append({interval.first, interval.last, interval.fraction});
+        }
+        m_samples.append(std::move(row));
+    }
+}
+
+QVector<bool> BondSpectralMean::coverage(const QVector<BondSpectralProcessor> &processors) const {
+    QVector<bool> covered;
+    covered.reserve(m_samples.size());
+    for (const auto &row : m_samples) {
+        bool valid = !row.isEmpty();
+        for (qsizetype i = 0; valid && !processors.isEmpty() && i < row.size(); ++i) {
+            const auto &member = processors[i].coverage();
+            valid = member[row[i].first] && member[row[i].last];
+        }
+        covered.append(valid);
+    }
+    return covered;
+}
+
+QVector<double> BondSpectralMean::spectrum(const DirectVolume &volume, qsizetype voxel,
+                                           const QVector<qsizetype> &indices,
+                                           const QVector<BondSpectralProcessor> &processors) const {
+    const auto voxels = volume.voxelCount();
+    QVector<double> result;
+    if (voxel < 0 || voxel >= voxels)
+        return result;
+    const auto count = indices.isEmpty() ? m_samples.size() : indices.size();
+    QVector<QVector<double>> corrected;
+    for (qsizetype member = 0; member < processors.size(); ++member) {
+        const auto *rates = volume.rate[m_crystals[member]].constData() + voxel;
+        QVector<double> row(volume.axes[0].size());
+        for (qsizetype i = 0; i < row.size(); ++i)
+            row[i] = rates[i * voxels];
+        if (!processors[member].apply(row))
+            return QVector<double>(count, NAN);
+        corrected.append(std::move(row));
+    }
+    result.reserve(count);
+    for (qsizetype i = 0; i < count; ++i) {
+        const auto &row = m_samples[indices.isEmpty() ? i : indices[i]];
+        if (row.isEmpty()) {
+            result.append(NAN);
+            continue;
+        }
+        double total = 0.;
+        for (qsizetype member = 0; member < row.size(); ++member) {
+            const auto &point = row[member];
+            const Bracket interval{point.first, point.last, point.fraction};
+            if (corrected.isEmpty()) {
+                const auto *rates = volume.rate[m_crystals[member]].constData() + voxel;
+                total += valueAt(rates, voxels, interval);
+            } else
+                total += valueAt(corrected[member].constData(), 1, interval);
+        }
+        result.append(total / row.size());
+    }
+    return result;
 }
 
 BondConcentration BondImaging::concentration(const BondVolume &volume, int offChannel, int onChannel,
@@ -194,30 +300,38 @@ BondVolume BondImaging::loadLegacyV1(const QString &path) {
     return out;
 }
 
-QVector<double> BondImaging::process(const BondVolume &v, const QVector<double> &energy,
-                                     const BondSpectralSettings &settings, const std::atomic_bool &stop) {
+struct BondSpectralProcessor::Prepared {
+    QVector<double> energy;
+    QVector<bool> usable;
+    BondSpectralSettings settings;
+    std::optional<SpectralIntegral> match, normalize;
+    double referenceArea = 0.;
+    QVector<int> fitPoints;
+};
+
+BondSpectralProcessor::BondSpectralProcessor(const QVector<double> &energy, const QVector<bool> &covered,
+                                             BondSpectralSettings settings) {
     checkAxis(energy);
-    if (energy.size() != v.axes[0].size())
+    if (energy.size() != covered.size())
         fail(QCoreApplication::translate("BondVolume", "处理能量轴与四维结果不一致。"));
-    auto checkWindow = [&](QPair<double, double> range) {
+    auto plan = std::make_shared<Prepared>();
+    plan->energy = energy;
+    plan->usable = covered;
+    plan->settings = std::move(settings);
+    for (const auto &range : plan->settings.background) {
         if (!(range.first < range.second))
             fail(QCoreApplication::translate("BondVolume", "拟合或归一化能区必须递增。"));
         bracket(energy, range.first);
         bracket(energy, range.second);
-    };
-    for (auto range : settings.background)
-        checkWindow(range);
-    const auto *compton = settings.compton ? &*settings.compton : nullptr;
-    auto usable = v.converged;
-    std::optional<SpectralIntegral> match, normalize;
+    }
+    auto &usable = plan->usable;
     auto prepareIntegral = [&](QPair<double, double> range) {
         SpectralIntegral integral(energy, range);
         if (!integral.coveredBy(usable))
             fail(QCoreApplication::translate("BondVolume", "积分区间包含未收敛通道或超出参考轮廓覆盖。"));
         return integral;
     };
-    double referenceArea = 0;
-    if (compton) {
+    if (const auto &compton = plan->settings.compton) {
         if (compton->reference.size() != energy.size() || compton->valence.size() != energy.size() ||
             compton->correction.size() != energy.size())
             fail(QCoreApplication::translate("BondVolume", "康普顿参考与重建能量轴不一致。"));
@@ -226,21 +340,87 @@ QVector<double> BondImaging::process(const BondVolume &v, const QVector<double> 
                 fail(QCoreApplication::translate("BondVolume", "康普顿截面修正无效。"));
             usable[e] = usable[e] && std::isfinite(compton->valence[e]);
         }
-        match = prepareIntegral(compton->matchWindow);
-        referenceArea = match->area(compton->reference.constData());
-        if (!(std::isfinite(referenceArea) && referenceArea > 0))
+        plan->match = prepareIntegral(compton->matchWindow);
+        plan->referenceArea = plan->match->area(compton->reference.constData());
+        if (!(std::isfinite(plan->referenceArea) && plan->referenceArea > 0))
             fail(QCoreApplication::translate("BondVolume", "幅度匹配区间需要完整覆盖和正的宽谱积分。"));
     }
-    if (settings.normalization)
-        normalize = prepareIntegral(*settings.normalization);
-    QVector<int> fitPoints;
+    if (plan->settings.normalization)
+        plan->normalize = prepareIntegral(*plan->settings.normalization);
+    const auto &background = plan->settings.background;
     for (int e = 0; e < energy.size(); ++e)
-        if (usable[e] &&
-            std::any_of(settings.background.cbegin(), settings.background.cend(),
-                        [&](auto w) { return energy[e] >= w.first - 1e-9 && energy[e] <= w.second + 1e-9; }))
-            fitPoints.append(e);
-    if (!settings.background.isEmpty() && fitPoints.size() < 2)
+        if (usable[e] && std::any_of(background.cbegin(), background.cend(),
+                                    [&](auto range) { return energy[e] >= range.first - 1e-9 &&
+                                                            energy[e] <= range.second + 1e-9; }))
+            plan->fitPoints.append(e);
+    if (!background.isEmpty() && plan->fitPoints.size() < 2)
         fail(QCoreApplication::translate("BondVolume", "背底能区至少需要两个已收敛且有参考覆盖的能量点。"));
+    m_prepared = std::move(plan);
+}
+
+const QVector<bool> &BondSpectralProcessor::coverage() const {
+    return m_prepared->usable;
+}
+
+bool BondSpectralProcessor::apply(QVector<double> &row) const {
+    const auto &plan = *m_prepared;
+    const auto &energy = plan.energy;
+    if (row.size() != energy.size())
+        return false;
+    for (qsizetype e = 0; e < row.size(); ++e)
+        if (!plan.usable[e])
+            row[e] = NAN;
+    const auto &compton = plan.settings.compton;
+    if (compton) {
+        for (qsizetype e = 0; e < energy.size(); ++e)
+            row[e] *= compton->correction[e];
+        const double scale = plan.match->area(row.constData()) / plan.referenceArea;
+        if (!(std::isfinite(scale) && scale > 0))
+            return false;
+        for (qsizetype e = 0; e < energy.size(); ++e)
+            row[e] -= scale * compton->valence[e];
+    }
+    const auto &fitPoints = plan.fitPoints;
+    if (!fitPoints.isEmpty()) {
+        double meanX = 0, meanY = 0;
+        int count = 0;
+        for (int e : fitPoints)
+            if (std::isfinite(row[e])) {
+                meanX += energy[e];
+                meanY += row[e];
+                ++count;
+            }
+        if (count < 2)
+            return false;
+        meanX /= count;
+        meanY /= count;
+        double xx = 0, xy = 0;
+        for (int e : fitPoints)
+            if (std::isfinite(row[e])) {
+                const double dx = energy[e] - meanX;
+                xx += dx * dx;
+                xy += dx * (row[e] - meanY);
+            }
+        for (qsizetype e = 0; e < energy.size(); ++e)
+            row[e] -= meanY + (xy / xx) * (energy[e] - meanX);
+    }
+    // Return to the reconstruction's intensity scale before any optional area normalization.
+    if (compton)
+        for (qsizetype e = 0; e < energy.size(); ++e)
+            row[e] /= compton->correction[e];
+    const double area = plan.normalize ? plan.normalize->area(row.constData()) : 1.;
+    if (!(std::isfinite(area) && area > 0))
+        return false;
+    for (auto &value : row)
+        value /= area;
+    return true;
+}
+
+QVector<double> BondImaging::process(const BondVolume &v, const QVector<double> &energy,
+                                     const BondSpectralSettings &settings, const std::atomic_bool &stop) {
+    if (energy.size() != v.axes[0].size())
+        fail(QCoreApplication::translate("BondVolume", "处理能量轴与四维结果不一致。"));
+    const BondSpectralProcessor plan(energy, v.converged, settings);
     const auto n = v.voxelCount();
     QVector<double> out(v.intensity.size(), NAN), row(energy.size());
     const auto *input = v.intensity.constData();
@@ -250,49 +430,11 @@ QVector<double> BondImaging::process(const BondVolume &v, const QVector<double> 
             cancel(stop);
         if (!supported(v, i))
             continue;
-        for (int e = 0; e < energy.size(); ++e)
-            row[e] = usable[e] ? input[e * n + i] : NAN;
-        if (compton) {
+        for (qsizetype e = 0; e < energy.size(); ++e)
+            row[e] = input[e * n + i];
+        if (plan.apply(row))
             for (qsizetype e = 0; e < energy.size(); ++e)
-                row[e] *= compton->correction[e];
-            const double scale = match->area(row.constData()) / referenceArea;
-            if (!(std::isfinite(scale) && scale > 0))
-                continue;
-            for (qsizetype e = 0; e < energy.size(); ++e)
-                row[e] -= scale * compton->valence[e];
-        }
-        if (!fitPoints.isEmpty()) {
-            double meanX = 0, meanY = 0;
-            int count = 0;
-            for (int e : fitPoints)
-                if (std::isfinite(row[e])) {
-                    meanX += energy[e];
-                    meanY += row[e];
-                    ++count;
-                }
-            if (count < 2)
-                continue;
-            meanX /= count;
-            meanY /= count;
-            double xx = 0, xy = 0;
-            for (int e : fitPoints)
-                if (std::isfinite(row[e])) {
-                    const double dx = energy[e] - meanX;
-                    xx += dx * dx;
-                    xy += dx * (row[e] - meanY);
-                }
-            for (int e = 0; e < energy.size(); ++e)
-                row[e] -= meanY + (xy / xx) * (energy[e] - meanX);
-        }
-        // Return to the reconstruction's intensity scale before any optional area normalization.
-        if (compton)
-            for (qsizetype e = 0; e < energy.size(); ++e)
-                row[e] /= compton->correction[e];
-        const double area = normalize ? normalize->area(row.constData()) : 1.;
-        if (!(std::isfinite(area) && area > 0))
-            continue;
-        for (int e = 0; e < energy.size(); ++e)
-            result[e * n + i] = row[e] / area;
+                result[e * n + i] = row[e];
     }
     cancel(stop);
     if (std::none_of(out.cbegin(), out.cend(), [](double value) { return std::isfinite(value); }))

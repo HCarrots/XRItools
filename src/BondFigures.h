@@ -5,7 +5,10 @@
 #include <QLineF>
 #include <QWidget>
 #include <functional>
+#include <optional>
+#include <utility>
 
+class QDoubleSpinBox;
 class QPainter;
 
 class BondFigures : public QWidget {
@@ -18,10 +21,13 @@ class BondFigures : public QWidget {
     enum class SpectralStyle { Surface, Waterfall };
     void setSpectralSection(SpectralStyle style, const QVector<double> &energy, const QVector<double> &x,
                             const QVector<QVector<double>> &rows, const QString &energyLabel,
-                            const QString &intensityLabel, const QString &sectionLabel);
+                            const QString &intensityLabel, const QString &sectionLabel,
+                            std::optional<std::pair<double, double>> depthRange);
     void setMesh(const QVector<QVector<double>> &axes, const QVector<SurfaceTriangle> &first,
                  const QVector<SurfaceTriangle> &second, const QString &caption,
                  const std::array<QColor, 2> &colors = {});
+    QWidget *createMeshControls(const QString &prefix);
+    void setMeshDepthAxis(const QVector<double> &axis);
     bool hasMesh() const;
     void setDepthAxisLabel(const QString &label) {
         m_depthAxisLabel = label;
@@ -34,6 +40,8 @@ class BondFigures : public QWidget {
 
   signals:
     void depthSelected(int index);
+    void meshViewChanged();
+    void meshAxesVisibleChanged(bool visible);
 
   protected:
     void paintEvent(QPaintEvent *) override;
@@ -48,12 +56,21 @@ class BondFigures : public QWidget {
     void drawMontage(QPainter &);
     void drawSpectralSection(QPainter &);
     void drawMesh(QPainter &);
+    void refreshMeshView();
+    void resetMeshDepthRange();
     Kind m_kind = Kind::Montage;
     SpectralStyle m_spectralStyle = SpectralStyle::Surface;
+    std::optional<std::pair<double, double>> m_spectralDepthRange;
     QVector<QVector<double>> m_axes, m_rows;
     QVector<double> m_field;
     QVector<int> m_z;
-    std::array<QVector<SurfaceTriangle>, 2> m_mesh;
+    std::array<QVector<SurfaceTriangle>, 2> m_mesh, m_visibleMesh;
+    QVector<double> m_meshDepths;
+    std::optional<std::pair<double, double>> m_meshCrop;
+    QVector3D m_visibleMeshMin, m_visibleMeshMax;
+    QDoubleSpinBox *m_meshFrom = nullptr, *m_meshTo = nullptr;
+    QWidget *m_meshDepthControls = nullptr;
+    bool m_meshAxesVisible = true;
     std::array<QColor, 2> m_meshColors;
     double m_min = 0, m_max = 1, m_yaw = -.7, m_pitch = .46, m_zoom = 1.;
     bool m_signed = false;

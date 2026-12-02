@@ -8,6 +8,7 @@
 #include <memory>
 
 class QFormLayout;
+class QGroupBox;
 class BondFigures;
 class QCheckBox;
 class QComboBox;
@@ -19,6 +20,7 @@ class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
+class QStackedWidget;
 class QTabWidget;
 class QTableWidget;
 class QVBoxLayout;
@@ -53,6 +55,10 @@ class BondWorkspace : public QWidget {
     void statusChanged(const QString &text);
 
   private:
+    struct MeanProcessing {
+        QVector<BondSpectralProcessor> crystals;
+        std::optional<BondSpectralProcessor> mean;
+    };
     struct Work {
         std::shared_ptr<const BondInputs> inputs;
         std::shared_ptr<const DirectSpatial> spatial;
@@ -61,6 +67,7 @@ class BondWorkspace : public QWidget {
         std::optional<BondReferenceSlice> referenceSlice;
         std::optional<BondConcentration> concentration;
         std::optional<QVector<double>> processed;
+        std::optional<MeanProcessing> meanProcessing;
         std::optional<std::array<QVector<BondTriangle>, 2>> surfaces;
         std::array<QColor, 2> surfaceColors;
         QString message, error, meshCaption, processingMethod, resultPath;
@@ -71,6 +78,7 @@ class BondWorkspace : public QWidget {
     void setBusy(bool busy);
     void status(const QString &, bool error = false);
     QJsonObject configuration() const;
+    QJsonObject binConfiguration(QJsonObject) const;
     QString outputPath();
     QWidget *createCalibrationPage();
     void refreshGeometryControls();
@@ -78,7 +86,7 @@ class BondWorkspace : public QWidget {
     QWidget *createBinPage();
     void showValidation(const ImagingValidation &);
     void showGeometry();
-    void showChannelSummary();
+    void showChannelSummary(const DirectVolume *result = nullptr);
     QVector<CrystalGeometry> selectedGeometry() const;
     void updateBinEstimate();
     void refreshWorkflow();
@@ -87,9 +95,13 @@ class BondWorkspace : public QWidget {
     void calibrate();
     void binCrystals();
     void saveResult();
-    void installVolume(BondVolume);
+    void installVolume(BondVolume, bool keepWaterfallRange = false);
     void installDirect(std::shared_ptr<DirectVolume>);
     void selectCrystal(int);
+    QString spectralMeanTitle() const;
+    QVector<double> meanSpectrumAt(qsizetype voxel, const QVector<qsizetype> &indices = {}) const;
+    QString meanIntensityLabel() const;
+    void resetProcessing();
     QWidget *createReferenceMaps(QWidget *controls);
     void fitReferenceMaps();
     void showReferenceMaps(const BondReferenceSlice &);
@@ -97,6 +109,7 @@ class BondWorkspace : public QWidget {
     bool hasVolume() const { return m_volume.voxelCount() > 0; }
     QVector<QVector<double>> spatialAxes() const;
     QVector<double> energy() const;
+    double displayedEnergy(double incidentKev) const;
     double incidentEnergy(double displayedEnergy) const;
     QString energyLabel() const;
     QString intensityLabel() const;
@@ -106,12 +119,16 @@ class BondWorkspace : public QWidget {
     void syncViewControls();
     void invalidateInputs();
     void refreshVoxel(bool refreshSection = true, bool refreshSlice = true);
+    void resetWaterfallRange();
+    void refreshSpectralSection();
     void refreshMap();
     void calculateConcentration();
     void showConcentration(BondConcentration, double milliseconds);
     void refreshMontage();
     void createComptonOptions();
     void applySpectralProcessing();
+    void updateSpectralWindowLabels();
+    void convertSpectralWindows(std::optional<double> from, std::optional<double> to);
     void buildSurfaces();
     void changeEnergyUnits();
 
@@ -130,6 +147,9 @@ class BondWorkspace : public QWidget {
     std::shared_ptr<const BondInputs> m_checkedInputs;
     std::shared_ptr<const DirectSpatial> m_spatial;
     std::shared_ptr<DirectVolume> m_direct;
+    std::optional<BondSpectralMean> m_spectralMean;
+    std::optional<MeanProcessing> m_meanProcessing;
+    int m_activeCrystal = 0;
     bool m_volumePendingSave = false;
     QVector<double> m_processed, m_field;
     double m_referenceKev = 0., m_lo = 0., m_hi = 1.;
@@ -138,14 +158,19 @@ class BondWorkspace : public QWidget {
     QTabWidget *m_tabs = nullptr, *m_figures = nullptr;
     QLineEdit *m_sample = nullptr, *m_roi = nullptr, *m_output = nullptr,
               *m_background = nullptr, *m_normalization = nullptr, *m_xStep = nullptr,
-              *m_qGeometry = nullptr, *m_defaultAnalyzer = nullptr;
-    QLineEdit *m_defaultQ = nullptr, *m_referenceFile = nullptr;
-    QComboBox *m_geometrySource = nullptr, *m_geometryAnchor = nullptr;
+              *m_qGeometry = nullptr, *m_defaultAnalyzer = nullptr, *m_elasticScan = nullptr;
+    QLineEdit *m_modulePitch = nullptr, *m_referenceFile = nullptr;
+    QMap<QString, QLineEdit *> m_moduleAngles;
+    QComboBox *m_geometrySource = nullptr, *m_geometryAnchor = nullptr, *m_referenceUse = nullptr;
     QFormLayout *m_geometryForm = nullptr;
-    QLabel *m_referenceFileLabel = nullptr, *m_relativeDepthNote = nullptr, *m_xPositionLabel = nullptr;
+    QLabel *m_referenceFileLabel = nullptr, *m_xPositionLabel = nullptr;
     QLineEdit *m_magnification = nullptr, *m_trajectoryAngle = nullptr,
               *m_anchorRow = nullptr, *m_anchorColumn = nullptr, *m_xOrigin = nullptr, *m_fwhmPixels = nullptr;
-    QCheckBox *m_compareGeometry = nullptr, *m_fitMagnification = nullptr;
+    QStackedWidget *m_geometryModeStack = nullptr;
+    QWidget *m_depthOrigin = nullptr;
+    QGroupBox *m_referenceCard = nullptr;
+    QLabel *m_energySource = nullptr, *m_referenceStatus = nullptr, *m_geometrySummary = nullptr;
+    QTableWidget *m_moduleTable = nullptr;
     QDialog *m_comptonOptions = nullptr;
     QLineEdit *m_wideSpectrum = nullptr, *m_hfTable = nullptr, *m_composition = nullptr;
     std::array<QLineEdit *, 5> m_comptonWindows{};
@@ -155,6 +180,7 @@ class BondWorkspace : public QWidget {
     QDoubleSpinBox *m_analyzer = nullptr, *m_ea = nullptr, *m_eb = nullptr, *m_integralLo = nullptr,
                    *m_integralHi = nullptr, *m_level = nullptr, *m_level2 = nullptr;
     QDoubleSpinBox *m_concentrationFloor = nullptr;
+    QDoubleSpinBox *m_waterfallFrom = nullptr, *m_waterfallTo = nullptr;
     QComboBox *m_mode = nullptr, *m_dataSource = nullptr, *m_spectralStyle = nullptr,
               *m_backgroundMode = nullptr, *m_crystalChoice = nullptr;
     QSpinBox *m_channel = nullptr, *m_x = nullptr, *m_y = nullptr, *m_z = nullptr, *m_firstZ = nullptr,
@@ -162,6 +188,7 @@ class BondWorkspace : public QWidget {
     QSpinBox *m_offChannel = nullptr, *m_onChannel = nullptr;
     QLabel *m_status = nullptr, *m_mapInfo = nullptr, *m_voxelInfo = nullptr, *m_quality = nullptr;
     QLabel *m_selectedEnergy = nullptr, *m_volumeQuality = nullptr;
+    QLabel *m_linearWindowLabel = nullptr, *m_normalizationWindowLabel = nullptr;
     QLabel *m_spatialStatus = nullptr, *m_channelStatus = nullptr;
     QLabel *m_volumeFileStatus = nullptr, *m_stepHint = nullptr;
     QPushButton *m_chooseOutput = nullptr;
@@ -172,8 +199,9 @@ class BondWorkspace : public QWidget {
                 *m_applyProcessing = nullptr, *m_buildSurface = nullptr,
                 *m_fitReference = nullptr;
     QWidget *m_configTools = nullptr, *m_viewBar = nullptr, *m_singleEnergy = nullptr,
+            *m_crystalControls = nullptr, *m_energyControls = nullptr,
             *m_dualEnergy = nullptr, *m_integralBounds = nullptr, *m_xControl = nullptr,
-            *m_spectralStyleControl = nullptr, *m_volumeSaveTools = nullptr;
+            *m_spectralStyleControl = nullptr, *m_waterfallRange = nullptr, *m_volumeSaveTools = nullptr;
     QVBoxLayout *m_voxelControlsLayout = nullptr, *m_resultControlsLayout = nullptr;
     QTabWidget *m_plots = nullptr;
     QWidget *m_referencePage = nullptr, *m_mapControls = nullptr;
@@ -186,7 +214,6 @@ class BondWorkspace : public QWidget {
     SpectrumPlot *m_referenceSpectra = nullptr;
     QTableWidget *m_spatialTable = nullptr, *m_channelTable = nullptr;
     QPlainTextEdit *m_diagnostics = nullptr;
-    QPlainTextEdit *m_spatialDiagnostics = nullptr;
     ScientificPlot *m_slice = nullptr;
     SpectrumPlot *m_spectrum = nullptr;
     BondFigures *m_montage = nullptr, *m_spectralFigure = nullptr, *m_surface = nullptr;

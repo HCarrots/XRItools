@@ -255,7 +255,7 @@ template <class AddText, class AddNumber>
 void build(QWidget *context, QVBoxLayout *ll, QVBoxLayout *rr, QMap<QString, QWidget *> &fields,
            const QStringList &availableFiles, const AddText &addText, const AddNumber &addNumber,
            const std::function<void()> &changed, const std::function<void(const QString &)> &roiRequested,
-           bool showFoilFile = true) {
+           bool showFoilFile = true, bool includeFoilAcquisition = true) {
     auto files = new QGroupBox(QObject::tr("原始文件与ROI"));
     auto ff = new QFormLayout(files);
     auto fileField = [&](const QString &key, const QString &label, bool scan) {
@@ -295,11 +295,6 @@ void build(QWidget *context, QVBoxLayout *ll, QVBoxLayout *rr, QMap<QString, QWi
     auto roiButtons = fileField("input.roi_table", QObject::tr("ROI 方案 / TSV"), false);
     auto selectRoi = new QPushButton(QObject::tr("选取ROI…"));
     roiButtons->addWidget(selectRoi);
-    auto roiNote =
-        new QLabel(QObject::tr("按共用方案的逐像素掩膜或矩形取固定像素。旧 TSV 的平移/扩展按表应用。共用 "
-                               "ROI 中的失效晶体保持排除；仅使用所选探测器。"));
-    roiNote->setWordWrap(true);
-    ff->addRow(roiNote);
     ll->addWidget(files);
     selectRoi->setObjectName("SelectImagingInputRoi");
     QObject::connect(selectRoi, &QPushButton::clicked, context,
@@ -310,9 +305,13 @@ void build(QWidget *context, QVBoxLayout *ll, QVBoxLayout *rr, QMap<QString, QWi
     auto af = new QFormLayout(acq);
     addText(af, "acquisition.detector", QObject::tr("探测器"));
     addText(af, "acquisition.monitor", QObject::tr("入射监测通道"));
-    addNumber(af, "acquisition.calibration_exposure_s", QObject::tr("薄膜曝光 / s"));
+    // The foil exposure and thickness belong to the reference scan, so callers that
+    // host them next to that file can omit them from the shared acquisition group.
+    if (includeFoilAcquisition)
+        addNumber(af, "acquisition.calibration_exposure_s", QObject::tr("薄膜曝光 / s"));
     addNumber(af, "acquisition.sample_exposure_s", QObject::tr("样品曝光 / s"));
-    addNumber(af, "acquisition.foil_thickness_mm", QObject::tr("薄膜厚度 / mm"));
+    if (includeFoilAcquisition)
+        addNumber(af, "acquisition.foil_thickness_mm", QObject::tr("薄膜厚度 / mm"));
     addNumber(af, "acquisition.detector_pixel_pitch_mm", QObject::tr("探测器像素间距 / mm"));
     auto scanLoops = new QWidget;
     auto loopLayout = new QVBoxLayout(scanLoops);
@@ -328,6 +327,7 @@ void build(QWidget *context, QVBoxLayout *ll, QVBoxLayout *rr, QMap<QString, QWi
         const auto orderKey = "scan_loops." + role + "_order";
         order->setObjectName(orderKey);
         order->addItem(QObject::tr("自动（按文件计划）"), QString());
+        order->setToolTip(QObject::tr("手动顺序须与扫描计划一致。"));
         auto permutation = axes;
         std::sort(permutation.begin(), permutation.end());
         do {
@@ -352,26 +352,15 @@ void build(QWidget *context, QVBoxLayout *ll, QVBoxLayout *rr, QMap<QString, QWi
     };
     addLoops("sample", QObject::tr("样品成像"), {"Y", "Z", "DCM"});
     addLoops("calibration", QObject::tr("薄膜标定"), {"X", "DCM"});
-    auto loopNote = new QLabel(QObject::tr(
-        "手动顺序需与文件的扫描计划一致。各层帧数可单独指定，程序按文件扫描范围和逐帧坐标校验。"));
-    loopNote->setWordWrap(true);
-    loopLayout->addWidget(loopNote);
     af->addRow(WorkflowUi::disclosure(QObject::tr("扫描循环与各层帧数"), scanLoops));
     addNumber(af, "runtime.chunk_frames", QObject::tr("每批读取帧数（缓存）"), true);
-    auto normNote = new QLabel(QObject::tr(
-        "每个网格单元使用 Σ计数 / Σ(I0 × 曝光)。I0 必须为正，不取绝对值，也不应用谱学的异常点替换。"));
-    normNote->setWordWrap(true);
-    af->addRow(normNote);
+    fields["acquisition.monitor"]->setToolTip(QObject::tr("I0 必须为正。"));
     ll->addWidget(WorkflowUi::disclosure(QObject::tr("采集与物理尺度"), acq, true));
     auto rois = new QGroupBox(QObject::tr("ROI 编号与标签"));
     auto rf = new QFormLayout(rois);
     addText(rf, "roi.excluded_ids", QObject::tr("排除原编号（逗号分隔）"), 2);
     addText(rf, "roi.label_overrides", QObject::tr("标签修正（JSON）"), 3);
-    auto labels =
-        new QLabel(QObject::tr("例如排除 31,44，标签修正 {\"35\":\"VU-A3\"}。增益锚点使用 原编号_标签，例如 "
-                               "36_VU-C1。默认不猜测占位框或自动更换锚点。"));
-    labels->setWordWrap(true);
-    rf->addRow(labels);
+    fields["roi.label_overrides"]->setToolTip(QStringLiteral("{\"35\":\"VU-A3\"}"));
     rr->addWidget(WorkflowUi::disclosure(QObject::tr("高级：ROI 排除与标签修正"), rois));
 }
 } // namespace ImagingInputUi

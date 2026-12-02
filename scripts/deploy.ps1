@@ -2,15 +2,73 @@ param(
     [string]$QtRoot = "$env:USERPROFILE\miniconda3\envs\xrsabre\Library",
     [string]$Hdf5Root = $QtRoot,
     [string]$BuildDirectory = 'build',
-    [string]$OutputDirectory = 'dist\XRI'
+    [string]$OutputDirectory = 'dist\XRI',
+    [string]$SigningCertificateThumbprint,
+    [string]$TimestampUrl = 'http://timestamp.digicert.com'
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
+$certificate = $null
+$signTool = $null
+$machineStore = $false
+if ($PSBoundParameters.ContainsKey('SigningCertificateThumbprint')) {
+    $thumbprint = $SigningCertificateThumbprint.Trim() -replace '\s', ''
+    if ($thumbprint -notmatch '^[0-9a-f]{40}$') {
+        throw 'SigningCertificateThumbprint must be a 40-digit hexadecimal certificate thumbprint.'
+    }
+    $now = Get-Date
+    foreach ($store in @('CurrentUser','LocalMachine')) {
+        $certificate = Get-ChildItem -Path "Cert:\$store\My" -CodeSigningCert |
+            Where-Object { $_.Thumbprint -eq $thumbprint -and $_.HasPrivateKey -and
+                $_.NotBefore -le $now -and $_.NotAfter -gt $now } | Select-Object -First 1
+        if ($certificate) {
+            $machineStore = $store -eq 'LocalMachine'
+            break
+        }
+    }
+    if (!$certificate) {
+        throw 'No valid code-signing certificate with a private key matches the requested thumbprint. The portable executable was not changed.'
+    }
+    $signTool = (Get-Command signtool.exe -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1).Source
+    if (!$signTool) {
+        $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+        $signTool = (Get-ChildItem -LiteralPath $sdk -Filter signtool.exe -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object DirectoryName -Like '*\x64' | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+    }
+    if (!$signTool) { throw 'SignTool was not found. Install the Windows SDK signing tools.' }
+    if ($TimestampUrl -notmatch '^https?://[^\s]+$') { throw 'TimestampUrl must be an HTTP or HTTPS timestamp service URL.' }
+}
 & "$PSScriptRoot\build.ps1" -QtRoot $QtRoot -Hdf5Root $Hdf5Root -BuildDirectory $BuildDirectory -Test
 if (![IO.Path]::IsPathRooted($BuildDirectory)) { $BuildDirectory = Join-Path $projectRoot $BuildDirectory }
 if (![IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory = Join-Path $projectRoot $OutputDirectory }
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-Copy-Item -LiteralPath "$BuildDirectory\XRI.exe" -Destination $OutputDirectory -Force
+$app = Join-Path $BuildDirectory 'XRI.exe'
+$signingCopy = $null
+try {
+    if ($certificate) {
+        $signingCopy = Join-Path $BuildDirectory ("XRI-sign-{0}.exe" -f [Guid]::NewGuid())
+        Copy-Item -LiteralPath $app -Destination $signingCopy
+        $signArgs = @('sign', '/sha1', $thumbprint, '/fd', 'SHA256', '/tr', $TimestampUrl, '/td', 'SHA256')
+        if ($machineStore) { $signArgs += '/sm' }
+        & $signTool @signArgs $signingCopy
+        if ($LASTEXITCODE -ne 0) { throw 'Authenticode signing failed. The portable executable was not changed.' }
+        & $signTool verify /pa /tw /v $signingCopy
+        if ($LASTEXITCODE -ne 0) { throw 'Authenticode verification failed. The portable executable was not changed.' }
+        $app = $signingCopy
+    }
+    New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+    Copy-Item -LiteralPath $app -Destination (Join-Path $OutputDirectory 'XRI.exe') -Force
+} finally {
+    if ($signingCopy -and (Test-Path -LiteralPath $signingCopy)) { Remove-Item -LiteralPath $signingCopy }
+}
+$modelSource = "$projectRoot\build\roi-maskrcnn\roi-maskrcnn.pt"
+if (Test-Path -LiteralPath $modelSource -PathType Leaf) {
+    $modelDirectory = Join-Path $OutputDirectory 'models'
+    New-Item -ItemType Directory -Path $modelDirectory -Force | Out-Null
+    Copy-Item -LiteralPath $modelSource -Destination $modelDirectory -Force
+} else {
+    Write-Warning "ROI model weights were not found at $modelSource; spot detection keeps its previous weights."
+}
 $foilDirectory = Join-Path $OutputDirectory 'calibration'
 New-Item -ItemType Directory -Path $foilDirectory -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\assets\calibration\target_kapton_55.calibration.h5",
@@ -71,6 +129,9 @@ $lucideNotices = Join-Path $OutputDirectory 'licenses\lucide'
 New-Item -ItemType Directory -Path $lucideNotices -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\assets\lucide\LICENSE", "$projectRoot\assets\lucide\LICENSE.feather" -Destination $lucideNotices -Force
 $dabaxNotices = Join-Path $OutputDirectory 'licenses\dabax'
+$fontNotices = Join-Path $OutputDirectory 'licenses\fonts'
+New-Item -ItemType Directory -Path $fontNotices -Force | Out-Null
+Copy-Item -LiteralPath "$projectRoot\assets\fonts\NotoSans-OFL.txt", "$projectRoot\assets\fonts\SourceHanSans-OFL.txt" -Destination $fontNotices -Force
 New-Item -ItemType Directory -Path $dabaxNotices -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\third_party\dabax\LICENSE", "$projectRoot\third_party\dabax\xraylib-LICENSE" -Destination $dabaxNotices -Force
 $imagingDocs = Join-Path $OutputDirectory 'docs'

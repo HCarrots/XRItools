@@ -8,6 +8,7 @@
 #include "SpectrumPlot.h"
 #include "WorkflowUi.h"
 #include "WorkspacePaths.h"
+#include <QMetaMethod>
 #include <QSaveFile>
 #include <QtEndian>
 #include <QtConcurrent/QtConcurrentRun>
@@ -117,7 +118,7 @@ ImagingDialog::ImagingDialog(const QString &sample, QWidget *parent)
                 return;
             }
             m_model->setMesh(m_result.axes, work.mesh, {},
-                             tr("%1 · 阈值 %2 · 左键拖动旋转 · 滚轮缩放 · 双击复位")
+                             tr("%1 · 阈值 %2")
                                  .arg(m_modelSource->currentText(), m_modelLevel->text().trimmed()),
                              {QColor("#4186ae"), QColor()});
             status(tr("等值面已生成，共 %1 个三角形。").arg(work.mesh.size()));
@@ -161,7 +162,10 @@ void ImagingDialog::useGlobalStatus() {
     m_status->hide();
 }
 void ImagingDialog::status(const QString &message, bool error) {
-    m_status->setText(message);
+    const auto tone = error ? UiTheme::Tone::Error
+                      : !m_busy ? UiTheme::Tone::Neutral
+                      : m_cancel.load() ? UiTheme::Tone::Stop : UiTheme::Tone::Ready;
+    UiTheme::setStatus(m_status, message, tone);
     refreshActions();
     if (!m_busy && !m_pendingRoi.second.isEmpty()) {
         const auto pending = m_pendingRoi;
@@ -169,7 +173,6 @@ void ImagingDialog::status(const QString &message, bool error) {
         useRoiDraft(pending.first, pending.second);
         return;
     }
-    m_status->setStyleSheet(error ? "color:#a02020;" : "");
     emit statusChanged(message);
 }
 void ImagingDialog::selectStep(int step) {
@@ -252,7 +255,7 @@ void ImagingDialog::buildUi() {
                 status(tr("请先选择样品文件。"), true);
                 return;
             }
-            if (!isWindow()) {
+            if (isSignalConnected(QMetaMethod::fromSignal(&ImagingDialog::roiRequested))) {
                 emit roiRequested(file);
                 return;
             }
@@ -314,16 +317,7 @@ void ImagingDialog::buildUi() {
     addFlag(of, "output.save_diagnostics", tr("保存各晶体正演矩阵、预测和残差"));
     addFlag(of, "output.plots", tr("保存诊断 PNG"));
     addFlag(of, "output.save_avizo", tr("同时保存 Avizo 体数据（.am）"));
-    auto outputNote = new QLabel(tr("完整流程自动保存主结果、NNLS/TV、XYZ "
-                                    "坐标、像素缓存、PSF、灵敏度、残差与参数。已存在的输出目录会拒绝写入。取"
-                                    "消或失败时保留中间文件与日志。"));
-    outputNote->setWordWrap(true);
-    of->addRow(outputNote);
     rr->addWidget(output);
-    auto boundary = new QLabel(
-        tr("主输出是以 Kapton 空间响应为基准的相对散射强度 I(X,Y,Z)。可在重建参数中指定背景。"));
-    boundary->setWordWrap(true);
-    rr->addWidget(boundary);
     rr->addStretch();
     inputLayout->addWidget(scrollBody(right), 2);
     m_tabs->addTab(m_inputs, tr("1 数据与 ROI"));
@@ -334,9 +328,6 @@ void ImagingDialog::buildUi() {
     auto pf = new QFormLayout(psf);
     addFlag(pf, "spatial_calibration.match_sample_band", tr("仅积分薄膜覆盖的样品能量点"));
     fileField(pf, "spatial_calibration.verification_nxs", tr("目标能区独立薄膜（可选）"));
-    auto transferNote = new QLabel(tr("默认用薄膜自身能区确定空间响应，样品按完整能区积分。可添加同一几何下的独立薄膜扫描，比较两者在目标能区的光斑位置和形状。"));
-    transferNote->setWordWrap(true);
-    pf->addRow(transferNote);
     addFlag(pf, "psf.auto_select_model", tr("用薄箔留出误差自动选择模型"));
     addNumber(pf, "psf.min_peak_fraction", tr("最小相对峰高"));
     addNumber(pf, "psf.min_r_squared", tr("最低拟合 R²"));
@@ -345,11 +336,6 @@ void ImagingDialog::buildUi() {
     addNumber(pf, "psf.max_trajectory_rms_pixels", tr("轨迹最大 RMS / pixel"));
     addText(pf, "psf.sigma_bounds_pixels", tr("σ 边界 [min,max]"), 4);
     addNumber(pf, "psf.max_fit_evaluations", tr("单幅拟合调用上限"), true);
-    auto psfNote =
-        new QLabel(tr("每次留出一个薄箔位置，比较整幅 ROI 的预测误差。至少 8 "
-                      "个合格位置且光斑有明显不对称时，加入实测模板。关闭自动选择可使用恒定高斯。"));
-    psfNote->setWordWrap(true);
-    pf->addRow(psfNote);
     auto psfBody = new QWidget;
     auto pbl = new QVBoxLayout(psfBody);
     pbl->addWidget(psf);
@@ -402,11 +388,6 @@ void ImagingDialog::buildUi() {
     addNumber(nf, "reconstruction.gain_tolerance", tr("增益相对变化容差"));
     addNumber(nf, "reconstruction.nnls_max_iterations", tr("NNLS 迭代上限"), true);
     addNumber(nf, "reconstruction.nnls_tolerance", tr("投影 KKT 容差"));
-    auto nnlsNote =
-        new QLabel(tr("A = 增益 × Δx / 薄膜厚度 × 连续响应。全部晶体约束同一个非负密度。数值零模式使用相对 "
-                      "1e−14 规则；不按灵敏度裁剪 X。"));
-    nnlsNote->setWordWrap(true);
-    nf->addRow(nnlsNote);
     auto nb = new QWidget;
     auto nbl = new QVBoxLayout(nb);
     nbl->addWidget(reconstruction);
@@ -417,11 +398,8 @@ void ImagingDialog::buildUi() {
                 tr("自动：方差下限取各晶体正方差均值的 1%"));
     fileField(sf, "statistics.blank_nxs", tr("独立空白扫描"));
     addNullable(sf, "statistics.blank_exposure_s", tr("空白曝光 / s"), tr("使用样品曝光时间"));
-    addText(sf, "statistics.background_yz_mm", tr("背景区 [Ymin,Ymax,Zmin,Zmax] / mm"), 4);
-    auto bgHint = new QLabel(tr("空白扫描按能量汇总整份扫描的计数与剂量。也可指定样品扫描中已知为空白的 YZ "
-                                "区域，至少覆盖两个位置。"));
-    bgHint->setWordWrap(true);
-    sf->addRow(bgHint);
+    addText(sf, "statistics.background_yz_mm", tr("背景区 [Ymin,Ymax,Zmin,Zmax] / mm"), 4)
+        ->setToolTip(tr("空白区域至少覆盖两个样品位置。"));
     nbl->addWidget(statistics);
     nbl->addWidget(ImagingInputUi::absorptionControls(m_fields, [this] { invalidate(); }));
     nbl->addStretch();
@@ -433,11 +411,6 @@ void ImagingDialog::buildUi() {
     addNumber(tf, "tv.relative_fraction", tr("相对尺度比例"));
     addNumber(tf, "tv.max_iterations", tr("TV 迭代上限"), true);
     addNumber(tf, "tv.tolerance", tr("原始 / 对偶变化容差"));
-    auto tvNote =
-        new QLabel(tr("自动 λ = 比例 × P95(|AᵀD|) × 最小轴步长。梯度使用实际 mm 间距；以 NNLS "
-                      "为初值，增益固定。TV 未收敛时主结果回退 NNLS，保留 TV 最后迭代并明确标记。"));
-    tvNote->setWordWrap(true);
-    tf->addRow(tvNote);
     auto tb = new QWidget;
     auto tbl = new QVBoxLayout(tb);
     tbl->addWidget(tv);
@@ -454,7 +427,6 @@ void ImagingDialog::buildUi() {
     auto rvl = new QVBoxLayout(review);
     WorkflowUi::compact(rvl);
     auto batch = new QHBoxLayout;
-    batch->addWidget(new QLabel(tr("ROI 保持固定像素顺序；支持 Ctrl / Shift 多选")));
     batch->addStretch();
     m_excludeButton = new QPushButton(tr("排除选中编号"));
     m_includeButton = new QPushButton(tr("撤销所选额外排除"));
@@ -525,11 +497,12 @@ void ImagingDialog::buildUi() {
     m_image = new ScientificPlot;
     m_image->setObjectName("ImagingVolume");
     previewLayout->addWidget(m_image, 1);
-    auto cursor = new QLabel(tr("在图像上移动鼠标查看坐标与数值；滚轮缩放，双击复位。"));
+    auto cursor = new QLabel;
     cursor->setWordWrap(true);
     previewLayout->addWidget(cursor);
     connect(m_image, &ScientificPlot::cursorChanged, cursor, &QLabel::setText);
-    m_info = new QLabel(tr("完整重建完成后显示三维切片与投影。"));
+    m_info = new QLabel;
+    m_info->hide();
     m_info->setWordWrap(true);
     previewLayout->addWidget(m_info);
     vl->addWidget(WorkflowUi::analysisSplit("ImagingProfileSplitter", profileControls, profilePreview), 1);
@@ -561,15 +534,19 @@ void ImagingDialog::buildUi() {
     m_modelLevel->setToolTip(tr("输入相对密度，可使用科学计数法。"));
     m_modelRange = new QLabel;
     m_modelRange->setWordWrap(true);
+    m_model = new BondFigures;
+    m_model->setObjectName("ImagingModel");
+    m_model->setMesh({}, {}, {}, {});
     m_buildModelButton = WorkflowUi::button("layers", tr("生成等值面"));
     m_buildModelButton->setObjectName("BuildImagingModel");
     m_saveModelGifButton = WorkflowUi::button("download", tr("保存旋转 GIF…"));
     m_saveModelGifButton->setObjectName("SaveImagingModelGif");
     m_saveModelGifButton->setAutoDefault(false);
-    m_saveModelGifButton->setToolTip(tr("从当前视角绕 Z 轴旋转，只导出白底模型。"));
+    m_saveModelGifButton->setToolTip(tr("按当前 X 范围导出白底模型，绕 Z 轴旋转。"));
     modelFields->addRow(tr("体数据"), m_modelSource);
     modelFields->addRow(tr("密度阈值"), m_modelLevel);
     modelFields->addRow(m_modelRange);
+    modelFields->addRow(m_model->createMeshControls("ImagingModel"));
     modelFields->addRow(m_buildModelButton);
     modelFields->addRow(m_saveModelGifButton);
     modelTools->addWidget(modelSettings);
@@ -603,14 +580,15 @@ void ImagingDialog::buildUi() {
     auto modelPreview = new QWidget;
     auto modelPreviewLayout = new QVBoxLayout(modelPreview);
     modelPreviewLayout->setContentsMargins(0, 0, 0, 0);
-    m_model = new BondFigures;
-    m_model->setObjectName("ImagingModel");
-    m_model->setMesh({}, {}, {}, tr("完成重建或载入已有结果后，可以生成三维等值面。"));
     modelPreviewLayout->addWidget(m_model, 1);
     m_depthText = new QLabel;
     m_depthText->setObjectName("ImagingDepthReadout");
     m_depthText->setWordWrap(true);
     modelPreviewLayout->addWidget(m_depthText);
+    connect(m_model, &BondFigures::meshAxesVisibleChanged, m_depthText, &QWidget::setVisible);
+    connect(m_model, &BondFigures::meshViewChanged, this, [this] {
+        m_saveModelGifButton->setEnabled(!m_busy && m_model->hasMesh());
+    });
     modelLayout->addWidget(WorkflowUi::analysisSplit("ImagingModelSplitter", modelControls, modelPreview), 1);
     connect(m_showLow, &QCheckBox::toggled, this, &ImagingDialog::refreshDepth);
     connect(m_lowPercent, &QDoubleSpinBox::valueChanged, this, &ImagingDialog::refreshDepth);
@@ -651,20 +629,15 @@ void ImagingDialog::buildUi() {
         item->setSizeHint({metrics.horizontalAdvance(title) + 10, metrics.height() + 8});
         diagnostic->addWidget(view);
     };
-    const auto monospace = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     m_log = new QPlainTextEdit;
     m_log->setReadOnly(true);
-    m_log->setFont(monospace);
     m_log->setMaximumBlockCount(5000);
     m_log->setObjectName("ImagingLog");
-    m_log->setPlaceholderText(tr("运行校验或重建后显示日志。已有结果可读取随结果保存的日志。"));
     addView(m_log, tr("运行日志"));
     m_summary = new QPlainTextEdit;
     m_summary->setObjectName("ImagingSummary");
     m_summary->setReadOnly(true);
-    m_summary->setFont(monospace);
     m_summary->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_summary->setPlaceholderText(tr("完成重建或载入已有结果后显示摘要。"));
     addView(m_summary, tr("完整摘要"));
     m_sensitivity = new SpectrumPlot;
     m_sensitivity->setObjectName("ImagingSensitivity");
@@ -703,11 +676,7 @@ void ImagingDialog::buildUi() {
     auto boundaryTools = new QGroupBox(tr("增益与边界稳定性"));
     auto boundaryLayout = new QVBoxLayout(boundaryTools);
     WorkflowUi::compact(boundaryLayout);
-    auto guide = new QLabel(tr("按 X 灵敏度把晶体分成两组，在共同覆盖的深度范围内独立复算。比较锚点和 TV "
-                               "强度对质心、半高厚度及局部突起的影响。"));
-    guide->setWordWrap(true);
-    boundaryLayout->addWidget(guide);
-    m_compareBounds = WorkflowUi::button("play", tr("运行晶体分组与边界复算"));
+    m_compareBounds = WorkflowUi::button("play", tr("复算边界"), UiTheme::Tone::Ready);
     m_compareBounds->setObjectName("ValidateImagingBoundaries");
     m_showBounds = WorkflowUi::button("chart-line", tr("查看边界对照"));
     m_showBounds->setObjectName("ShowImagingBoundaries");
@@ -731,7 +700,7 @@ void ImagingDialog::buildUi() {
     logLayout->addWidget(WorkflowUi::analysisSplit("ImagingLogSplitter", logControls, diagnostic), 1);
     m_tabs->addTab(logPage, tr("6 日志"));
     connect(m_psfChoice, &QComboBox::currentIndexChanged, this, [this] { refreshTrajectory(); });
-    m_status = new QLabel(tr("可载入已有方案，或选择薄膜、样品和 ROI 后校验输入。"));
+    m_status = new QLabel;
     m_status->setObjectName("ImagingStatus");
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -739,11 +708,11 @@ void ImagingDialog::buildUi() {
     m_progress->setMaximumWidth(140);
     m_progress->hide();
     auto actions = new QHBoxLayout;
-    m_validateButton = WorkflowUi::button("check", tr("仅校验输入"));
+    m_validateButton = WorkflowUi::button("check", tr("校验输入"), UiTheme::Tone::Ready);
     m_validateButton->setObjectName("ValidateImaging");
-    m_runButton = WorkflowUi::button("play", tr("开始完整重建并保存"));
+    m_runButton = WorkflowUi::button("play", tr("开始重建"), UiTheme::Tone::Ready);
     m_runButton->setObjectName("RunImaging");
-    m_cancelButton = WorkflowUi::button("square", tr("取消计算"));
+    m_cancelButton = WorkflowUi::button("square", tr("取消计算"), UiTheme::Tone::Stop);
     m_cancelButton->setObjectName("CancelImaging");
     m_cancelButton->setEnabled(false);
     m_previousButton = WorkflowUi::button("chevron-left", tr("上一步"));
@@ -870,7 +839,7 @@ bool ImagingDialog::importConfiguration(const QString &path) {
     try {
         auto c = Imaging::loadConfig(path);
         applyConfiguration(c);
-        status(tr("已载入方案 %1。请核对原文件路径并选择新的输出目录。").arg(path));
+        status(tr("已载入方案 %1").arg(path));
         return true;
     } catch (const std::exception &e) {
         status(QString::fromUtf8(e.what()), true);
@@ -882,6 +851,7 @@ void ImagingDialog::invalidate() {
         return;
     QFile roi(qobject_cast<QLineEdit *>(m_fields["input.roi_table"])->text());
     m_roiBytes = !roi.fileName().isEmpty() && roi.open(QIODevice::ReadOnly) ? roi.readAll() : QByteArray();
+    const bool hadResult = m_haveResult;
     m_haveResult = false;
     m_result = ImagingResult();
     m_image->setData({});
@@ -899,7 +869,8 @@ void ImagingDialog::invalidate() {
         for (int col = 4; col < 8; ++col)
             if (m_rois->item(row, col))
                 m_rois->item(row, col)->setText(QStringLiteral("—"));
-    status(tr("参数已变更；按当前设置重新校验或重建。"));
+    if (hadResult)
+        status(tr("参数已变更，需重新校验或重建。"));
 }
 void ImagingDialog::start(bool validateOnly) {
     if (m_busy)
@@ -1190,7 +1161,8 @@ void ImagingDialog::refreshModelSource() {
         refreshDepth();
         m_modelLevel->clear();
         m_modelRange->clear();
-        m_model->setMesh({}, {}, {}, tr("完成重建或载入已有结果后，可以生成三维等值面。"));
+        m_model->setMesh({}, {}, {}, {});
+        m_model->setMeshDepthAxis({});
         return;
     }
     const auto &volume = volumeData(m_modelSource->currentData().toInt());
@@ -1202,6 +1174,7 @@ void ImagingDialog::refreshModelSource() {
     m_model->setMesh(m_result.axes, {}, {}, m_modelMin < m_modelMax
                                      ? tr("输入密度阈值后，点击「生成等值面」。")
                                      : tr("当前体数据的密度恒定，无法提取等值面。"));
+    m_model->setMeshDepthAxis(m_result.axes[0]);
     refreshDepth();
     refreshActions();
 }
@@ -1746,7 +1719,7 @@ bool ImagingDialog::loadResult(const QString &directory) {
                 m_validation = ImagingValidation();
                 m_rois->setRowCount(0);
                 m_validationText->setPlainText(
-                    tr("已载入保存时的配置与结果；可点击“仅校验输入”重新核对原始文件。"));
+            tr("已载入保存时的配置与结果，可点击「校验输入」重新核对原始文件。"));
             }
         }
         m_result = std::move(result);

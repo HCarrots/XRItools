@@ -3,6 +3,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <algorithm>
 #include <cmath>
 #include <hdf5.h>
@@ -38,6 +39,16 @@ void check(herr_t status) {
 Handle openFile(const QString &file) {
     H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
     return Handle(H5Fopen(file.toUtf8().constData(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
+}
+QByteArray objectFileName(hid_t object) {
+    const auto size = H5Fget_name(object, nullptr, 0);
+    if (size <= 0)
+        return {};
+    QByteArray name(size + 1, '\0');
+    if (H5Fget_name(object, name.data(), name.size()) != size)
+        return {};
+    name.chop(1);
+    return name;
 }
 QString typeName(hid_t type) {
     const auto cls = H5Tget_class(type);
@@ -109,6 +120,10 @@ HdfNode node(hid_t file, const QString &path, bool attrs) {
     out.path = path;
     out.name = path == "/" ? "/" : path.section('/', -1);
     out.group = H5Iget_type(obj) == H5I_GROUP;
+    if (attrs) {
+        const auto source = objectFileName(file);
+        out.cacheable = !source.isEmpty() && objectFileName(obj) == source;
+    }
     if (out.group) {
         out.type = "Group";
     } else if (H5Iget_type(obj) == H5I_DATASET) {
@@ -118,6 +133,11 @@ HdfNode node(hid_t file, const QString &path, bool attrs) {
         out.type = typeName(type);
         auto cls = H5Tget_class(type);
         out.numeric = cls == H5T_INTEGER || cls == H5T_FLOAT || cls == H5T_ENUM;
+        if (out.cacheable) {
+            Handle properties(H5Dget_create_plist(obj), H5Pclose);
+            out.cacheable = H5Pget_layout(properties) != H5D_VIRTUAL &&
+                            H5Pget_external_count(properties) == 0;
+        }
         QStringList dims;
         for (auto d : out.dims)
             dims << QString::number(d);
@@ -172,6 +192,11 @@ ScanFormat HdfFile::formatFromFileName(const QString &file) {
 }
 QMutex &HdfFile::ioMutex(){return hdfMutex;}
 
+void HdfFile::checkReadable(const QString &file) {
+    QMutexLocker lock(&hdfMutex);
+    const auto handle = openFile(file);
+}
+
 HdfNode HdfFile::inspect(const QString &file, const QString &path) {
     QMutexLocker lock(&hdfMutex);
     auto f = openFile(file);
@@ -210,13 +235,15 @@ QVector<HdfNode> HdfFile::children(const QString &file, const QString &path) {
     return result;
 }
 
-DataSlice HdfFile::read(const SliceRequest &r) {
+DataSlice HdfFile::read(const SliceRequest &r, const std::atomic_bool *cancel) {
     QMutexLocker lock(&hdfMutex);
     DataSlice out;
     out.path = r.path;
     out.xAxis = r.xAxis;
     out.yAxis = r.yAxis;
     try {
+        if (cancel && cancel->load())
+            throw std::runtime_error("Cancelled");
         auto f = openFile(r.file);
         Handle dataset(H5Dopen2(f, r.path.toUtf8().constData(), H5P_DEFAULT), H5Dclose);
         Handle type(H5Dget_type(dataset), H5Tclose);
@@ -276,89 +303,130 @@ DataSlice HdfFile::read(const SliceRequest &r) {
         }
         out.width = rank == 0 ? 1 : int(count[r.xAxis]);
         out.height = r.yAxis < 0 ? 1 : int(count[r.yAxis]);
-        const auto n = size_t(out.width) * size_t(out.height);
-        std::vector<double> raw(n, 0);
-        if (rank > 0)
-            check(H5Sselect_hyperslab(space, H5S_SELECT_SET, start.data(), stride.data(), count.data(),
-                                      nullptr));
-        hsize_t memorySize = n;
-        Handle memory(H5Screate_simple(1, &memorySize, nullptr), H5Sclose);
-        if (cls == H5T_ENUM) {
-            // Read the enum unchanged, then convert its underlying integer representation.
-            Handle base(H5Tget_super(type), H5Tclose);
-            if (H5Tget_size(base) > sizeof(double))
-                throw std::runtime_error("Enum storage exceeds 64 bits.");
-            check(H5Dread(dataset, type, memory, space, H5P_DEFAULT, raw.data()));
-            check(H5Tconvert(base, H5T_NATIVE_DOUBLE, n, raw.data(), nullptr, H5P_DEFAULT));
-        } else
-            check(H5Dread(dataset, H5T_NATIVE_DOUBLE, memory, space, H5P_DEFAULT, raw.data()));
-        out.values.resize(qsizetype(n));
-        // File order is C row-major; transpose only when the selected X axis
-        // precedes Y. Fixed axes contribute a count of one.
-        for (int y = 0; y < out.height; ++y)
-            for (int x = 0; x < out.width; ++x) {
-                const size_t source = r.yAxis >= 0 && r.xAxis < r.yAxis ? size_t(x) * out.height + y
-                                                                        : size_t(y) * out.width + x;
-                out.values[y * out.width + x] = raw[source];
-            }
+        constexpr int blockValues = 262144;
+        const int blockRows = std::min(out.height, std::max(1, blockValues / out.width));
+        std::vector<double> raw(size_t(out.width) * blockRows);
+        out.values.resize(qsizetype(out.width) * out.height);
         out.minimum = std::numeric_limits<double>::infinity();
         out.maximum = -out.minimum;
         long double sum = 0;
-        for (double v : out.values)
-            if (std::isfinite(v)) {
-                out.minimum = std::min(out.minimum, v);
-                out.maximum = std::max(out.maximum, v);
-                sum += v;
-                ++out.finiteCount;
+        const bool transpose = r.yAxis >= 0 && r.xAxis < r.yAxis;
+        for (int row = 0; row < out.height; row += blockRows) {
+            if (cancel && cancel->load())
+                throw std::runtime_error("Cancelled");
+            const int rows = std::min(blockRows, out.height - row);
+            if (r.yAxis >= 0) {
+                start[r.yAxis] = hsize_t(row) * stride[r.yAxis];
+                count[r.yAxis] = rows;
             }
+            if (rank > 0)
+                check(H5Sselect_hyperslab(space, H5S_SELECT_SET, start.data(), stride.data(), count.data(), nullptr));
+            {
+                hsize_t length = hsize_t(out.width) * rows;
+                Handle memory(H5Screate_simple(1, &length, nullptr), H5Sclose);
+                if (cls == H5T_ENUM) {
+                    Handle base(H5Tget_super(type), H5Tclose);
+                    if (H5Tget_size(base) > sizeof(double))
+                        throw std::runtime_error("Enum storage exceeds 64 bits.");
+                    check(H5Dread(dataset, type, memory, space, H5P_DEFAULT, raw.data()));
+                    check(H5Tconvert(base, H5T_NATIVE_DOUBLE, length, raw.data(), nullptr, H5P_DEFAULT));
+                } else {
+                    check(H5Dread(dataset, H5T_NATIVE_DOUBLE, memory, space, H5P_DEFAULT, raw.data()));
+                }
+            }
+            lock.unlock();
+            const auto relock = qScopeGuard([&] { lock.relock(); });
+            for (int y = 0; y < rows; ++y)
+                for (int x = 0; x < out.width; ++x) {
+                    const auto source = transpose ? size_t(x) * rows + y : size_t(y) * out.width + x;
+                    const auto value = raw[source];
+                    out.values[(row + y) * out.width + x] = value;
+                    if (std::isfinite(value)) {
+                        out.minimum = std::min(out.minimum, value);
+                        out.maximum = std::max(out.maximum, value);
+                        sum += value;
+                        ++out.finiteCount;
+                    }
+                }
+        }
         out.sum = double(sum);
         out.mean = out.finiteCount ? double(sum / out.finiteCount) : std::numeric_limits<double>::quiet_NaN();
         if (!out.finiteCount)
             out.minimum = out.maximum = std::numeric_limits<double>::quiet_NaN();
     } catch (const std::exception &e) {
         out.error = QString::fromUtf8(e.what());
+        out.values.clear();
     }
     return out;
 }
 
+namespace {
+template <typename Begin, typename Visit>
+void streamFrames(const QString &file, const QString &path, const std::atomic_bool &cancel,
+                  quint64 maxFrames, quint64 maxSide, const char *shapeError, Begin begin, Visit visit) {
+    QMutexLocker lock(&hdfMutex);
+    if (cancel.load())
+        throw std::runtime_error("Cancelled");
+    auto f = openFile(file);
+    Handle dataset(H5Dopen2(f, path.toUtf8().constData(), H5P_DEFAULT), H5Dclose);
+    Handle space(H5Dget_space(dataset), H5Sclose);
+    const auto dims = dimensions(space);
+    if (dims.size() != 3 || !dims[0] || !dims[1] || !dims[2] || dims[0] > maxFrames ||
+        dims[1] > maxSide || dims[2] > maxSide)
+        throw std::runtime_error(shapeError);
+    const auto pixels = size_t(dims[1] * dims[2]);
+    constexpr size_t targetBytes = 16 * 1024 * 1024;
+    const auto batchSize = std::min<quint64>({dims[0], 32, std::max<size_t>(1, targetBytes / sizeof(double) / pixels)});
+    std::vector<double> buffer(pixels * batchSize);
+    {
+        lock.unlock();
+        const auto relock = qScopeGuard([&] { lock.relock(); });
+        begin(dims);
+    }
+    for (quint64 first = 0; first < dims[0]; first += batchSize) {
+        if (cancel.load())
+            throw std::runtime_error("Cancelled");
+        const auto frames = std::min(batchSize, dims[0] - first);
+        {
+            hsize_t start[]{first, 0, 0}, count[]{frames, dims[1], dims[2]}, length = pixels * frames;
+            check(H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, count, nullptr));
+            Handle memory(H5Screate_simple(1, &length, nullptr), H5Sclose);
+            check(H5Dread(dataset, H5T_NATIVE_DOUBLE, memory, space, H5P_DEFAULT, buffer.data()));
+        }
+        lock.unlock();
+        const auto relock = qScopeGuard([&] { lock.relock(); });
+        for (quint64 local = 0; local < frames; ++local) {
+            if (cancel.load())
+                throw std::runtime_error("Cancelled");
+            visit(first + local, buffer.data() + local * pixels, int(dims[2]), int(dims[1]));
+        }
+    }
+}
+} // namespace
+
 DataSlice HdfFile::sumFrames(const QString &file, const QString &path, const std::atomic_bool &cancel,
                              std::atomic<int> *progress) {
-    QMutexLocker lock(&hdfMutex);
     DataSlice out;
     out.path = path;
     out.xAxis = 2;
     out.yAxis = 1;
     try {
-        auto f = openFile(file);
-        Handle dataset(H5Dopen2(f, path.toUtf8().constData(), H5P_DEFAULT), H5Dclose);
-        Handle space(H5Dget_space(dataset), H5Sclose);
-        out.dims = dimensions(space);
-        if (out.dims.size() != 3 || out.dims[0] == 0 || out.dims[1] == 0 || out.dims[2] == 0 ||
-            out.dims[1] > 4096 || out.dims[2] > 4096)
-            throw std::runtime_error(
-                "ROI requires a non-empty detector stack [frames, y, x], maximum 4096 x 4096.");
-        out.width = int(out.dims[2]);
-        out.height = int(out.dims[1]);
-        out.strides = {1, 1, 1};
-        out.starts = {0, 0, 0};
-        out.values.fill(0, out.width * out.height);
-        QVector<double> frame(out.values.size());
-        double *sumPixels = out.values.data();
-        double *framePixels = frame.data();
-        const qsizetype pixelCount = frame.size();
-        hsize_t count[] = {1, hsize_t(out.height), hsize_t(out.width)}, memorySize = hsize_t(frame.size());
-        Handle memory(H5Screate_simple(1, &memorySize, nullptr), H5Sclose);
-        for (quint64 i = 0; i < out.dims[0]; ++i) {
-            if (cancel.load())
-                throw std::runtime_error("Cancelled");
-            hsize_t start[] = {hsize_t(i), 0, 0};
-            check(H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, count, nullptr));
-            check(H5Dread(dataset, H5T_NATIVE_DOUBLE, memory, space, H5P_DEFAULT, framePixels));
-            for (qsizetype j = 0; j < pixelCount; ++j)
-                sumPixels[j] += framePixels[j];
-            if (progress)
-                progress->store(int((i + 1) * 100 / out.dims[0]), std::memory_order_relaxed);
-        }
+        streamFrames(file, path, cancel, std::numeric_limits<quint64>::max(), 4096,
+                     "ROI requires a non-empty detector stack [frames, y, x], maximum 4096 x 4096.",
+                     [&](const QVector<quint64> &dims) {
+                         out.dims = dims;
+                         out.width = int(dims[2]);
+                         out.height = int(dims[1]);
+                         out.strides = {1, 1, 1};
+                         out.starts = {0, 0, 0};
+                         out.values.fill(0, qsizetype(out.width) * out.height);
+                     },
+                     [&](quint64 frame, const double *data, int, int) {
+                         std::transform(out.values.begin(), out.values.end(), data, out.values.begin(),
+                                        std::plus<double>());
+                         if (progress)
+                             progress->store(int((frame + 1) * 100.0 / out.dims[0]), std::memory_order_relaxed);
+                     });
         out.minimum = std::numeric_limits<double>::infinity();
         out.maximum = -out.minimum;
         long double sum = 0;
@@ -382,24 +450,10 @@ DataSlice HdfFile::sumFrames(const QString &file, const QString &path, const std
 
 void HdfFile::visitFrames(const QString &file, const QString &path, const std::atomic_bool &cancel,
                           const std::function<void(int, const double *, int, int)> &visitor) {
-    QMutexLocker lock(&hdfMutex);
-    auto f = openFile(file);
-    Handle dataset(H5Dopen2(f, path.toUtf8().constData(), H5P_DEFAULT), H5Dclose);
-    Handle space(H5Dget_space(dataset), H5Sclose);
-    auto dims = dimensions(space);
-    if (dims.size() != 3 || !dims[0] || !dims[1] || !dims[2] || dims[0] > 100000 || dims[1] > 2048 ||
-        dims[2] > 2048)
-        throw std::runtime_error(
-            "Spectroscopy requires [frames,y,x], at most 100000 frames and 2048 x 2048 pixels.");
-    std::vector<double> frame(size_t(dims[1] * dims[2]));
-    hsize_t count[] = {1, dims[1], dims[2]}, size = frame.size();
-    Handle memory(H5Screate_simple(1, &size, nullptr), H5Sclose);
-    for (quint64 i = 0; i < dims[0]; ++i) {
-        if (cancel.load())
-            throw std::runtime_error("Cancelled");
-        hsize_t start[] = {i, 0, 0};
-        check(H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, count, nullptr));
-        check(H5Dread(dataset, H5T_NATIVE_DOUBLE, memory, space, H5P_DEFAULT, frame.data()));
-        visitor(int(i), frame.data(), int(dims[2]), int(dims[1]));
-    }
+    streamFrames(file, path, cancel, 100000, 2048,
+                 "Spectroscopy requires [frames,y,x], at most 100000 frames and 2048 x 2048 pixels.",
+                 [](const QVector<quint64> &) {},
+                 [&](quint64 frame, const double *data, int width, int height) {
+                     visitor(int(frame), data, width, height);
+                 });
 }

@@ -1,4 +1,5 @@
 #include "Spectroscopy.h"
+#include "AnalyzerGeometry.h"
 #include <QCoreApplication>
 #include "SpectrumProcessing.h"
 #include <QDateTime>
@@ -74,15 +75,12 @@ void imageStats(DataSlice &image) {
     if (!image.finiteCount)
         image.minimum = image.maximum = NAN;
 }
-SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, bool elastic,
-                      const ElasticCalibration *calibration, bool projection, const std::atomic_bool &cancel,
-                      Spectroscopy::Progress progress, QVector<PixelSpectra> *spectra = nullptr, int detector = -1) {
-    checkCancel(cancel);
+SpectrumScan scanAxes(const QString &file, const QString &requestedEnergy, const QString &monitorPath, bool normalize) {
     if (HdfFile::formatFromFileName(file) == ScanFormat::GridScan)
         fail(QCoreApplication::translate("Spectroscopy", "grid_scan 属于成像数据，不能作为一维谱学扫描：%1").arg(file));
     SpectrumScan scan;
     scan.file = QFileInfo(file).absoluteFilePath();
-    scan.energyPath = energyPath(file, elastic ? settings.elasticEnergy : settings.xrsEnergy);
+    scan.energyPath = energyPath(file, requestedEnergy);
     scan.energyKev = vectorData(file, scan.energyPath);
     int count = int(scan.energyKev.size());
     if (count < 2)
@@ -99,12 +97,22 @@ SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, boo
             direction = sign;
         }
     }
-    const bool normalize = elastic ? settings.normalizeElastic : settings.normalizeXrs;
-    scan.i0Path = normalize ? (elastic ? settings.elasticI0 : settings.xrsI0) : QString();
+    scan.i0Path = normalize ? monitorPath : QString();
     scan.i0Before = normalize ? vectorData(file, scan.i0Path, count) : QVector<double>(count, 1);
     for (double &v : scan.i0Before)
         v = std::abs(v);
     scan.i0After = scan.i0Before;
+    return scan;
+}
+
+SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, bool elastic,
+                      const ElasticCalibration *calibration, bool projection, const std::atomic_bool &cancel,
+                      Spectroscopy::Progress progress, QVector<PixelSpectra> *spectra = nullptr, int detector = -1) {
+    checkCancel(cancel);
+    const bool normalize = elastic ? settings.normalizeElastic : settings.normalizeXrs;
+    auto scan = scanAxes(file, elastic ? settings.elasticEnergy : settings.xrsEnergy,
+                         elastic ? settings.elasticI0 : settings.xrsI0, normalize);
+    const int count = int(scan.energyKev.size());
     QVector<double> repairWeight(count, -1.);
     if (normalize && !elastic && settings.repairGlitches) {
         if (!(settings.glitchDropFraction > 0 && settings.glitchDropFraction < 1))
@@ -143,7 +151,7 @@ SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, boo
             fail(QCoreApplication::translate("Spectroscopy", "探测器帧数与能量轴不一致：%1").arg(detectorPath(d)));
         QSize size(int(node.dims[2]), int(node.dims[1]));
         if (calibration && calibration->sizes[d] != size)
-            fail(QCoreApplication::translate("Spectroscopy", "XRS 探测器尺寸与弹性标定不一致。"));
+            fail(QCoreApplication::translate("Spectroscopy", "扫描的探测器尺寸与弹性标定不一致。"));
         QVector<QVector<int>> offsets;
         if (spectra) {
             offsets.reserve(spectra->size());
@@ -404,6 +412,62 @@ ElasticFit Spectroscopy::fitPeak(const QVector<double> &energy, const QVector<do
     return result;
 }
 
+QVector<ElasticFit> Spectroscopy::fitElasticRois(const SpectrumSettings &settings, const QString &detector,
+                                                const QSize &size, const QVector<QVector<QPoint>> &rois,
+                                                const std::atomic_bool &cancel, Progress progress) {
+    checkCancel(cancel);
+    const auto &file = settings.elasticFile;
+    const auto scan = scanAxes(file, settings.elasticEnergy, settings.elasticI0, settings.normalizeElastic);
+    const auto count = scan.energyKev.size();
+    const auto dims = HdfFile::inspect(file, detector).dims;
+    if (dims != QVector<quint64>{quint64(count), quint64(size.height()), quint64(size.width())})
+        fail(QCoreApplication::translate("Spectroscopy", "扫描的探测器尺寸与弹性标定不一致。"));
+    for (const double flux : scan.i0After)
+        if (!std::isfinite(flux) || flux <= 0.)
+            fail(QCoreApplication::translate("Spectroscopy", "I0 存在零值或非有限值且无法修复，请检查扫描或关闭归一化。"));
+
+    QVector<QVector<qsizetype>> offsets;
+    offsets.reserve(rois.size());
+    for (const auto &roi : rois) {
+        QVector<qsizetype> indices;
+        indices.reserve(roi.size());
+        for (const auto &point : roi) {
+            if (!QRect(QPoint(), size).contains(point))
+                fail(QCoreApplication::translate("Spectroscopy", "ROI 超出参考扫描范围。"));
+            indices.append(qsizetype(point.y()) * size.width() + point.x());
+        }
+        offsets.append(std::move(indices));
+    }
+    QVector<QVector<double>> intensity(rois.size(), QVector<double>(count));
+    HdfFile::visitFrames(file, detector, cancel, [&](int frame, const double *pixels, int, int) {
+        for (qsizetype r = 0; r < offsets.size(); ++r) {
+            long double sum = 0.;
+            for (const auto pixel : offsets[r])
+                sum += pixels[pixel];
+            intensity[r][frame] = double(sum / scan.i0After[frame]);
+        }
+        if (progress && (frame % 16 == 0 || frame == count - 1))
+            progress(QFileInfo(file).fileName(), int((qint64(frame) + 1) * 100 / count));
+    });
+
+    auto fitSettings = settings;
+    // Keep the peak inside the measured interval, independently of the nominal analyzer energy.
+    fitSettings.centerMin = std::min(scan.energyKev.first(), scan.energyKev.last());
+    fitSettings.centerMax = std::max(scan.energyKev.first(), scan.energyKev.last());
+    QVector<ElasticFit> fits;
+    fits.reserve(rois.size());
+    for (const auto &spectrum : intensity) {
+        checkCancel(cancel);
+        auto fit = fitPeak(scan.energyKev, spectrum, fitSettings);
+        if (fit.accepted && (fit.centerKev <= fitSettings.centerMin || fit.centerKev >= fitSettings.centerMax)) {
+            fit.accepted = false;
+            fit.reason = QCoreApplication::translate("Spectroscopy", "弹性峰中心超出允许范围。");
+        }
+        fits.append(std::move(fit));
+    }
+    return fits;
+}
+
 PixelSpectra Spectroscopy::pixelSpectra(const QString &reference, const SpectrumSettings &settings,
                                         const CrystalRoi &roi, const QSize &size,
                                         const std::atomic_bool &cancel) {
@@ -602,58 +666,41 @@ QVector<SpectrumScan> Spectroscopy::extract(const SpectrumSettings &s, const Ela
                                             const QStringList &files, const std::atomic_bool &cancel,
                                             Progress progress) {
     if (files.isEmpty())
-        fail(QCoreApplication::translate("Spectroscopy", "请至少勾选一个 XRS 扫描。"));
+        fail(QCoreApplication::translate("Spectroscopy", "请至少勾选一个扫描。"));
     QVector<SpectrumScan> out;
     QSet<QString> seen;
     for (const auto &file : files) {
         auto path = QFileInfo(file).canonicalFilePath();
         if (seen.contains(path))
-            fail(QCoreApplication::translate("Spectroscopy", "不能重复叠加同一 XRS 文件。"));
+            fail(QCoreApplication::translate("Spectroscopy", "不能重复叠加同一扫描文件。"));
         seen.insert(path);
         out.append(loadScan(file, s, false, &calibration, true, cancel, progress));
     }
     return out;
 }
 QMap<QString, double> Spectroscopy::readAngles(const QString &file) {
-    QMap<QString, double> result;
-    for (const auto &module : {"VB", "HL", "VU", "HB", "VD"}) {
-        QString key = QString("BL_ID33_XRS_m_%1").arg(module);
-        for (const auto &path : {"/entry/instrument/" + key + "_RBV", "/entry/gui/md/" + key + ".RBV"}) {
-            auto value = HdfFile::read({file, path, {}, -1, -1});
-            if (value.error.isEmpty() && value.values.size() == 1 && std::isfinite(value.values[0])) {
-                result[module] = value.values[0];
-                break;
-            }
-        }
-    }
-    return result;
+    return AnalyzerGeometry::readAngles(file);
 }
+
 double Spectroscopy::analyzerAngle(const QString &label, double angle, double pitch) {
-    const QString module = label.section('-', 0, 0), crystal = label.section('-', 1, 1);
-    if (crystal.size() != 2 || crystal[0] < 'A' || crystal[0] > 'E' || crystal[1] < '1' || crystal[1] > '3')
-        return NAN;
-    constexpr double pi = 3.14159265358979323846;
-    double reverse = (module == "HB" || module == "HL") ? 1 : -1,
-           theta = (angle + pitch * (crystal[0].unicode() - 'C') * reverse) * pi / 180,
-           delta = pitch * (crystal[1].unicode() - '2') * pi / 180;
-    return std::acos(std::clamp(std::cos(theta) * std::cos(delta), -1.0, 1.0));
+    return AnalyzerGeometry::scatteringRadians(label, angle, pitch);
 }
+
 QPair<double, double> Spectroscopy::momentum(const QString &label, double angle, double incident,
                                              double final, const SpectrumSettings &s) {
     const double scattering = analyzerAngle(label, angle, s.modulePitchDegrees);
     if (!std::isfinite(scattering) || incident <= 0 || final <= 0 || s.crystalDistance <= 0 ||
         s.crystalDiameter <= 0)
         return {NAN, NAN};
-    constexpr double pi = 3.14159265358979323846, hc = 12.398419297617678;
-    double ki = 2 * pi * incident / hc, kf = 2 * pi * final / hc;
-    double q = std::sqrt(std::max(0.0, ki * ki + kf * kf - 2 * ki * kf * std::cos(scattering)));
+    const double ki = AnalyzerGeometry::waveNumber(incident), kf = AnalyzerGeometry::waveNumber(final);
+    const double q = AnalyzerGeometry::momentumTransfer(scattering, ki, kf);
     return {q,
             q > 1e-12 ? ki * kf * s.crystalDiameter * std::sin(scattering) / (q * s.crystalDistance) : NAN};
 }
 SpectrumResult Spectroscopy::combine(const SpectrumSettings &s, const ElasticCalibration &calibration,
                                      const QVector<SpectrumScan> &scans, const std::atomic_bool &cancel) {
     if (scans.isEmpty())
-        fail(QCoreApplication::translate("Spectroscopy", "请先提取 XRS 谱。"));
+        fail(QCoreApplication::translate("Spectroscopy", "请先提取扫描谱。"));
     if (!(s.energyStepEv > 0) || !std::isfinite(s.energyStepEv) || s.qMax < s.qMin)
         fail(QCoreApplication::translate("Spectroscopy", "能量步长或 Q 范围无效。"));
     SpectrumResult out;

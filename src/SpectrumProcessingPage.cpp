@@ -40,8 +40,8 @@ SpectrumPlot *spectroscopyPlot(const QString &name) {
     plot->setObjectName(name);
     return plot;
 }
-QLabel *textLabel(const QString &text = {}) {
-    auto label = new QLabel(text);
+QLabel *textLabel() {
+    auto label = new QLabel;
     label->setWordWrap(true);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     label->setTextFormat(Qt::PlainText);
@@ -268,7 +268,7 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
             m_polynomialOrder = integerBox("BackgroundPolynomialOrder", 0, maxBackgroundPolynomialOrder, 1);
             fields->addRow(tr("多项式阶数"), m_polynomialOrder);
         } else if (component == BackgroundComponent::HfCore) {
-            fields->addRow(textLabel(tr("在第 1 步设置元素与化学比、HF 壳层表和当前分组的扣除壳层。")));
+            group->setToolTip(tr("HF 壳层与组分在「数据与 ROI」中设置。"));
         } else if (component == BackgroundComponent::Asymmetry) {
             fields->addRow(tr("上升宽度 / a.u."), m_asymmetryRise);
             fields->addRow(tr("衰减宽度 / a.u."), m_asymmetryDecay);
@@ -305,7 +305,7 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
     batchLayout->addLayout(batchActions);
     batchLayout->addWidget(m_batchTargets);
     fitLayout->addWidget(WorkflowUi::disclosure(tr("批量目标"), batchControls));
-    m_run = WorkflowUi::button("filter", tr("批量扣除"));
+    m_run = WorkflowUi::button("filter", tr("批量扣除"), UiTheme::Tone::Ready);
     m_run->setObjectName("RunMomentumBackground");
     m_run->setAutoDefault(false);
     fitLayout->addStretch();
@@ -341,7 +341,7 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
     analysis->addWidget(backgroundSplit, 1);
     auto runStatus = new QHBoxLayout;
     runStatus->addWidget(m_status[1] = textLabel(), 1);
-    m_cancelButton = WorkflowUi::button("square", tr("取消分析"));
+    m_cancelButton = WorkflowUi::button("square", tr("取消分析"), UiTheme::Tone::Stop);
     m_cancelButton->hide();
     runStatus->addWidget(m_cancelButton);
     analysis->addLayout(runStatus);
@@ -378,7 +378,6 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
     WorkflowUi::compact(smoothingFields);
     m_smoothSpectrum = new QCheckBox(tr("Savitzky–Golay 平滑"));
     m_smoothSpectrum->setObjectName("CompareSmoothedSpectrum");
-    m_smoothSpectrum->setToolTip(tr("叠加平滑曲线与未平滑结果谱进行比较。"));
     m_smoothingWindow = integerBox("SpectrumSmoothingWindow", 5, 51, defaultSmoothingWindow);
     m_smoothingWindow->setSingleStep(2);
     m_smoothingOrder = integerBox("SpectrumSmoothingOrder", 1, 3, defaultSmoothingOrder);
@@ -1096,10 +1095,11 @@ void SpectrumProcessingPage::runBatch() {
 }
 
 void SpectrumProcessingPage::message(const QString &text, bool error) {
-    for (auto label : m_status) {
-        label->setText(text);
-        label->setStyleSheet(error ? "color:#a02020" : "");
-    }
+    const auto tone = error ? UiTheme::Tone::Error
+                      : !m_busy ? UiTheme::Tone::Neutral
+                      : m_cancel.load() ? UiTheme::Tone::Stop : UiTheme::Tone::Ready;
+    for (auto label : m_status)
+        UiTheme::setStatus(label, text, tone);
     emit statusChanged(text, error);
 }
 
@@ -1177,8 +1177,7 @@ void SpectrumProcessingPage::refreshInput() {
                                   .arg(m_stitched.crystals.size()).arg(m_stitched.energyEv.size()));
     if (names.isEmpty()) {
         m_inputPlot->setCurves({}, {});
-        m_inputInfo->setText(separate ? tr("第 5 步原始谱作为近边谱。可选择原始扫描或已处理的逐晶体宽谱。")
-                                     : tr("请先在第 5 步生成连续测量的逐晶体谱。"));
+        m_inputInfo->clear();
         refreshButtons();
         return;
     }

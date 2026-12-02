@@ -1,4 +1,5 @@
 #pragma once
+#include "AnalyzerGeometry.h"
 #include "CrystalRoi.h"
 #include "HdfFile.h"
 #include "SpectralMask.h"
@@ -28,7 +29,7 @@ struct SpectrumSettings {
     double centerMin = 9.67, centerMax = 9.69, maxFwhmEv = 2, minRSquared = 0.8;
     int angleSource = 0; // elastic file, first XRS file, manual
     QMap<QString, double> angles;
-    double crystalDiameter = 100, crystalDistance = 1070, modulePitchDegrees = 7;
+    double crystalDiameter = 100, crystalDistance = 1070, modulePitchDegrees = AnalyzerGeometry::defaultPitchDegrees;
     QStringList modules{"VB", "HL", "VU", "HB", "VD"};
     double qMin = 0, qMax = 10, energyStepEv = 0.2;
     QSet<int> excludedCrystals;
@@ -89,6 +90,9 @@ class Spectroscopy {
                                   const QVector<SpectrumScan> &, const std::atomic_bool &);
     static ElasticFit fitPeak(const QVector<double> &energyKev, const QVector<double> &intensity,
                               const SpectrumSettings &);
+    static QVector<ElasticFit> fitElasticRois(const SpectrumSettings &, const QString &detectorPath,
+                                              const QSize &detectorSize, const QVector<QVector<QPoint>> &,
+                                              const std::atomic_bool &, Progress = {});
     static QPair<double, double> momentum(const QString &label, double angleDeg, double incidentKev,
                                           double finalKev, const SpectrumSettings &);
     static QMap<QString, double> readAngles(const QString &file);

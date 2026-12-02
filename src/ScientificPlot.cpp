@@ -1,5 +1,6 @@
 #include "ScientificPlot.h"
 #include "PlotStyle.h"
+#include "UiTheme.h"
 #include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QMenu>
@@ -135,15 +136,16 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
     p.fillRect(b, Qt::white);
     p.setRenderHint(QPainter::Antialiasing);
     if (m_data.values.isEmpty()) {
-        p.setPen(QColor("#647080"));
-        p.setFont(QFont("Microsoft YaHei UI", 11));
-        p.drawText(b.adjusted(30, 30, -30, -30), Qt::AlignCenter | Qt::TextWordWrap,
-                   m_data.error.isEmpty() ? (m_data.text.isEmpty() ? tr("选择数值数据集以预览") : m_data.text)
-                                          : m_data.error);
+        const auto &message = m_data.error.isEmpty() ? m_data.text : m_data.error;
+        if (!message.isEmpty()) {
+            p.setPen(QColor("#647080"));
+            p.setFont(UiTheme::font(11));
+            p.drawText(b.adjusted(30, 30, -30, -30), Qt::AlignCenter | Qt::TextWordWrap, message);
+        }
         return;
     }
     const QRectF r = plotRect(b);
-    p.setFont(QFont("Arial", 10));
+    p.setFont(UiTheme::font(10));
     p.setPen(Qt::black);
     p.drawText(QRectF(b.left() + 20, b.top() + 16, b.width() - 40, 25), Qt::AlignCenter,
                m_data.path.section('/', -1));
@@ -227,7 +229,7 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
             p.setBrush(Qt::NoBrush);
             auto sr = screenRect(roi.rect);
             p.drawRect(sr);
-            p.setFont(QFont("Arial", 9));
+            p.setFont(UiTheme::font(9));
             p.drawText(sr.topLeft() + QPointF(2, -3), roi.label);
         }
         if (m_dragging) {
@@ -479,9 +481,9 @@ void ScientificPlot::wheelEvent(QWheelEvent *e) {
 
 void ScientificPlot::contextMenuEvent(QContextMenuEvent *e) {
     QMenu menu(this);
-    menu.addAction(tr("复位坐标范围"), this, &ScientificPlot::resetView);
+    menu.addAction(tr("复位"), this, &ScientificPlot::resetView);
     const bool image = m_data.yAxis >= 0;
-    auto grid = menu.addAction(tr("主刻度网格"));
+    auto grid = menu.addAction(tr("网格"));
     grid->setCheckable(true);
     grid->setChecked(image ? m_imageGrid : m_curveGrid);
     connect(grid, &QAction::toggled, this, [this, image](bool v) {

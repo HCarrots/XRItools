@@ -185,9 +185,21 @@ int main(int argc, char **argv) {
     expect(projection.error.isEmpty() && projection.values.first() == 12 && projection.values.last() == 34 &&
                projection.sum == 276,
            "stream frame sum without loading full stack");
+    int visited = 0;
+    HdfFile::visitFrames(file, "/cube", cancel, [&](int frame, const double *pixels, int width, int height) {
+        const auto preview = HdfFile::read({file, "/cube", {quint64(frame), 0, 0}, 2, 1});
+        expect(frame == visited++ && preview.error.isEmpty() && preview.width == width &&
+                   preview.height == height && preview.values.first() == pixels[0] &&
+                   preview.values.last() == pixels[width * height - 1],
+               "visit frames in order and allow a concurrent-path preview from a visitor");
+    });
+    expect(visited == 2, "visit every streamed frame");
     cancel = true;
     expect(!HdfFile::sumFrames(file, "/cube", cancel).error.isEmpty(), "cancel frame sum");
-    expect(HdfFile::inspect(file, "/cube").dims == QVector<quint64>({2, 3, 4}),
+    expect(!HdfFile::read({file, "/cube", {}, 2, 1}, &cancel).error.isEmpty(), "cancel a superseded preview");
+    HdfFile::checkReadable(file);
+    const auto cube = HdfFile::inspect(file, "/cube");
+    expect(cube.cacheable && cube.dims == QVector<quint64>({2, 3, 4}),
            "inspect multidimensional shape and Unicode path");
     auto children = HdfFile::children(file, "/");
     bool broken = false, cycle = false;
@@ -234,6 +246,13 @@ int main(int argc, char **argv) {
         s = HdfFile::read({real, n.path, {0, 0, 0}, 2, 1});
         expect(s.error.isEmpty() && s.values.size() == 516 * 516 && s.minimum == 0 && s.maximum == 0,
                "real zero-count first frame");
+        const auto frame = HdfFile::read({real, n.path, {1000, 0, 0}, 2, 1});
+        s = HdfFile::read({real, n.path, {1000, 0, 0}, 1, 2});
+        bool transposed = frame.values.size() == 516 * 516 && s.values.size() == frame.values.size();
+        for (int y = 0; transposed && y < 516; ++y)
+            for (int x = 0; transposed && x < 516; ++x)
+                transposed = s.values[y * 516 + x] == frame.values[x * 516 + y];
+        expect(transposed && s.sum == 5274719., "transpose a real frame across preview block boundaries");
         s = HdfFile::read({real, "/entry/data/D_MINIPIX", {7055, 0, 0}, 2, 1});
         expect(s.error.isEmpty() && s.values.size() == 256 * 256, "real MINIPIX final frame");
         s = HdfFile::read({real, "/entry/instrument/M_DCM_B5Energy", {}, 0, -1});

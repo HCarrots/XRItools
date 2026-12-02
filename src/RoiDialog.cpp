@@ -63,16 +63,6 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     setMinimumSize(1200, 760);
     auto main = new QVBoxLayout(this);
     WorkflowUi::compact(main);
-    auto help = [this](const QString &text) {
-        auto button = new QToolButton;
-        button->setText(tr("操作提示"));
-        button->setAutoRaise(true);
-        button->setToolTip(text);
-        connect(button, &QToolButton::clicked, this, [button] {
-            QToolTip::showText(button->mapToGlobal(QPoint(0, button->height())), button->toolTip(), button);
-        });
-        return button;
-    };
     auto controls = new QHBoxLayout;
     m_mode = new QComboBox;
     m_mode->setObjectName("RoiImageMode");
@@ -94,8 +84,6 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     m_showProfiles->setObjectName("ShowRoiProfiles");
     controls->addWidget(m_showProfiles);
     controls->addStretch();
-    controls->addWidget(help(tr("先选择晶体，再在对应探测器上拖动框选。坐标采用 [x1, x2)、[y1, y2)，索引从 0 开始。"
-                                "使用 Ctrl 多选、Shift 连选或 Ctrl+A 全选后，可批量标记失效。")));
     main->addLayout(controls);
     auto body = new QHBoxLayout;
     auto images = new QHBoxLayout;
@@ -108,6 +96,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
         m_plots[i]->setObjectName(i == 0 ? "RoiLambdaPlot" : "RoiMinipixPlot");
         m_plots[i]->setLogarithmic(true);
         m_plots[i]->setRoiSelectionEnabled(true);
+        m_plots[i]->setToolTip(tr("拖动框选 ROI。"));
         box->addWidget(m_plots[i]);
         images->addWidget(group, 1);
         connect(m_plots[i], &ScientificPlot::rectangleSelected, this,
@@ -129,7 +118,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     }
     auto imageArea = new QVBoxLayout;
     imageArea->addLayout(images, 1);
-    m_profileGroup = new QGroupBox(tr("X / Y 像素剖面 · 基于当前叠加图或单帧的原始计数"));
+    m_profileGroup = new QGroupBox(tr("X / Y 像素剖面"));
     m_profileGroup->setObjectName("RoiProfileGroup");
     auto profileLayout = new QVBoxLayout(m_profileGroup);
     auto profileControls = new QHBoxLayout;
@@ -153,8 +142,6 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     profileLog->setObjectName("RoiProfileLog");
     profileControls->addWidget(profileLog);
     profileControls->addStretch();
-    profileControls->addWidget(help(tr("拖动蓝色竖线调整 X、横线调整 Y，拖动交点或按住 Ctrl 拖动可同时定位。"
-                                       "固定 Y 查看行剖面，固定 X 查看列剖面。")));
     profileLayout->addLayout(profileControls);
     auto curves = new QHBoxLayout;
     for (int i = 0; i < 2; ++i) {
@@ -177,7 +164,6 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     m_table->setHorizontalHeaderLabels({tr("晶体"), tr("探测器"), tr("状态"), tr("ROI [x1,x2) × [y1,y2)")});
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_table->setToolTip(tr("Ctrl 多选 · Shift 连选 · Ctrl+A 全选；多选后点击“批量标记失效”。"));
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setAlternatingRowColors(true);
     m_table->verticalHeader()->hide();
@@ -367,16 +353,13 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
         }
         m_mode->setEnabled(true);
         m_frame->setEnabled(m_mode->currentIndex() == 1);
-        m_message->setText(
-            errors.isEmpty()
-                ? tr("图像已加载。拖动框选当前晶体；滚轮缩放，双击复位。ROI 更改自动保存为本地草稿。 ")
-                : errors.join('\n'));
+        m_message->setText(errors.join('\n'));
         refresh();
         updateProfiles();
     });
     m_progressTimer.setInterval(250);
     connect(&m_progressTimer, &QTimer::timeout, this, [this] {
-        m_message->setText(tr("正在读取 %1：%2% · 按帧读取，关闭窗口可取消。")
+        m_message->setText(tr("正在读取 %1：%2%")
                                .arg(m_activeDetector.load() == 0 ? "LAMBDA" : "MINIPIX")
                                .arg(m_loadPercent.load()));
     });
@@ -413,7 +396,7 @@ void RoiDialog::loadImages() {
         plot->setData({});
     }
     updateProfiles();
-    m_message->setText(tr("正在按帧读取探测器图像，请稍候；关闭窗口可取消。"));
+    m_message->setText(tr("正在读取探测器图像…"));
     const auto file = m_file;
     const int mode = m_mode->currentIndex(), frame = m_frame->value();
     m_watcher.setFuture(QtConcurrent::run([this, file, mode, frame] {
@@ -424,7 +407,7 @@ void RoiDialog::loadImages() {
             if (mode == 0)
                 result.append(HdfFile::sumFrames(file, detectorPath(i), m_cancel, &m_loadPercent));
             else
-                result.append(HdfFile::read({file, detectorPath(i), {quint64(frame), 0, 0}, 2, 1}));
+                result.append(HdfFile::read({file, detectorPath(i), {quint64(frame), 0, 0}, 2, 1}, &m_cancel));
         }
         return result;
     }));
@@ -479,9 +462,7 @@ void RoiDialog::selectRow() {
     for (auto coordinate : m_coords)
         coordinate->setEnabled(single);
     if (!single) {
-        m_current->setText(
-            rows.isEmpty() ? tr("请选择晶体")
-                           : tr("已选 %1 个晶体 · 可批量标记失效；框选和坐标编辑需单选。").arg(rows.size()));
+        m_current->setText(rows.isEmpty() ? QString{} : tr("已选 %1 个晶体").arg(rows.size()));
         for (int d = 0; d < 2; ++d) {
             QVector<CrystalRoi> overlays;
             for (const auto &roi : m_rois.items())

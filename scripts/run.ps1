@@ -8,15 +8,6 @@ $projectRoot = Split-Path $PSScriptRoot -Parent
 if ($File) {
     if (![IO.Path]::IsPathRooted($File)) { $File = Join-Path $projectRoot $File }
     if (!(Test-Path -LiteralPath $File -PathType Leaf)) { throw "Input file not found: $File" }
-} else {
-    $sample = '15469_grid_scan_20261014231918_1.nxs'
-    foreach ($directory in @('workspace\Data', 'Data')) {
-        $candidate = Join-Path (Join-Path $projectRoot $directory) $sample
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            $File = $candidate
-            break
-        }
-    }
 }
 $portable = Join-Path $projectRoot 'dist\XRI\XRI.exe'
 if (!$BuildDirectory -and (Test-Path -LiteralPath $portable -PathType Leaf)) {

@@ -4,10 +4,6 @@
     <context>
         <name>BondFigures</name>
         <message>
-            <source>相对灵敏度 · X (mm) · 点击曲线选取深度</source>
-            <translation>Relative sensitivity · X (mm) · Click to select depth</translation>
-        </message>
-        <message>
             <source>左键拖动旋转，滚轮缩放，双击复位</source>
             <translation>Left-drag to rotate, scroll to zoom, and double-click to reset</translation>
         </message>
@@ -20,10 +16,6 @@
             <translation>Y (horizontal) and X (vertical) / mm · %1</translation>
         </message>
         <message>
-            <source>载入四维结果后显示三维谱图</source>
-            <translation>Load a 4D result to display the 3D spectral plot</translation>
-        </message>
-        <message>
             <source>当前 Y/Z 位置没有可显示的谱点</source>
             <translation>No spectrum is available at the selected Y/Z position</translation>
         </message>
@@ -32,8 +24,8 @@
             <translation>%1 (energy axis) · X (mm) (position axis) · %2 (height)</translation>
         </message>
         <message>
-            <source>左键拖动旋转 · 滚轮缩放 · 双击复位</source>
-            <translation>Left-drag to rotate · Scroll to zoom · Double-click to reset</translation>
+            <source>相对灵敏度 · X (mm)</source>
+            <translation>Relative sensitivity · X (mm)</translation>
         </message>
         <message>
             <source>Y (mm) · %1 · %2</source>
@@ -47,13 +39,20 @@
             <source>相对灵敏度 · %1</source>
             <translation>Relative sensitivity · %1</translation>
         </message>
+        <message><source>X 起点 / mm</source><translation>X start (mm)</translation></message>
+        <message><source>X 终点 / mm</source><translation>X end (mm)</translation></message>
+        <message><source>X 范围 / mm</source><translation>X range (mm)</translation></message>
+        <message><source>全范围</source><translation>Full Range</translation></message>
+        <message><source>显示坐标系</source><translation>Show Axes</translation></message>
+        <message><source>起止值相同时，显示最接近该位置的一层。</source><translation>Equal endpoints display the layer nearest to that position.</translation></message>
+        <message><source>所选 X 范围内没有等值面。</source><translation>There is no isosurface in the selected X range.</translation></message>
     </context>
     <context>
         <name>BondVolume</name>
         <message><source>找不到输入文件：%1。</source><translation>Input file not found: %1.</translation></message>
         <message><source>输入文件已变化，请重新校验数据和晶体标定。</source><translation>Input files changed. Validate the data and recalibrate the crystals.</translation></message>
         <message><source>Hz/analyser/voxel (I0 归一, I0_ref=%1)</source><translation>Hz/analyser/voxel (I0 normalized, I0_ref=%1)</translation></message>
-        <message><source>直接分箱所需内存超过 1 GiB。请减少晶体或扫描范围，或增大 X 分箱间距。</source><translation>Direct binning exceeds 1 GiB. Reduce the number of crystals or the scan range, or increase X bin spacing.</translation></message>
+        <message><source>分箱数组尺寸超出系统可表示的范围。</source><translation>The binning array is too large to address on this system.</translation></message>
         <message><source>请至少采用一个通过标定的晶体。</source><translation>Select at least one calibrated crystal.</translation></message>
         <message><source>X 分箱需有 2 至 4096 箱。请调整 X 分箱间距或薄膜扫描范围。</source><translation>X must have 2 to 4096 bins. Adjust bin spacing or the foil scan range.</translation></message>
         <message><source>该能量点缺少有效采集时间。</source><translation>This energy point has no valid exposure time.</translation></message>
@@ -66,12 +65,11 @@
         <message><source>扫描或 ROI 已变化，请先重新校验数据。</source><translation>The scan or ROI changed. Validate the data again.</translation></message>
         <message><source>无法打开晶体几何 TSV：%1。</source><translation>Cannot open crystal geometry TSV: %1.</translation></message>
         <message><source>晶体几何 TSV 行无效或编号重复：%1。</source><translation>Invalid or duplicate crystal geometry TSV row: %1.</translation></message>
-        <message><source>晶体 %1 缺少分析器能量。请补充几何 TSV 或设置全局分析器能量。</source><translation>Crystal %1 lacks an analyzer energy. Complete the geometry TSV or set a fallback energy.</translation></message>
         <message><source>晶体几何标定完成</source><translation>Crystal geometry calibrated</translation></message>
         <message><source>找不到晶体几何 TSV：%1。</source><translation>Crystal geometry TSV not found: %1.</translation></message>
         <message><source>直接分箱参数无效：分析器能量须为正数，分箱仅支持三角权重。</source><translation>Invalid direct binning settings. Use a positive analyzer energy and triangle weights.</translation></message>
         <message><source>直接分箱结果须为 [晶体, 能量, X, Y, Z]，且 X 不超过 4096 箱。</source><translation>Expected [crystal, energy, X, Y, Z] with at most 4096 X bins.</translation></message>
-        <message><source>直接分箱结果尺寸异常或超过内存上限。请减少晶体、扫描范围或 X 箱数。</source><translation>Invalid direct volume size or memory limit exceeded. Reduce the number of crystals, scan range or X bins.</translation></message>
+        <message><source>直接分箱结果尺寸无效或超出系统可表示的范围。</source><translation>The direct volume dimensions are invalid or too large to address on this system.</translation></message>
         <message><source>晶体计数率尺寸与坐标轴不一致。</source><translation>Crystal rate dimensions do not match the axes.</translation></message>
         <message><source>晶体计数率包含负值或非有限值。</source><translation>Crystal rates contain negative or nonfinite values.</translation></message>
         <message><source>直接分箱结果的采集时间、X 间距或分辨率元数据无效。</source><translation>The direct volume has invalid exposure, X spacing, or resolution metadata.</translation></message>
@@ -316,9 +314,25 @@
             <source>用参考扫描标定 M 时，请选择几何参考扫描。</source>
             <translation>Select a geometry reference scan to fit M.</translation>
         </message>
+        <message><source>晶体 %1 缺少标准模组编号，例如 VU-C1。请检查 ROI 标签。</source><translation>Crystal %1 needs a standard module label such as VU-C1. Check the ROI label.</translation></message>
+        <message><source>样品扫描缺少模组 %1 的角度。请在散射几何中补填该模组角度。</source><translation>The sample scan has no angle for module %1. Enter that module angle in Scattering Geometry.</translation></message>
     </context>
     <context>
         <name>BondWorkspace</name>
+        <message><source>上一晶体</source><translation>Previous crystal</translation></message>
+        <message><source>下一晶体</source><translation>Next crystal</translation></message>
+        <message><source>%1 平均</source><translation>%1 mean</translation></message>
+        <message><source>全晶体平均</source><translation>All-crystal mean</translation></message>
+        <message><source>原始平均谱</source><translation>Raw mean spectrum</translation></message>
+        <message><source> · 定位晶体 %1</source><translation> · Locator crystal %1</translation></message>
+        <message><source>面积归一强度 (1/eV)</source><translation>Area-normalized intensity (1/eV)</translation></message>
+        <message><source>按 q 分流扣除</source><translation>q-dependent subtraction</translation></message>
+        <message><source>%1已应用于平均谱。</source><translation>%1 applied to the mean spectrum.</translation></message>
+        <message><source>所选平均谱没有可处理的能量点。</source><translation>The selected mean spectrum has no usable energy points.</translation></message>
+        <message><source>%1 · 缺少能量零点标定</source><translation>%1 · No calibrated energy zero</translation></message>
+        <message><source>%1 · 没有共有能损区间</source><translation>%1 · No shared energy-loss interval</translation></message>
+        <message><source>%1 · %2 / %3 个晶体</source><translation>%1 · %2 of %3 crystals</translation></message>
+        <message><source> · 原始谱含未收敛通道</source><translation> · Raw spectrum includes unconverged channels</translation></message>
         <message><source>高级</source><translation>Advanced</translation></message>
         <message><source>计算线程</source><translation>Compute threads</translation></message>
         <message><source>2 标定与晶体</source><translation>2 Calibration and Crystals</translation></message>
@@ -332,6 +346,10 @@
         <message><source>I0 归一</source><translation>I0 normalization</translation></message>
         <message><source>选择晶体几何</source><translation>Select Crystal Geometry</translation></message>
         <message><source>晶体几何 TSV</source><translation>Crystal geometry TSV</translation></message>
+        <message><source>弹性峰扫描</source><translation>Elastic scan</translation></message>
+        <message><source>可选</source><translation>Optional</translation></message>
+        <message><source>必填</source><translation>Required</translation></message>
+        <message><source>当前晶体尚未标定能量零点。</source><translation>The selected crystal has no calibrated energy zero.</translation></message>
         <message><source>备用分析器能量 / keV</source><translation>Fallback analyzer energy / keV</translation></message>
         <message><source>分析器 / keV</source><translation>Analyzer / keV</translation></message>
         <message><source>散射角 / °</source><translation>Scattering angle / °</translation></message>
@@ -379,16 +397,8 @@
         <message><source>取消计算</source><translation>Cancel Calculation</translation></message>
         <message><source>保存积分谱正演诊断</source><translation>Save integrated-spectrum diagnostics</translation></message>
         <message>
-            <source>查看三维结果分析</source>
-            <translation>View 3D Result Analysis</translation>
-        </message>
-        <message>
             <source>选择 XRI 四维体素结果</source>
             <translation>Select an XRI 4D Voxel Result</translation>
-        </message>
-        <message>
-            <source>确认晶体并进入四维重建</source>
-            <translation>Confirm Crystals and Continue to 4D Reconstruction</translation>
         </message>
         <message>
             <source>正在打开四维体素结果…</source>
@@ -427,10 +437,6 @@
             <translation>ROI Calibration Settings</translation>
         </message>
         <message>
-            <source>计算后检查体素网格、采用的晶体和增益收敛状态。</source>
-            <translation>After calibration, review the voxel grid, accepted crystals and gain convergence.</translation>
-        </message>
-        <message>
             <source>晶体编号</source>
             <translation>Crystal ID</translation>
         </message>
@@ -447,20 +453,8 @@
             <translation>1. Per-Energy Back-Projection</translation>
         </message>
         <message>
-            <source>汇总各能量、各 YZ 位置的剂量归一化计数，应用共用空间模型得到逐能量反投影。</source>
-            <translation>Pool dose-normalized counts at each energy and YZ position, then apply the shared spatial model to back-project each channel.</translation>
-        </message>
-        <message>
             <source>2. 四维体素求解</source>
             <translation>2. 4D Voxel Solve</translation>
-        </message>
-        <message>
-            <source>对每个入射能量独立求解非负体素。扣背底在求解后的体素谱上设置。</source>
-            <translation>Solve for nonnegative voxels independently at each incident energy. Set background subtraction on the resulting voxel spectra.</translation>
-        </message>
-        <message>
-            <source>计算后检查各能量通道的归一化探测器信号。</source>
-            <translation>After back-projection, review the normalized detector signal for each energy channel.</translation>
         </message>
         <message>
             <source>入射能量 / keV</source>
@@ -499,10 +493,6 @@
             <translation>Result File: %1</translation>
         </message>
         <message>
-            <source>下一步：筛选晶体</source>
-            <translation>Next: Select Crystals</translation>
-        </message>
-        <message>
             <source>返回第 2 步更新标定</source>
             <translation>Back to Step 2 to Update Calibration</translation>
         </message>
@@ -511,20 +501,8 @@
             <translation>Crystal selection or spatial settings changed. Update the ROI calibration.</translation>
         </message>
         <message>
-            <source>输入已校验。请载入或计算 ROI 标定。</source>
-            <translation>Inputs validated. Load or calculate the ROI calibration.</translation>
-        </message>
-        <message>
             <source>正在载入或计算 ROI 标定…</source>
             <translation>Loading or calculating ROI calibration…</translation>
-        </message>
-        <message>
-            <source>ROI 标定完成。检查体素网格和晶体增益后继续。</source>
-            <translation>ROI calibration complete. Review the grid and crystal gains before continuing.</translation>
-        </message>
-        <message>
-            <source>逐能量反投影已完成。检查通道后可求解四维体素。</source>
-            <translation>Per-energy back-projections are ready. Review the channels, then solve the 4D voxels.</translation>
         </message>
         <message>
             <source>正在写入 HDF5 结果…</source>
@@ -549,10 +527,6 @@
         <message>
             <source>实测模板</source>
             <translation>Measured Template</translation>
-        </message>
-        <message>
-            <source>已准备 %1 个能量通道，供下一步非负求解。</source>
-            <translation>%1 energy channels ready for the nonnegative solve.</translation>
         </message>
         <message>
             <source>显示数据</source>
@@ -617,10 +591,6 @@
         <message>
             <source>1 数据与 ROI</source>
             <translation>1 Data and ROI</translation>
-        </message>
-        <message>
-            <source>校验输入后核对参与计算的晶体。</source>
-            <translation>Validate the inputs, then review the crystals to include.</translation>
         </message>
         <message>
             <source>谱处理与差值投影</source>
@@ -743,36 +713,20 @@
             <translation>Apply spectral processing</translation>
         </message>
         <message>
-            <source>线性拟合 / keV</source>
-            <translation>Linear fit / keV</translation>
+            <source>线性拟合 / %1</source>
+            <translation>Linear fit / %1</translation>
         </message>
         <message>
-            <source>面积归一化 / keV</source>
-            <translation>Area normalization / keV</translation>
+            <source>面积归一化 / %1</source>
+            <translation>Area normalization / %1</translation>
         </message>
         <message>
-            <source>可选。在扣背底之后对指定区间积分并归一化。</source>
-            <translation>Optional. Normalize by the integral over the selected range after background subtraction.</translation>
-        </message>
-        <message>
-            <source>线性拟合可填多段入射能区。仅做面积归一化时，线性拟合区留空。</source>
-            <translation>Enter one or more incident-energy ranges for the linear fit. Leave blank to apply area normalization only.</translation>
-        </message>
-        <message>
-            <source>低 q 拟合 / keV</source>
-            <translation>Low-q fit / keV</translation>
-        </message>
-        <message>
-            <source>纯低 q 体数据使用线性扣除。高 q 需单晶体重建和同一样品的逐晶体宽谱。</source>
-            <translation>Volumes containing only low-q data use linear subtraction. High-q data require a single-crystal reconstruction and per-crystal wide-range spectra from the same sample.</translation>
+            <source>低 q 拟合 / %1</source>
+            <translation>Low-q fit / %1</translation>
         </message>
         <message>
             <source>扣背底与归一化</source>
             <translation>Background subtraction and normalization</translation>
-        </message>
-        <message>
-            <source>载入四维结果后可点击 XY 切片查看单体素谱。</source>
-            <translation>Load a 4D result, then click an XY slice to view a voxel spectrum.</translation>
         </message>
         <message>
             <source>XY 选点与体素谱</source>
@@ -817,10 +771,6 @@
         <message>
             <source>阈值</source>
             <translation>Threshold</translation>
-        </message>
-        <message>
-            <source>生成等值面后，按住左键拖动旋转。</source>
-            <translation>Generate an isosurface, then left-drag to rotate it.</translation>
         </message>
         <message>
             <source>三维等值面</source>
@@ -963,10 +913,6 @@
             <translation>Enter an analyzer reference energy for the selected crystals first.</translation>
         </message>
         <message>
-            <source>显示能量坐标已更新。谱处理使用设置中标明的单位。</source>
-            <translation>Energy display updated. Spectral processing uses the units shown in its settings.</translation>
-        </message>
-        <message>
             <source>XY · Z %1 mm · %2%3</source>
             <translation>XY · Z %1 mm · %2%3</translation>
         </message>
@@ -985,10 +931,6 @@
         <message>
             <source>X %1 · Y %2 · Z %3 mm    原始谱含未收敛通道，详见重建诊断</source>
             <translation>X %1 · Y %2 · Z %3 mm    The raw spectrum includes unconverged channels. See reconstruction diagnostics.</translation>
-        </message>
-        <message>
-            <source>X %1 · Y %2 · Z %3 mm    点击切片可选取体素</source>
-            <translation>X %1 · Y %2 · Z %3 mm    Click the slice to select a voxel</translation>
         </message>
         <message>
             <source>处理后</source>
@@ -1095,10 +1037,6 @@
             <translation>Fit current slice</translation>
         </message>
         <message>
-            <source>使用四维原始体素谱和线性背底。基体与目标参考谱均须覆盖拟合能区，且至少有五个已收敛通道。</source>
-            <translation>Uses raw 4D voxel spectra and a linear background. Both references must cover the fitting range, which must contain at least five converged channels.</translation>
-        </message>
-        <message>
             <source>A · 总强度</source>
             <translation>A · Total intensity</translation>
         </message>
@@ -1179,10 +1117,6 @@
             <translation>References and settings by q</translation>
         </message>
         <message>
-            <source>请选择同一样品、相同晶体标定且已做 I0 归一化的逐晶体宽谱。晶体按平均 q 分流。高 q 的能量转移按宽谱记录的晶体分析器能量计算。</source>
-            <translation>Select I₀-normalized per-crystal wide-range spectra from the same sample and crystal calibration. Crystals are grouped by mean q. At high q, energy transfer is calculated using the analyzer energy recorded with each crystal spectrum.</translation>
-        </message>
-        <message>
             <source>逐晶体宽谱</source>
             <translation>Per-crystal wide-range spectra</translation>
         </message>
@@ -1239,10 +1173,6 @@
             <translation> / eV</translation>
         </message>
         <message>
-            <source>幅度匹配使用一段与宽谱共有、避开待分析吸收边的能区。低 q 只需逐晶体谱中的 q 和主页面的线性拟合区间。</source>
-            <translation>Use one range shared with the wide-range spectrum and away from the absorption edge. At low q, only the crystal q and the linear fitting range on the main page are required.</translation>
-        </message>
-        <message>
             <source>面积归一化请使用一段连续能区。</source>
             <translation>Use one continuous range for area normalization.</translation>
         </message>
@@ -1295,10 +1225,6 @@
             <translation>Extracting the 3D isosurface…</translation>
         </message>
         <message>
-            <source>阈值 %1%2    ·    左键拖动旋转</source>
-            <translation>Threshold %1%2 · Left-drag to rotate</translation>
-        </message>
-        <message>
             <source>    /    %1</source>
             <translation>    /    %1</translation>
         </message>
@@ -1309,6 +1235,42 @@
         <message>
             <source>当前阈值没有等值面，请调整阈值。</source>
             <translation>No isosurface at this threshold. Adjust the threshold.</translation>
+        </message>
+        <message>
+            <source>ROI 标定完成。</source>
+            <translation>ROI calibration complete.</translation>
+        </message>
+        <message>
+            <source>X %1 · Y %2 · Z %3 mm</source>
+            <translation>X %1 · Y %2 · Z %3 mm</translation>
+        </message>
+        <message>
+            <source>两条参考谱均须覆盖拟合能区，且该能区至少有五个已收敛通道。</source>
+            <translation>Both reference spectra must cover the fit range, which requires at least five converged channels.</translation>
+        </message>
+        <message>
+            <source>使用同一样品、相同晶体标定且已做 I0 归一化的逐晶体宽谱。</source>
+            <translation>Use I0-normalized per-crystal wide spectra from the same sample and crystal calibration.</translation>
+        </message>
+        <message>
+            <source>能量通道 %1</source>
+            <translation>Energy channels: %1</translation>
+        </message>
+        <message>
+            <source>输入已校验。</source>
+            <translation>Inputs validated.</translation>
+        </message>
+        <message>
+            <source>选择与宽谱共有、避开待分析吸收边的能区。</source>
+            <translation>Choose a range shared with the wide spectrum and away from the target absorption edge.</translation>
+        </message>
+        <message>
+            <source>逐能量反投影已完成。</source>
+            <translation>Per-energy back projection complete.</translation>
+        </message>
+        <message>
+            <source>阈值 %1%2</source>
+            <translation>Threshold %1%2</translation>
         </message>
         <message><source>吸收修正</source><translation>Absorption correction</translation></message>
         <message>
@@ -1515,6 +1477,24 @@
             <source>%1 %2 · Y %3 · Z %4 mm</source>
             <translation>%1 %2 · Y %3 · Z %4 mm</translation>
         </message>
+        <message><source>可用内存不足，计算已停止。</source><translation>Calculation stopped because there is not enough available memory.</translation></message>
+        <message><source>可用内存不足，无法显示晶体预览。</source><translation>There is not enough available memory to display the crystal preview.</translation></message>
+        <message><source>内存警告</source><translation>Memory Warning</translation></message>
+        <message><source>预计峰值内存约 %1 GiB。可用内存不足时，分箱可能失败。</source><translation>Estimated peak memory is %1 GiB. Binning may fail if available memory is insufficient.</translation></message>
+        <message><source>继续分箱</source><translation>Continue Binning</translation></message>
+        <message><source>返回</source><translation>Back</translation></message>
+        <message><source>结果 %1 · 预计峰值 %2</source><translation>Result %1 · Estimated peak %2</translation></message>
+        <message><source>X 起点 / mm</source><translation>X start (mm)</translation></message>
+        <message><source>X 终点 / mm</source><translation>X end (mm)</translation></message>
+        <message><source>X 范围 / mm</source><translation>X range (mm)</translation></message>
+        <message><source>全范围</source><translation>Full Range</translation></message>
+        <message><source>所选 X 范围内没有分箱层。</source><translation>There are no bin layers in the selected X range.</translation></message>
+        <message><source> · %1 / %2 层</source><translation> · %1 / %2 layers</translation></message>
+        <message><source> · 能量抽样</source><translation> · Energy sampled</translation></message>
+        <message><source>晶体间隔 / °</source><translation>Crystal pitch (°)</translation></message>
+        <message><source>从样品读取</source><translation>Read from Sample</translation></message>
+        <message><source>散射几何</source><translation>Scattering Geometry</translation></message>
+        <message><source>平均 q / Å⁻¹</source><translation>Mean q (Å⁻¹)</translation></message>
     </context>
     <context>
         <name>ComptonProcessing</name>
@@ -2126,11 +2106,13 @@ Settings (outer to inner): %4</translation>
         <name>ImagingDialog</name>
         <message><source>高级</source><translation>Advanced</translation></message>
         <message><source>计算线程</source><translation>Compute threads</translation></message>
+        <message><source>复算边界</source><translation>Recompute Bounds</translation></message>
+        <message><source>开始重建</source><translation>Start Reconstruction</translation></message>
+        <message><source>校验输入</source><translation>Validate Inputs</translation></message>
+        <message><source>已载入保存时的配置与结果，可点击「校验输入」重新核对原始文件。</source><translation>Loaded the saved configuration and results. Click Validate Inputs to check the source files again.</translation></message>
         <message><source>查看内容</source><translation>Views</translation></message>
         <message><source>光斑模型</source><translation>Spot Model</translation></message>
         <message><source>晶体</source><translation>Crystal</translation></message>
-        <message><source>运行校验或重建后显示日志。已有结果可读取随结果保存的日志。</source><translation>Run validation or reconstruction to display a log. Loading a result also loads its saved log, when available.</translation></message>
-        <message><source>完成重建或载入已有结果后显示摘要。</source><translation>Complete a reconstruction or open an existing result to view its summary.</translation></message>
         <message><source>图像设置</source><translation>Image Settings</translation></message>
         <message><source>模型设置</source><translation>Model Settings</translation></message>
         <message><source>深度与低响应区</source><translation>Depth and Low-Response Regions</translation></message>
@@ -2149,10 +2131,6 @@ Settings (outer to inner): %4</translation>
             <translation>Select an independent blank scan</translation>
         </message>
         <message>
-            <source>主输出是以 Kapton 空间响应为基准的相对散射强度 I(X,Y,Z)。可在重建参数中指定背景。</source>
-            <translation>The main output is relative scattering contrast I(X,Y,Z) referenced to the Kapton spatial response. The background source is set in Reconstruction Parameters.</translation>
-        </message>
-        <message>
             <source>选择目标能区的独立薄膜扫描</source>
             <translation>Select an independent foil scan in the target band</translation>
         </message>
@@ -2163,10 +2141,6 @@ Settings (outer to inner): %4</translation>
         <message>
             <source>目标能区独立薄膜（可选）</source>
             <translation>Independent target-band foil (optional)</translation>
-        </message>
-        <message>
-            <source>默认用薄膜自身能区确定空间响应，样品按完整能区积分。可添加同一几何下的独立薄膜扫描，比较两者在目标能区的光斑位置和形状。</source>
-            <translation>By default the foil scan's band determines the spatial response, and all sample energies are integrated. Add an independent foil scan with the same geometry to compare spot positions and shapes in the target band.</translation>
         </message>
         <message>
             <source>相对散射强度</source>
@@ -2223,18 +2197,6 @@ Settings (outer to inner): %4</translation>
         <message>
             <source>背景区 [Ymin,Ymax,Zmin,Zmax] / mm</source>
             <translation>Background [Ymin,Ymax,Zmin,Zmax] / mm</translation>
-        </message>
-        <message>
-            <source>空白扫描按能量汇总整份扫描的计数与剂量。也可指定样品扫描中已知为空白的 YZ 区域，至少覆盖两个位置。</source>
-            <translation>Blank counts and dose are pooled by energy. Alternatively, specify a known background YZ region containing at least two sample positions.</translation>
-        </message>
-        <message>
-            <source>按 X 灵敏度把晶体分成两组，在共同覆盖的深度范围内独立复算。比较锚点和 TV 强度对质心、半高厚度及局部突起的影响。</source>
-            <translation>Split crystals into two groups with shared depth coverage. Compare how gain anchors and TV strength affect centroids, half-maximum widths and local features.</translation>
-        </message>
-        <message>
-            <source>运行晶体分组与边界复算</source>
-            <translation>Run crystal-group reconstructions</translation>
         </message>
         <message>
             <source>查看边界对照</source>
@@ -2363,10 +2325,6 @@ Settings (outer to inner): %4</translation>
         <message>
             <source>用薄箔留出误差自动选择模型</source>
             <translation>Select models by held-out foil error</translation>
-        </message>
-        <message>
-            <source>每次留出一个薄箔位置，比较整幅 ROI 的预测误差。至少 8 个合格位置且光斑有明显不对称时，加入实测模板。关闭自动选择可使用恒定高斯。</source>
-            <translation>Hold out each foil position and compare prediction error over the whole ROI. Measured templates are considered for asymmetric spots with at least eight valid positions. Disable automatic selection to use the constant Gaussian.</translation>
         </message>
         <message>
             <source>用已有标定比较模型</source>
@@ -2553,10 +2511,6 @@ Settings (outer to inner): %4</translation>
             <translation>No isosurface at this threshold. Adjust the threshold.</translation>
         </message>
         <message>
-            <source>%1 · 阈值 %2 · 左键拖动旋转 · 滚轮缩放 · 双击复位</source>
-            <translation>%1 · Threshold %2 · Left-drag to rotate · Scroll to zoom · Double-click to reset</translation>
-        </message>
-        <message>
             <source>等值面已生成，共 %1 个三角形。</source>
             <translation>Isosurface generated with %1 triangles.</translation>
         </message>
@@ -2627,10 +2581,6 @@ Settings (outer to inner): %4</translation>
         <message>
             <source>同时保存 Avizo 体数据（.am）</source>
             <translation>Also save Avizo volume (.am)</translation>
-        </message>
-        <message>
-            <source>完整流程自动保存主结果、NNLS/TV、XYZ 坐标、像素缓存、PSF、灵敏度、残差与参数。已存在的输出目录会拒绝写入。取消或失败时保留中间文件与日志。</source>
-            <translation>The full workflow saves the primary result, NNLS and TV, XYZ coordinates, pixel cache, PSF, sensitivity, residuals, and settings. Use a new output directory. Intermediate files and logs are retained if processing is canceled or fails.</translation>
         </message>
         <message>
             <source>主输出：相对 Kapton 等效弹性散射密度 I(X,Y,Z)。能量已积分；样品背景未扣除。完整坐标保留，不追加几何裁剪、阈值分割、对称清理或平滑。</source>
@@ -2717,10 +2667,6 @@ Settings (outer to inner): %4</translation>
             <translation>Projected KKT tolerance</translation>
         </message>
         <message>
-            <source>A = 增益 × Δx / 薄膜厚度 × 连续响应。全部晶体约束同一个非负密度。数值零模式使用相对 1e−14 规则；不按灵敏度裁剪 X。</source>
-            <translation>A = gain × Δx / foil thickness × continuous response. All crystals constrain one nonnegative density. Numerical null modes use a relative 1e−14 cutoff. The X range is kept at all sensitivity levels.</translation>
-        </message>
-        <message>
             <source>固定增益的非负 TV 反演</source>
             <translation>Nonnegative TV inversion with fixed gains</translation>
         </message>
@@ -2749,16 +2695,8 @@ Settings (outer to inner): %4</translation>
             <translation>Primal / dual change tolerance</translation>
         </message>
         <message>
-            <source>自动 λ = 比例 × P95(|AᵀD|) × 最小轴步长。梯度使用实际 mm 间距；以 NNLS 为初值，增益固定。TV 未收敛时主结果回退 NNLS，保留 TV 最后迭代并明确标记。</source>
-            <translation>Automatic λ = factor × P95(|AᵀD|) × smallest axis step. The gradient uses actual spacing in mm. TV starts from NNLS with fixed gains. If TV does not converge, NNLS remains the primary result and the final TV iterate is saved and labeled.</translation>
-        </message>
-        <message>
             <source>2 重建参数</source>
             <translation>2 Reconstruction Settings</translation>
-        </message>
-        <message>
-            <source>ROI 保持固定像素顺序；支持 Ctrl / Shift 多选</source>
-            <translation>ROIs keep a fixed pixel order. Ctrl / Shift selects multiple rows.</translation>
         </message>
         <message>
             <source>排除选中编号</source>
@@ -2829,14 +2767,6 @@ Settings (outer to inner): %4</translation>
             <translation>View HDF5 in main window</translation>
         </message>
         <message>
-            <source>在图像上移动鼠标查看坐标与数值；滚轮缩放，双击复位。</source>
-            <translation>Hover to see coordinates and values. Scroll to zoom or double-click to reset.</translation>
-        </message>
-        <message>
-            <source>完整重建完成后显示三维切片与投影。</source>
-            <translation>3D slices and projections appear after reconstruction.</translation>
-        </message>
-        <message>
             <source>4 剖面分析</source>
             <translation>4 Section Analysis</translation>
         </message>
@@ -2901,10 +2831,6 @@ Settings (outer to inner): %4</translation>
             <translation>Density threshold</translation>
         </message>
         <message>
-            <source>完成重建或载入已有结果后，可以生成三维等值面。</source>
-            <translation>Reconstruct or load an existing result to generate a 3D isosurface.</translation>
-        </message>
-        <message>
             <source>5 三维模型</source>
             <translation>5 3D Model</translation>
         </message>
@@ -2933,16 +2859,8 @@ Settings (outer to inner): %4</translation>
             <translation>6 Log</translation>
         </message>
         <message>
-            <source>可载入已有方案，或选择薄膜、样品和 ROI 后校验输入。</source>
-            <translation>Load an existing configuration, or select the foil, sample, and ROIs and validate the inputs.</translation>
-        </message>
-        <message>
             <source>仅校验输入</source>
             <translation>Validate inputs only</translation>
-        </message>
-        <message>
-            <source>开始完整重建并保存</source>
-            <translation>Run full reconstruction and save</translation>
         </message>
         <message>
             <source>取消计算</source>
@@ -2979,14 +2897,6 @@ Settings (outer to inner): %4</translation>
         <message>
             <source>选择包含 reconstruction.h5 的结果目录</source>
             <translation>Choose a result directory containing reconstruction.h5</translation>
-        </message>
-        <message>
-            <source>已载入方案 %1。请核对原文件路径并选择新的输出目录。</source>
-            <translation>Loaded configuration %1. Check the input paths and choose a new output directory.</translation>
-        </message>
-        <message>
-            <source>参数已变更；按当前设置重新校验或重建。</source>
-            <translation>Settings have changed. Validate or reconstruct again using the current settings.</translation>
         </message>
         <message>
             <source>正在校验输入…</source>
@@ -3088,6 +2998,26 @@ Settings (outer to inner): %4</translation>
             <source>已只读载入已有成像结果：%1</source>
             <translation>Loaded existing imaging result in read-only mode: %1</translation>
         </message>
+        <message>
+            <source>%1 · 阈值 %2</source>
+            <translation>%1 · Threshold %2</translation>
+        </message>
+        <message>
+            <source>1 数据与 ROI</source>
+            <translation>1 Data and ROI</translation>
+        </message>
+        <message>
+            <source>参数已变更，需重新校验或重建。</source>
+            <translation>Parameters changed. Validate or reconstruct again.</translation>
+        </message>
+        <message>
+            <source>已载入方案 %1</source>
+            <translation>Configuration loaded: %1</translation>
+        </message>
+        <message>
+            <source>空白区域至少覆盖两个样品位置。</source>
+            <translation>The blank region must cover at least two sample positions.</translation>
+        </message>
         <message><source>能量带</source><translation>Energy band</translation></message>
         <message><source>积分模式</source><translation>Integration mode</translation></message>
         <message><source>全能区</source><translation>Full range</translation></message>
@@ -3105,6 +3035,7 @@ Settings (outer to inner): %4</translation>
             <source>三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。</source>
             <translation>3D imaging needs a foil calibration scan. Select a foil NeXus file.</translation>
         </message>
+        <message><source>按当前 X 范围导出白底模型，绕 Z 轴旋转。</source><translation>Export the current X range on a white background, rotating about Z.</translation></message>
     </context>
     <context>
         <name>ImagingIO</name>
@@ -3154,13 +3085,87 @@ Settings (outer to inner): %4</translation>
     </context>
     <context>
         <name>MainWindow</name>
+        <message><source>分析(&amp;A)</source><translation>&amp;Analysis</translation></message>
+        <message><source>谱学</source><translation>Spectroscopy</translation></message>
+        <message><source>成像</source><translation>Imaging</translation></message>
+        <message><source>IXS 衬度分析</source><translation>IXS Contrast Analysis</translation></message>
+        <message><source>从数据库导入…</source><translation>Import from Database…</translation></message>
+        <message><source>导出副本…</source><translation>Export Copy…</translation></message>
+        <message><source>自动识别 ROI</source><translation>Detect ROIs</translation></message>
+        <message><source>转换旧版 ROI…</source><translation>Convert Legacy ROIs…</translation></message>
+        <message><source>导出旧版 ROI…</source><translation>Export Legacy ROIs…</translation></message>
+        <message><source>文件清单</source><translation>File List</translation></message>
+        <message><source>重置视图</source><translation>Reset View</translation></message>
+        <message><source>切片统计</source><translation>Slice Statistics</translation></message>
+        <message><source>添加本地文件…</source><translation>Add Local Files…</translation></message>
+        <message><source>添加数据库文件…</source><translation>Add Database Files…</translation></message>
+        <message><source>工作区…</source><translation>Workspace…</translation></message>
+        <message><source>恢复工作区…</source><translation>Restore Workspace…</translation></message>
+        <message><source>恢复工作区</source><translation>Restore Workspace</translation></message>
+        <message><source>保存工作区…</source><translation>Save Workspace…</translation></message>
+        <message><source>保存工作区</source><translation>Save Workspace</translation></message>
+        <message><source>XRI 工作区 (*.workspace.json *.json)</source><translation>XRI Workspace (*.workspace.json *.json)</translation></message>
+        <message><source>请选择扩展名为 .json 的文件名。</source><translation>Choose a file name ending in .json.</translation></message>
+        <message><source>工作区 JSON 不能覆盖已导入的数据文件。</source><translation>The workspace JSON cannot overwrite an imported data file.</translation></message>
+        <message><source>无法保存工作区。</source><translation>Could not save the workspace.</translation></message>
+        <message><source>请选择由 XRI 保存的工作区 JSON。</source><translation>Select a workspace JSON saved by XRI.</translation></message>
+        <message><source>此工作区 JSON 版本不受支持。</source><translation>This workspace JSON version is unsupported.</translation></message>
+        <message><source>工作区文件清单无效。</source><translation>The workspace file list is invalid.</translation></message>
+        <message><source>无法恢复工作区目录 %1。</source><translation>Could not restore the workspace directory %1.</translation></message>
+        <message><source>无法恢复工作区。</source><translation>Could not restore the workspace.</translation></message>
+        <message><source>导入(&amp;O)…</source><translation>&amp;Import…</translation></message>
+        <message><source>数据库…</source><translation>Database…</translation></message>
+        <message><source>本地…</source><translation>Local…</translation></message>
+        <message><source>导出…</source><translation>Export…</translation></message>
+        <message><source>停止导出</source><translation>Stop Export</translation></message>
+        <message><source>关闭全部</source><translation>Close All</translation></message>
+        <message><source>手动</source><translation>Manual</translation></message>
+        <message><source>自动</source><translation>Auto</translation></message>
+        <message><source>转换</source><translation>Convert</translation></message>
+        <message><source>打开</source><translation>Open</translation></message>
+        <message><source>关于</source><translation>About</translation></message>
+        <message><source>清单</source><translation>File List</translation></message>
+        <message><source>文件（%1）</source><translation>Files (%1)</translation></message>
+        <message><source>筛选</source><translation>Filter</translation></message>
+        <message><source>筛选已展开节点</source><translation>Filter expanded nodes</translation></message>
+        <message><source>对数</source><translation>Log</translation></message>
+        <message><source>等比</source><translation>Equal Scale</translation></message>
+        <message><source>复位</source><translation>Reset</translation></message>
+        <message><source>图形</source><translation>Plot</translation></message>
+        <message><source>表格</source><translation>Table</translation></message>
+        <message><source>详情</source><translation>Details</translation></message>
+        <message><source>统计</source><translation>Stats</translation></message>
+        <message><source>采样预览</source><translation>Sampled Preview</translation></message>
+        <message><source>统计仅包含预览中的采样点</source><translation>Statistics cover only the samples shown in the preview</translation></message>
+        <message><source>帧</source><translation>Frame</translation></message>
+        <message><source>首个固定维度的索引</source><translation>Index along the first fixed dimension</translation></message>
+        <message><source>返回</source><translation>Back</translation></message>
+        <message><source>移除</source><translation>Remove</translation></message>
+        <message><source>导入</source><translation>Import</translation></message>
+        <message><source>导出</source><translation>Export</translation></message>
+        <message><source>确认</source><translation>Confirm</translation></message>
+        <message><source>确定</source><translation>OK</translation></message>
+        <message><source>警告</source><translation>Warning</translation></message>
+        <message><source>报错</source><translation>Error</translation></message>
+        <message><source>导出完成</source><translation>Export complete</translation></message>
+        <message><source>%1 个文件未能打开。</source><translation>%1 files could not be opened.</translation></message>
+        <message><source>导出失败。&#10;%1</source><translation>Export failed.&#10;%1</translation></message>
+        <message><source>无法设置工作区。&#10;%1</source><translation>Could not set the workspace.&#10;%1</translation></message>
+        <message><source>无法展开文件结构。&#10;%1</source><translation>Could not expand the file structure.&#10;%1</translation></message>
+        <message><source>无法打开文件。&#10;%1</source><translation>Could not open the file.&#10;%1</translation></message>
+        <message><source>无法读取数据集。&#10;%1</source><translation>Could not read the dataset.&#10;%1</translation></message>
+        <message><source>无法预览切片。&#10;%1</source><translation>Could not preview the slice.&#10;%1</translation></message>
+        <message><source>ROI 转换失败。&#10;%1</source><translation>ROI conversion failed.&#10;%1</translation></message>
+        <message><source>ROI 导出失败。&#10;%1</source><translation>ROI export failed.&#10;%1</translation></message>
+        <message><source>文件：%1</source><translation>File: %1</translation></message>
+        <message><source>路径：%1</source><translation>Path: %1</translation></message>
+        <message><source>格式：%1</source><translation>Format: %1</translation></message>
+        <message><source>类型：%1</source><translation>Type: %1</translation></message>
+        <message><source>尺寸：%1</source><translation>Shape: %1</translation></message>
+        <message><source>%1 · %2 × %3&#10;最小值 %4&#10;最大值 %5&#10;平均值 %6&#10;总和 %7&#10;有限值 %8 / %9</source><translation>%1 · %2 × %3&#10;Minimum %4&#10;Maximum %5&#10;Mean %6&#10;Sum %7&#10;Finite values %8 / %9</translation></message>
         <message>
             <source>文本式ROI转换</source>
             <translation>Convert Text ROIs</translation>
-        </message>
-        <message>
-            <source>JSON 转旧版 ROI 文本…</source>
-            <translation>Export JSON as Legacy ROI Text…</translation>
         </message>
         <message>
             <source>JSON 转旧版 ROI 文本</source>
@@ -3247,8 +3252,16 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>File name</translation>
         </message>
         <message>
-            <source>导入所选文件</source>
-            <translation>Import Selected Files</translation>
+            <source>确认选择</source>
+            <translation>Confirm Selection</translation>
+        </message>
+        <message>
+            <source>选择数据库文件</source>
+            <translation>Select Database Files</translation>
+        </message>
+        <message>
+            <source>正在导入数据</source>
+            <translation>Importing Data</translation>
         </message>
         <message>
             <source>找到 %1 个文件 · Ctrl 点选，Shift 连选</source>
@@ -3265,10 +3278,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>指定工作区</source>
             <translation>Set Workspace</translation>
-        </message>
-        <message>
-            <source>选择自动保存配置和结果的工作文件夹</source>
-            <translation>Choose a folder for saving configurations and results automatically</translation>
         </message>
         <message>
             <source>当前工作区 %1</source>
@@ -3295,6 +3304,46 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Open HDF5 / NeXus files (multiple selection)</translation>
         </message>
         <message>
+            <source>加载数据</source>
+            <translation>Load Data</translation>
+        </message>
+        <message>
+            <source>从数据库添加…</source>
+            <translation>Add from Database…</translation>
+        </message>
+        <message>
+            <source>待导入文件（%1）</source>
+            <translation>Files to Import (%1)</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>确认导入</source>
+            <translation>Confirm Import</translation>
+        </message>
+        <message>
+            <source>完整路径</source>
+            <translation>Full Path</translation>
+        </message>
+        <message>
+            <source>移除所选文件</source>
+            <translation>Remove Selected Files</translation>
+        </message>
+        <message>
+            <source>已导入文件…</source>
+            <translation>Imported Files…</translation>
+        </message>
+        <message>
+            <source>已导入文件</source>
+            <translation>Imported Files</translation>
+        </message>
+        <message>
+            <source>关闭</source>
+            <translation>Close</translation>
+        </message>
+        <message>
             <source>导出当前文件副本…</source>
             <translation>Export a Copy of the Current File…</translation>
         </message>
@@ -3317,14 +3366,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>退出(&amp;X)</source>
             <translation>E&amp;xit</translation>
-        </message>
-        <message>
-            <source>数据浏览器(&amp;B)</source>
-            <translation>Data &amp;Browser</translation>
-        </message>
-        <message>
-            <source>显示数据浏览器</source>
-            <translation>Show Data Browser</translation>
         </message>
         <message>
             <source>图像 / 曲线</source>
@@ -3650,10 +3691,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Select Shared ROIs…</translation>
         </message>
         <message>
-            <source>按共用方案的逐像素掩膜或矩形取固定像素。旧 TSV 的平移/扩展按表应用。共用 ROI 中的失效晶体保持排除；仅使用所选探测器。</source>
-            <translation>Use fixed pixels from the shared scheme's masks or rectangles. Shifts and expansions in legacy TSV files are applied. Invalid crystals stay excluded, and only the selected detector is used.</translation>
-        </message>
-        <message>
             <source>采集与尺度（沿用原成像归一化）</source>
             <translation>Acquisition and scaling (imaging normalization)</translation>
         </message>
@@ -3698,20 +3735,12 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>%1 loop frame count (scan points)</translation>
         </message>
         <message>
-            <source>手动顺序需与文件的扫描计划一致。各层帧数可单独指定，程序按文件扫描范围和逐帧坐标校验。</source>
-            <translation>Manual order must match the scan plan. Set the frame count for each loop separately. XRI checks these values against the scan range and frame coordinates.</translation>
-        </message>
-        <message>
             <source>扫描循环与各层帧数</source>
             <translation>Scan loops and frame counts</translation>
         </message>
         <message>
             <source>每批读取帧数（缓存）</source>
             <translation>Frames per read batch (cache)</translation>
-        </message>
-        <message>
-            <source>每个网格单元使用 Σ计数 / Σ(I0 × 曝光)。I0 必须为正，不取绝对值，也不应用谱学的异常点替换。</source>
-            <translation>Each grid cell uses Σ counts / Σ(I0 × exposure). I0 must be positive. No absolute value or spectroscopy outlier replacement is applied.</translation>
         </message>
         <message>
             <source>采集与物理尺度</source>
@@ -3728,10 +3757,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>标签修正（JSON）</source>
             <translation>Label overrides (JSON)</translation>
-        </message>
-        <message>
-            <source>例如排除 31,44，标签修正 {"35":"VU-A3"}。增益锚点使用 原编号_标签，例如 36_VU-C1。默认不猜测占位框或自动更换锚点。</source>
-            <translation>For example, exclude 31,44 and override labels with {"35":"VU-A3"}. Use original ID_label for the gain anchor, for example 36_VU-C1. Placeholder ROIs and alternate anchors are not inferred.</translation>
         </message>
         <message>
             <source>高级：ROI 排除与标签修正</source>
@@ -3753,11 +3778,17 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <source>选择磁盘上的其他文件…</source>
             <translation>Choose a different file…</translation>
         </message>
+        <message>
+            <source>I0 必须为正。</source>
+            <translation>I0 must be positive.</translation>
+        </message>
+        <message>
+            <source>手动顺序须与扫描计划一致。</source>
+            <translation>The manual order must match the scan plan.</translation>
+        </message>
     </context>
     <context>
         <name>RoiDetectionDialog</name>
-        <message><source>%1 · 选择探测器和帧范围后运行识别。</source><translation>%1 · Select the detector and frames, then run detection.</translation></message>
-        <message><source>请在数据浏览器中导入并选中含 LAMBDA 或 MINIPIX 数据的文件。</source><translation>Import and select a file containing LAMBDA or MINIPIX data in the data browser.</translation></message>
         <message>
             <source>自动识别光斑 ROI</source>
             <translation>Automatic Spot ROI Detection</translation>
@@ -3829,10 +3860,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>识别结果</source>
             <translation>Detection Results</translation>
-        </message>
-        <message>
-            <source>识别后显示编号和掩膜叠加图</source>
-            <translation>Spot IDs and mask overlays appear here after detection</translation>
         </message>
         <message>
             <source>编号</source>
@@ -4007,10 +4034,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Back to Detection Results</translation>
         </message>
         <message>
-            <source>先在右侧选择晶体，再点击左侧对应的光斑掩膜。滚轮缩放，拖动平移。</source>
-            <translation>Select a crystal on the right, then click its spot mask on the left. Scroll to zoom or drag to pan.</translation>
-        </message>
-        <message>
             <source>选择此处的光斑</source>
             <translation>Choose a Spot at This Pixel</translation>
         </message>
@@ -4045,10 +4068,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>设置后跳到下一个未设置晶体</source>
             <translation>Advance to the next unassigned crystal</translation>
-        </message>
-        <message>
-            <source>可从空白方案开始，也可载入已有方案继续编辑。</source>
-            <translation>Start with a blank scheme or load an existing scheme to continue editing.</translation>
         </message>
         <message>
             <source>保存ROI 方案…</source>
@@ -4111,10 +4130,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Could not read the scheme. %1</translation>
         </message>
         <message>
-            <source>已载入原方案。请选择晶体并点击光斑掩膜。</source>
-            <translation>Existing scheme loaded. Select a crystal and click its spot mask.</translation>
-        </message>
-        <message>
             <source>晶体 %1 和 %2 共享探测器像素。请调整匹配或标记其中一个失效。</source>
             <translation>Crystals %1 and %2 share detector pixels. Change an assignment or mark one crystal invalid.</translation>
         </message>
@@ -4138,6 +4153,18 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <source>已保存ROI 方案：%1（手动匹配 %2 个，待设置 %3 个）</source>
             <translation>Shared ROI scheme saved: %1 (%2 manually matched, %3 unassigned)</translation>
         </message>
+        <message>
+            <source>已载入原方案。</source>
+            <translation>Existing ROI scheme loaded.</translation>
+        </message>
+        <message>
+            <source>请选择含 LAMBDA 或 MINIPIX 数据的文件。</source>
+            <translation>Select a file with LAMBDA or MINIPIX data.</translation>
+        </message>
+        <message>
+            <source>选择晶体后，点击对应光斑。</source>
+            <translation>Select a crystal, then click its spot.</translation>
+        </message>
     </context>
     <context>
         <name>RoiDialog</name>
@@ -4156,10 +4183,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source> · 第一步：75 个分析晶体 ROI</source>
             <translation> · Step 1: ROIs for 75 Analyzer Crystals</translation>
-        </message>
-        <message>
-            <source>操作提示</source>
-            <translation>Instructions</translation>
         </message>
         <message>
             <source>全部帧叠加（原始计数）</source>
@@ -4186,20 +4209,12 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Show X/Y Profiles</translation>
         </message>
         <message>
-            <source>先选择晶体，再在对应探测器上拖动框选。坐标采用 [x1, x2)、[y1, y2)，索引从 0 开始。使用 Ctrl 多选、Shift 连选或 Ctrl+A 全选后，可批量标记失效。</source>
-            <translation>Select a crystal, then drag a box on its detector image. Coordinates are [x1, x2) and [y1, y2) with zero-based indices. Use Ctrl to select multiple crystals, Shift to select a range, or Ctrl+A to select all, then mark them invalid together.</translation>
-        </message>
-        <message>
             <source>LAMBDA · VB / HL / VU / HB · 60 个晶体</source>
             <translation>LAMBDA · VB / HL / VU / HB · 60 crystals</translation>
         </message>
         <message>
             <source>MINIPIX · VD · 15 个晶体</source>
             <translation>MINIPIX · VD · 15 crystals</translation>
-        </message>
-        <message>
-            <source>X / Y 像素剖面 · 基于当前叠加图或单帧的原始计数</source>
-            <translation>X / Y pixel profiles · Raw counts from the current sum or single frame</translation>
         </message>
         <message>
             <source>探测器</source>
@@ -4222,10 +4237,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Log scale for profiles</translation>
         </message>
         <message>
-            <source>拖动蓝色竖线调整 X、横线调整 Y，拖动交点或按住 Ctrl 拖动可同时定位。固定 Y 查看行剖面，固定 X 查看列剖面。</source>
-            <translation>Drag the blue vertical line to adjust X or the horizontal line to adjust Y. Drag their intersection or Ctrl-drag to move both. Hold Y fixed for a row profile or X fixed for a column profile.</translation>
-        </message>
-        <message>
             <source>晶体</source>
             <translation>Crystal</translation>
         </message>
@@ -4236,10 +4247,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>ROI [x1,x2) × [y1,y2)</source>
             <translation>ROI [x1,x2) × [y1,y2)</translation>
-        </message>
-        <message>
-            <source>Ctrl 多选 · Shift 连选 · Ctrl+A 全选；多选后点击“批量标记失效”。</source>
-            <translation>Ctrl selects multiple rows · Shift selects a range · Ctrl+A selects all. Use Mark Invalid to exclude the selection.</translation>
         </message>
         <message>
             <source>应用坐标 / 设为有效</source>
@@ -4286,18 +4293,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Sampled previews are unsuitable for precise ROI selection. Use the sum of all frames.</translation>
         </message>
         <message>
-            <source>图像已加载。拖动框选当前晶体；滚轮缩放，双击复位。ROI 更改自动保存为本地草稿。 </source>
-            <translation>Image loaded. Drag a box for the selected crystal. Scroll to zoom or double-click to reset. ROI edits are saved to the local draft. </translation>
-        </message>
-        <message>
-            <source>正在读取 %1：%2% · 按帧读取，关闭窗口可取消。</source>
-            <translation>Reading %1: %2% · Close the window to cancel the frame-by-frame read.</translation>
-        </message>
-        <message>
-            <source>正在按帧读取探测器图像，请稍候；关闭窗口可取消。</source>
-            <translation>Reading detector images frame by frame. Close the window to cancel.</translation>
-        </message>
-        <message>
             <source>共 75 个 · 有效 %1 · 失效 %2 · 未设置 %3</source>
             <translation>75 total · %1 valid · %2 invalid · %3 unassigned</translation>
         </message>
@@ -4308,10 +4303,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>请选择晶体</source>
             <translation>Select a crystal</translation>
-        </message>
-        <message>
-            <source>已选 %1 个晶体 · 可批量标记失效；框选和坐标编辑需单选。</source>
-            <translation>%1 crystals selected. You can mark them invalid together. Select one crystal to draw an ROI or edit coordinates.</translation>
         </message>
         <message>
             <source>当前：%1 · %2</source>
@@ -4341,16 +4332,34 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <source>ROI 方案过大。</source>
             <translation>The ROI scheme is too large.</translation>
         </message>
+        <message>
+            <source>X / Y 像素剖面</source>
+            <translation>X / Y pixel profiles</translation>
+        </message>
+        <message>
+            <source>已选 %1 个晶体</source>
+            <translation>%1 crystals selected</translation>
+        </message>
+        <message>
+            <source>拖动框选 ROI。</source>
+            <translation>Drag to select an ROI.</translation>
+        </message>
+        <message>
+            <source>正在读取 %1：%2%</source>
+            <translation>Reading %1: %2%</translation>
+        </message>
+        <message>
+            <source>正在读取探测器图像…</source>
+            <translation>Reading detector images…</translation>
+        </message>
     </context>
     <context>
         <name>ScientificPlot</name>
+        <message><source>复位</source><translation>Reset</translation></message>
+        <message><source>网格</source><translation>Grid</translation></message>
         <message>
             <source>滚轮缩放 · 双击复位</source>
             <translation>Scroll to zoom · Double-click to reset</translation>
-        </message>
-        <message>
-            <source>选择数值数据集以预览</source>
-            <translation>Select a numeric dataset to preview</translation>
         </message>
         <message>
             <source>拖动框选当前晶体 · 滚轮缩放 · 双击复位 · Esc 取消框选</source>
@@ -4371,6 +4380,10 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
     </context>
     <context>
         <name>Spectroscopy</name>
+        <message><source>不能重复叠加同一扫描文件。</source><translation>The same scan file cannot be combined twice.</translation></message>
+        <message><source>扫描的探测器尺寸与弹性标定不一致。</source><translation>Detector dimensions in the scan differ from the elastic calibration.</translation></message>
+        <message><source>请先提取扫描谱。</source><translation>Extract the scan spectra first.</translation></message>
+        <message><source>请至少勾选一个扫描。</source><translation>Check at least one scan.</translation></message>
         <message><source>I0 跌幅阈值须介于 0% 与 100% 之间。</source><translation>The I0 drop threshold must be between 0% and 100%.</translation></message>
         <message>
             <source>参考扫描与 ROI 探测器尺寸不一致。</source>
@@ -4591,6 +4604,30 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>SpectroscopyDialog</name>
+        <message><source>取消</source><translation>Cancel</translation></message>
+        <message><source>4 IXS 与 I0</source><translation>4 IXS and I0</translation></message>
+        <message><source>IXS 扫描</source><translation>IXS Scans</translation></message>
+        <message><source>从首个扫描读取</source><translation>Read from first scan</translation></message>
+        <message><source>其他 IXS</source><translation>Other IXS</translation></message>
+        <message><source>分组</source><translation>Group</translation></message>
+        <message><source>删除扫描分组</source><translation>Delete Scan Group</translation></message>
+        <message><source>声子</source><translation>Phonon</translation></message>
+        <message><source>已新建分组「%1」，请添加该组的扫描。</source><translation>Group “%1” created. Add scans to the group.</translation></message>
+        <message><source>已载入 %1 个扫描分组：%2。</source><translation>Loaded %1 scan groups from %2.</translation></message>
+        <message><source>当前扫描叠加图</source><translation>Current scan projection</translation></message>
+        <message><source>扫描 I0</source><translation>Scan I0</translation></message>
+        <message><source>扫描或归一化参数已变更，请重新提取。</source><translation>Scans or normalization settings have changed. Extract the spectra again.</translation></message>
+        <message><source>扫描类型</source><translation>Scan Type</translation></message>
+        <message><source>扫描能量 / keV</source><translation>Scan Energy / keV</translation></message>
+        <message><source>扫描谱除以 |I0|</source><translation>Divide scan spectra by |I0|</translation></message>
+        <message><source>提取 IXS</source><translation>Extract IXS</translation></message>
+        <message><source>新建扫描分组</source><translation>New Scan Group</translation></message>
+        <message><source>添加 IXS 扫描</source><translation>Add IXS Scans</translation></message>
+        <message><source>等离激元</source><translation>Plasmon</translation></message>
+        <message><source>请为当前分组添加并勾选扫描。</source><translation>Add and check scans for the current group.</translation></message>
+        <message><source>请先选择扫描分组。</source><translation>Select a scan group first.</translation></message>
+        <message><source>谱学方案中的扫描类型无效。</source><translation>The spectroscopy configuration contains an invalid scan type.</translation></message>
+        <message><source>重命名分组</source><translation>Rename Group</translation></message>
         <message><source>参数已修改。请先点击「%1」，计算成功后再进入下一步。</source><translation>Settings changed. Click “%1” and finish the calculation before continuing.</translation></message>
         <message><source>Compton 设置已修改。请先使用 Full Scan 或完成 Compton 峰拼接。</source><translation>Compton settings changed. Use Full Scan or finish splicing the Compton peak before continuing.</translation></message>
         <message><source>背景设置已修改。请先执行「批量扣除」或「使用原谱」。</source><translation>Background settings changed. Run “Batch subtraction” or “Use original spectra” before continuing.</translation></message>
@@ -4667,16 +4704,8 @@ Incomplete output directory: </translation>
             <translation>e.g. O:K or C:1</translation>
         </message>
         <message>
-            <source>新建分组时自动关联所选壳层。也可使用 HF 表中的编号，例如 C:1。</source>
-            <translation>The shell selected when creating a group is linked automatically. You can also use a column number from the HF table, e.g. C:1.</translation>
-        </message>
-        <message>
             <source>选择「%1」要扣除的 HF 壳层</source>
             <translation>Select HF Shells to Subtract for %1</translation>
-        </message>
-        <message>
-            <source>勾选当前分组要扣除的壳层。</source>
-            <translation>Select the shells to subtract for this group.</translation>
         </message>
         <message>
             <source>未在当前组分及 HF 表中找到：%1</source>
@@ -4811,7 +4840,6 @@ Incomplete output directory: </translation>
         <message><source>I0 · 已修复 %1 点 · %2</source><translation>I0 · %1 points repaired · %2</translation></message>
         <message><source>已完成确认，所有晶体均保留原 ROI。</source><translation>Review complete. All crystals retain their original ROIs.</translation></message>
         <message><source>%1 的组分掩膜无效。</source><translation>Invalid component mask for %1.</translation></message>
-        <message><source>选择弹性扫描并载入 ROI，点击下一步计算掩膜。</source><translation>Select the elastic scan, load the ROIs and click Next to calculate masks.</translation></message>
         <message><source>计算掩膜</source><translation>Calculate masks</translation></message>
         <message><source>重置掩膜</source><translation>Reset Masks</translation></message>
         <message><source>原始 ROI 区域</source><translation>Original ROI regions</translation></message>
@@ -4883,10 +4911,6 @@ Incomplete output directory: </translation>
         <message>
             <source>选择弹性扫描</source>
             <translation>Select Elastic Scan</translation>
-        </message>
-        <message>
-            <source>使用 ROI 菜单保存的方案或当前弹性文件的 ROI 草稿</source>
-            <translation>Use a scheme saved from the ROI menu or the draft for the current elastic file</translation>
         </message>
         <message>
             <source>载入 ROI…</source>
@@ -4977,10 +5001,6 @@ Incomplete output directory: </translation>
             <translation>Repair glitches and corresponding frames (neighbor ratio &lt; 0.7)</translation>
         </message>
         <message>
-            <source>auto 使用实测能量通道；请确认能量单位为 keV。能量轴须严格单调。</source>
-            <translation>Auto uses the measured energy channel. Confirm that energy is in keV and strictly monotonic.</translation>
-        </message>
-        <message>
             <source>高级</source>
             <translation>Advanced</translation>
         </message>
@@ -5069,10 +5089,6 @@ Incomplete output directory: </translation>
             <translation>Add Selected Scans</translation>
         </message>
         <message>
-            <source>Ctrl 多选，Shift 连选，Ctrl+A 全选。</source>
-            <translation>Ctrl-click to select multiple files, Shift-click to select a range, or Ctrl+A to select all.</translation>
-        </message>
-        <message>
             <source>移除选中</source>
             <translation>Remove Selected</translation>
         </message>
@@ -5119,10 +5135,6 @@ Incomplete output directory: </translation>
         <message>
             <source>保存调整后 ROI…</source>
             <translation>Save Adjusted ROIs…</translation>
-        </message>
-        <message>
-            <source>自动重定位启用时应用偏移与扩展。失效晶体始终跳过；原方案保持不变。</source>
-            <translation>Offsets and expansion apply when recentering is enabled. Invalid crystals are skipped. The original scheme is retained.</translation>
         </message>
         <message>
             <source>晶体</source>
@@ -5255,14 +5267,6 @@ Incomplete output directory: </translation>
         <message>
             <source>能量步长 / eV</source>
             <translation>Energy step / eV</translation>
-        </message>
-        <message>
-            <source>能量转移 = 实测能量 − 各晶体弹性峰中心。仅在合格曲线的共同范围内线性插值；扫描与晶体均求和。</source>
-            <translation>Energy transfer equals measured energy minus each crystal's elastic peak center. Linear interpolation is limited to the common range of accepted curves. Counts are summed across scans and crystals.</translation>
-        </message>
-        <message>
-            <source>勾选允许叠加的晶体（Ctrl / Shift 可多选）</source>
-            <translation>Check crystals to include (Ctrl / Shift for multiple selection)</translation>
         </message>
         <message>
             <source>纳入选中</source>
@@ -5472,17 +5476,13 @@ Incomplete output directory: </translation>
             <source>已保存谱学 HDF5、总谱、模组谱、单晶体谱、ROI、掩膜和完整参数：%1</source>
             <translation>Saved spectroscopy HDF5, total, module and per-crystal spectra, ROIs, masks, and all settings: %1</translation>
         </message>
+        <message>
+            <source>能量轴须严格单调。</source>
+            <translation>The energy axis must be strictly monotonic.</translation>
+        </message>
     </context>
     <context>
         <name>SpectrumPlot</name>
-        <message>
-            <source>完成计算后显示曲线</source>
-            <translation>Curves appear after processing</translation>
-        </message>
-        <message>
-            <source>所选晶体没有有效曲线，请查看下方状态或选择其他晶体</source>
-            <translation>The selected crystal has no valid curve. Check its status below or select another crystal.</translation>
-        </message>
         <message>
             <source>另有 %1 条曲线</source>
             <translation>%1 more curves</translation>
@@ -5498,6 +5498,10 @@ Incomplete output directory: </translation>
         <message>
             <source>次刻度</source>
             <translation>Minor Ticks</translation>
+        </message>
+        <message>
+            <source>所选晶体没有有效曲线</source>
+            <translation>No valid curve for the selected crystal</translation>
         </message>
     </context>
     <context>
@@ -5716,10 +5720,6 @@ Incomplete output directory: </translation>
         <message>
             <source>已保留 %1 条原谱。</source>
             <translation>Kept %1 original spectra.</translation>
-        </message>
-        <message>
-            <source>在第 1 步设置元素与化学比、HF 壳层表和当前分组的扣除壳层。</source>
-            <translation>Set the elements, stoichiometric ratios, HF shell table and shells to subtract for the current group in step 1.</translation>
         </message>
         <message>
             <source>上一条谱</source>
@@ -6066,14 +6066,6 @@ Incomplete output directory: </translation>
             <translation>Compton spectrum spliced.</translation>
         </message>
         <message>
-            <source>第 5 步原始谱作为近边谱。可选择原始扫描或已处理的逐晶体宽谱。</source>
-            <translation>Step 5 supplies the near-edge spectra. Choose a raw scan or a processed per-crystal wide-range spectrum.</translation>
-        </message>
-        <message>
-            <source>请先在第 5 步生成连续测量的逐晶体谱。</source>
-            <translation>Generate per-crystal spectra from the continuous scan in step 5 first.</translation>
-        </message>
-        <message>
             <source>宽谱 %1 至 %2 eV · %3 个点 · 最大间距 %4 eV · 最大采样点 %5 eV</source>
             <translation>Wide range %1 to %2 eV · %3 points · Largest step %4 eV · Highest sample at %5 eV</translation>
         </message>
@@ -6360,10 +6352,6 @@ Incomplete output directory: </translation>
             <translation>Savitzky–Golay smoothing</translation>
         </message>
         <message>
-            <source>叠加平滑曲线与未平滑结果谱进行比较。</source>
-            <translation>Overlay the smoothed curve on the unsmoothed result spectrum for comparison.</translation>
-        </message>
-        <message>
             <source>窗口点数（奇数）</source>
             <translation>Window size (odd)</translation>
         </message>
@@ -6631,6 +6619,10 @@ Incomplete output directory: </translation>
             <source>%1 个晶体 · %2 个有效能量点 · 最大采样点 %3 eV，强度 %4</source>
             <translation>%1 crystals · %2 valid energy points · Peak sampled at %3 eV with intensity %4</translation>
         </message>
+        <message>
+            <source>HF 壳层与组分在「数据与 ROI」中设置。</source>
+            <translation>Set HF shells and composition in Data and ROI.</translation>
+        </message>
     </context>
     <context>
         <name>SpectralMaskDialog</name>
@@ -6736,10 +6728,6 @@ Incomplete output directory: </translation>
             <translation>Apply to crystal</translation>
         </message>
         <message>
-            <source>请选择参考扫描，然后分解当前晶体或全部晶体。</source>
-            <translation>Choose a reference scan, then decompose the current crystal or all crystals.</translation>
-        </message>
-        <message>
             <source>正在读取像素谱并分解…</source>
             <translation>Reading and decomposing pixel spectra…</translation>
         </message>
@@ -6838,10 +6826,6 @@ Incomplete output directory: </translation>
             <translation>Select an accessible workspace folder.</translation>
         </message>
         <message>
-            <source>工作区路径不能包含中文，请选择其他文件夹。</source>
-            <translation>The workspace path cannot contain Chinese characters. Select another folder.</translation>
-        </message>
-        <message>
             <source>无法保存工作区设置。</source>
             <translation>Could not save workspace settings.</translation>
         </message>
@@ -6852,9 +6836,18 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>WorkflowUi</name>
-        <message><source>拖动调整参数栏宽度</source><translation>Drag to resize the parameter panel</translation></message>
         <message><source>收起参数面板</source><translation>Collapse parameters</translation></message>
         <message><source>展开参数面板</source><translation>Expand parameters</translation></message>
+    </context>
+    <context>
+        <name>UiTheme</name>
+        <message><source>警告 · %1</source><translation>Warning · %1</translation></message>
+        <message><source>报错 · %1</source><translation>Error · %1</translation></message>
+    </context>
+    <context>
+        <name>UiLanguage</name>
+        <message><source>警告</source><translation>Warning</translation></message>
+        <message><source>语言已切换，本次设置无法保存。</source><translation>The language changed, but the preference could not be saved.</translation></message>
     </context>
     <context>
         <name>Compute</name>

@@ -37,9 +37,6 @@ void WorkspacePaths::setRoot(const QString &path) {
     const auto folder = location.canonicalFilePath();
     if (!location.isDir() || folder.isEmpty())
         ImageUtil::fail(QCoreApplication::translate("WorkspacePaths", "请选择一个可用的工作文件夹。"));
-    static const QRegularExpression han(QStringLiteral("\\p{Han}"));
-    if (folder.contains(han))
-        ImageUtil::fail(QCoreApplication::translate("WorkspacePaths", "工作区路径不能包含中文，请选择其他文件夹。"));
     for (auto workflow : {Workflow::Roi, Workflow::Spectroscopy, Workflow::Imaging, Workflow::Ixs})
         for (auto kind : {Kind::Config, Kind::Result})
             ensureDirectory(subdirectory(folder, workflow, kind));
@@ -55,6 +52,15 @@ QString WorkspacePaths::directory(Workflow workflow, Kind kind) {
     return folder.isEmpty() ? QString{} : subdirectory(folder, workflow, kind);
 }
 
+QString WorkspacePaths::fileToken(QString text, qsizetype maxLength) {
+    static const QRegularExpression unsafeName(QStringLiteral("[^\\p{L}\\p{M}\\p{N}_-]+"));
+    static const QRegularExpression edgeUnderscores(QStringLiteral("^_+|_+$"));
+    text.replace(unsafeName, "_").truncate(maxLength);
+    if (!text.isEmpty() && text.back().isHighSurrogate())
+        text.chop(1);
+    return text.remove(edgeUnderscores);
+}
+
 QString WorkspacePaths::newPath(Workflow workflow, Kind kind, const QString &source, const QString &name) {
     const auto workspace = root();
     if (workspace.isEmpty())
@@ -63,9 +69,7 @@ QString WorkspacePaths::newPath(Workflow workflow, Kind kind, const QString &sou
         ImageUtil::fail(QCoreApplication::translate("WorkspacePaths", "工作文件夹不可用，请重新指定工作区。"));
     const auto folder = subdirectory(workspace, workflow, kind);
     ensureDirectory(folder);
-    static const QRegularExpression unsafeName(QStringLiteral("[^A-Za-z0-9_-]+"));
-    static const QRegularExpression edgeUnderscores(QStringLiteral("^_+|_+$"));
-    auto scan = QFileInfo(source.trimmed()).completeBaseName().replace(unsafeName, "_").left(52).remove(edgeUnderscores);
+    auto scan = fileToken(QFileInfo(source.trimmed()).completeBaseName(), 52);
     if (!scan.isEmpty())
         scan += '_';
     const QFileInfo file(name);

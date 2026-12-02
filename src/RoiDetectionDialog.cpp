@@ -167,7 +167,7 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     auto previewGroup = new QGroupBox(tr("探测器图像"));
     auto previewLayout = new QVBoxLayout(previewGroup);
     WorkflowUi::compact(previewLayout);
-    m_preview = new QLabel(tr("识别后显示编号和掩膜叠加图"));
+    m_preview = new QLabel;
     m_preview->setAlignment(Qt::AlignCenter);
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_preview->setMinimumWidth(320);
@@ -197,9 +197,9 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     m_message = new QLabel;
     m_message->setObjectName("SpotRoiStatus");
     m_message->setWordWrap(true);
-    m_run = WorkflowUi::button("play", tr("识别光斑"));
+    m_run = WorkflowUi::button("play", tr("识别光斑"), UiTheme::Tone::Ready);
     m_run->setObjectName("RunSpotRoiDetection");
-    m_cancel = WorkflowUi::button("square", tr("取消识别"));
+    m_cancel = WorkflowUi::button("square", tr("取消识别"), UiTheme::Tone::Stop);
     m_export = WorkflowUi::button("download", tr("导出掩膜与参数…"));
     m_export->setObjectName("ExportSpotRoiDetection");
     m_matchSaved = WorkflowUi::button("folder-open", tr("载入识别结果…"));
@@ -229,16 +229,17 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             setRunning(false);
-            m_message->setText(tr("无法启动 Python。请核对环境路径。%1").arg(m_process.errorString()));
+            UiTheme::setStatus(m_message, tr("无法启动 Python。请核对环境路径。%1").arg(m_process.errorString()),
+                               UiTheme::Tone::Error);
             syncBrowserSource();
         }
     });
     connect(&m_process, &QProcess::readyReadStandardOutput, this, [this] {
         const auto output = QString::fromUtf8(m_process.readAllStandardOutput()).trimmed();
         if (output.endsWith("Reading detector data"))
-            m_message->setText(tr("正在读取探测器数据…"));
+            UiTheme::setStatus(m_message, tr("正在读取探测器数据…"), UiTheme::Tone::Ready);
         else if (output.endsWith("Running Mask R-CNN"))
-            m_message->setText(tr("正在识别光斑掩膜…"));
+            UiTheme::setStatus(m_message, tr("正在识别光斑掩膜…"), UiTheme::Tone::Ready);
     });
     inspectSource();
 }
@@ -263,7 +264,7 @@ bool RoiDetectionDialog::syncBrowserSource() {
     m_source = m_browserSource;
     m_result.clear();
     m_overlay = {};
-    m_preview->setText(tr("识别后显示编号和掩膜叠加图"));
+    m_preview->clear();
     m_table->setRowCount(0);
     m_frame->setValue(0);
     inspectSource();
@@ -289,9 +290,8 @@ void RoiDetectionDialog::inspectSource() {
     m_detector->setCurrentIndex(std::max(0, m_detector->findText(last)));
     updateFrameRange();
     m_run->setEnabled(m_detector->count() > 0);
-    m_message->setText(m_detector->count()
-                           ? tr("%1 · 选择探测器和帧范围后运行识别。").arg(QFileInfo(m_source).fileName())
-                           : tr("请在数据浏览器中导入并选中含 LAMBDA 或 MINIPIX 数据的文件。"));
+    UiTheme::setStatus(m_message, m_detector->count() ? QFileInfo(m_source).fileName()
+                                     : tr("请选择含 LAMBDA 或 MINIPIX 数据的文件。"));
 }
 
 bool RoiDetectionDialog::eventFilter(QObject *watched, QEvent *event) {
@@ -325,16 +325,17 @@ void RoiDetectionDialog::run() {
         return;
     const auto python = m_python->text().trimmed(), weights = m_weights->text().trimmed();
     if (python.isEmpty() || !QFileInfo(weights).isFile()) {
-        m_message->setText(tr("请指定含 PyTorch 和 torchvision 的 Python 环境及已训练的 XRI 模型。"));
+        UiTheme::setStatus(m_message, tr("请指定含 PyTorch 和 torchvision 的 Python 环境及已训练的 XRI 模型。"),
+                           UiTheme::Tone::Warning);
         return;
     }
     if (!m_work.isValid()) {
-        m_message->setText(tr("无法建立识别工作目录。"));
+        UiTheme::setStatus(m_message, tr("无法建立识别工作目录。"), UiTheme::Tone::Error);
         return;
     }
     const auto script = m_work.filePath("roi_maskrcnn.py");
     if (!QFile::exists(script) && !QFile::copy(":/scripts/roi_maskrcnn.py", script)) {
-        m_message->setText(tr("无法载入 Mask R-CNN 推理脚本。"));
+        UiTheme::setStatus(m_message, tr("无法载入 Mask R-CNN 推理脚本。"), UiTheme::Tone::Error);
         return;
     }
     QSettings settings;
@@ -345,7 +346,7 @@ void RoiDetectionDialog::run() {
     m_table->setRowCount(0);
     m_preview->setText(tr("正在生成掩膜…"));
     m_cancelled = false;
-    m_message->setText(tr("正在启动 Mask R-CNN…"));
+    UiTheme::setStatus(m_message, tr("正在启动 Mask R-CNN…"), UiTheme::Tone::Ready);
     setRunning(true);
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert("PYTHONIOENCODING", "utf-8");
@@ -364,14 +365,14 @@ void RoiDetectionDialog::completed(int code, QProcess::ExitStatus status) {
         return;
     if (m_cancelled) {
         m_preview->setText(tr("识别已取消"));
-        m_message->setText(tr("识别已取消。"));
+        UiTheme::setStatus(m_message, tr("识别已取消。"), UiTheme::Tone::Stop);
         return;
     }
     if (code != 0 || status != QProcess::NormalExit) {
         const auto detail =
             QString::fromUtf8(m_process.readAllStandardError()).trimmed().section('\n', -1).left(350);
         m_preview->setText(tr("未生成掩膜"));
-        m_message->setText(tr("识别失败。%1").arg(detail));
+        UiTheme::setStatus(m_message, tr("识别失败。%1").arg(detail), UiTheme::Tone::Error);
         return;
     }
     QFile file(m_work.filePath("spots.json"));
@@ -379,7 +380,7 @@ void RoiDetectionDialog::completed(int code, QProcess::ExitStatus status) {
     const auto bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
     const auto object = QJsonDocument::fromJson(bytes).object();
     if (object.value("schema").toString() != "xri.roi.maskrcnn.result.v1" || preview.isNull()) {
-        m_message->setText(tr("无法读取识别结果。"));
+        UiTheme::setStatus(m_message, tr("无法读取识别结果。"), UiTheme::Tone::Error);
         return;
     }
     m_result = bytes;
@@ -407,10 +408,10 @@ void RoiDetectionDialog::completed(int code, QProcess::ExitStatus status) {
         }
     }
     const int frame = object.value("frame").toInt(-1);
-    m_message->setText(tr("%1 · %2 · 识别到 %3 个光斑")
-                           .arg(object.value("detector").toString(),
-                                frame < 0 ? tr("全部帧求和") : tr("第 %1 帧").arg(frame))
-                           .arg(spots.size()));
+    UiTheme::setStatus(m_message, tr("%1 · %2 · 识别到 %3 个光斑")
+                                     .arg(object.value("detector").toString(),
+                                          frame < 0 ? tr("全部帧求和") : tr("第 %1 帧").arg(frame))
+                                     .arg(spots.size()));
     m_export->setEnabled(true);
     m_matchCurrent->setEnabled(!spots.isEmpty());
 }
@@ -424,9 +425,9 @@ void RoiDetectionDialog::exportResult() {
         return;
     QSaveFile file(path);
     if (file.open(QIODevice::WriteOnly) && file.write(m_result) == m_result.size() && file.commit())
-        m_message->setText(tr("已保存掩膜与参数到 %1").arg(path));
+        UiTheme::setStatus(m_message, tr("已保存掩膜与参数到 %1").arg(path));
     else
-        m_message->setText(tr("保存失败。%1").arg(file.errorString()));
+        UiTheme::setStatus(m_message, tr("保存失败。%1").arg(file.errorString()), UiTheme::Tone::Error);
 }
 
 void RoiDetectionDialog::loadResultForMatching() {
@@ -437,7 +438,7 @@ void RoiDetectionDialog::loadResultForMatching() {
         return;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        m_message->setText(tr("无法读取识别结果。%1").arg(file.errorString()));
+        UiTheme::setStatus(m_message, tr("无法读取识别结果。%1").arg(file.errorString()), UiTheme::Tone::Error);
         return;
     }
     matchAndSave(file.readAll());
@@ -450,13 +451,13 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
     const auto spots = report["spots"].toArray();
     const int d = detector == "D_LAMBDA" ? 0 : detector == "D_MINIPIX" ? 1 : -1;
     if (report["schema"] != "xri.roi.maskrcnn.result.v1" || d < 0 || shape.size() != 2 || spots.isEmpty()) {
-        m_message->setText(tr("请选择含有效光斑的自动识别结果。"));
+        UiTheme::setStatus(m_message, tr("请选择含有效光斑的自动识别结果。"), UiTheme::Tone::Warning);
         return;
     }
     const auto source = report["source"].toString();
     const QSize size(shape[1].toInt(), shape[0].toInt());
     if (size.isEmpty() || size.width() > 4096 || size.height() > 4096) {
-        m_message->setText(tr("识别结果的探测器尺寸无效。"));
+        UiTheme::setStatus(m_message, tr("识别结果的探测器尺寸无效。"), UiTheme::Tone::Error);
         return;
     }
     QVector<QSize> sourceSizes(2, QSize(0, 0));
@@ -469,7 +470,7 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
         }
     }
     if (!sourceSizes[d].isEmpty() && sourceSizes[d] != size) {
-        m_message->setText(tr("识别结果的尺寸与原始扫描不一致。"));
+        UiTheme::setStatus(m_message, tr("识别结果的尺寸与原始扫描不一致。"), UiTheme::Tone::Error);
         return;
     }
     sourceSizes[d] = size;
@@ -485,7 +486,7 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
         const int id = spot["id"].toInt();
         if (mask.isEmpty() || id <= 0 || ids.contains(id) || center.size() != 2 || !center[0].isDouble() ||
             !center[1].isDouble()) {
-            m_message->setText(tr("识别结果中的光斑编号、质心或掩膜无效。"));
+            UiTheme::setStatus(m_message, tr("识别结果中的光斑编号、质心或掩膜无效。"), UiTheme::Tone::Error);
             return;
         }
         for (const auto &p : mask)
@@ -506,8 +507,6 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
     auto review = new QWidget;
     auto layout = new QVBoxLayout(review);
     WorkflowUi::compact(layout);
-    auto info = new QLabel(tr("先在右侧选择晶体，再点击左侧对应的光斑掩膜。滚轮缩放，拖动平移。"));
-    info->setWordWrap(true);
 
     auto split = new QSplitter(Qt::Horizontal);
     split->setChildrenCollapsible(false);
@@ -546,6 +545,7 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
     auto outline = scene->addRect({}, outlinePen);
     auto view = new MaskView(scene);
     view->setObjectName("SpotRoiMaskView");
+    view->setToolTip(tr("选择晶体后，点击对应光斑。"));
     auto previewGroup = new QGroupBox(detector);
     auto previewLayout = new QVBoxLayout(previewGroup);
     WorkflowUi::compact(previewLayout);
@@ -579,11 +579,11 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
     panelLayout->addLayout(rowButtons);
     controls->addWidget(reset);
     controls->addWidget(advance);
-    controls->addWidget(info, 1);
+    controls->addStretch(1);
     layout->addLayout(controls);
     layout->addWidget(split, 1);
     auto actions = new QHBoxLayout;
-    auto status = new QLabel(tr("可从空白方案开始，也可载入已有方案继续编辑。"));
+    auto status = new QLabel;
     status->setWordWrap(true);
     auto save = WorkflowUi::button("save", tr("保存ROI 方案…"));
     save->setObjectName("SaveMatchedSpotRois");
@@ -769,7 +769,7 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
                 matches.fill(-1);
                 candidates->hide();
                 refresh();
-                status->setText(tr("已载入原方案。请选择晶体并点击光斑掩膜。"));
+                status->setText(tr("已载入原方案。"));
             });
     connect(save, &QPushButton::clicked, review,
             [this, review, state, first, count, selectRow, status, source, finishReview] {
@@ -807,10 +807,10 @@ void RoiDetectionDialog::matchAndSave(const QByteArray &result) {
                     status->setText(tr("无法保存方案。%1").arg(destination.errorString()));
                     return;
                 }
-                m_message->setText(tr("已保存ROI 方案：%1（手动匹配 %2 个，待设置 %3 个）")
-                                       .arg(path)
-                                       .arg(count - state->matches.count(-1))
-                                       .arg(output.count(RoiState::Pending)));
+                UiTheme::setStatus(m_message, tr("已保存ROI 方案：%1（手动匹配 %2 个，待设置 %3 个）")
+                                                 .arg(path)
+                                                 .arg(count - state->matches.count(-1))
+                                                 .arg(output.count(RoiState::Pending)));
                 finishReview();
             });
     selectRow(0);

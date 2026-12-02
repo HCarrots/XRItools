@@ -209,7 +209,7 @@ void SpectralMaskDialog::showReview() {
     flip->setChecked(options.flip);
     flip->setEnabled(method->currentIndex() != 0);
     if (review == reviews.cend()) {
-        status->setText(tr("请选择参考扫描，然后分解当前晶体或全部晶体。"));
+        status->clear();
         return;
     }
     if (review->result.spectra.isEmpty()) {

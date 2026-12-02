@@ -1,16 +1,26 @@
 #include "BondFigures.h"
 #include "PlotStyle.h"
+#include "WorkflowUi.h"
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace {
 QColor blend(QColor a, QColor b, double t) {
     return QColor::fromRgbF(a.redF() * (1 - t) + b.redF() * t, a.greenF() * (1 - t) + b.greenF() * t,
                             a.blueF() * (1 - t) + b.blueF() * t);
+}
+
+QColor spectralColor(double fraction) {
+    static const std::array<QColor, 6> colors{QColor("#183397"), QColor("#1669c0"), QColor("#00b5ca"),
+                                              QColor("#65cc77"), QColor("#ffe443"), QColor("#ed391c")};
+    const double at = std::clamp(fraction, 0., 1.) * (colors.size() - 1);
+    const auto i = std::min(size_t(at), colors.size() - 2);
+    return blend(colors[i], colors[i + 1], at - i);
 }
 struct MeshProjection {
     QVector3D center;
@@ -73,25 +83,24 @@ void drawMeshFaces(QPainter &p, const std::array<QVector<SurfaceTriangle>, 2> &m
     }
 }
 
-struct SpectralLimits {
-    double lo, hi;
-    int peakRow;
-};
-SpectralLimits limits(const QVector<QVector<double>> &rows) {
+int nearestDepth(const QVector<double> &axis, double depth) {
+    const auto upper = std::lower_bound(axis.cbegin(), axis.cend(), depth);
+    if (upper == axis.cbegin())
+        return 0;
+    if (upper == axis.cend())
+        return int(axis.size() - 1);
+    return int(upper - axis.cbegin()) - (depth - *(upper - 1) <= *upper - depth ? 1 : 0);
+}
+
+std::pair<double, double> spectralLimits(const QVector<QVector<double>> &rows) {
     double lo = INFINITY, hi = -INFINITY;
-    double peak = -1.;
-    int peakRow = -1;
-    for (int j = 0; j < rows.size(); ++j)
-        for (double value : rows[j])
+    for (const auto &spectrum : rows)
+        for (double value : spectrum)
             if (std::isfinite(value)) {
                 lo = std::min(lo, value);
                 hi = std::max(hi, value);
-                if (std::abs(value) > peak) {
-                    peak = std::abs(value);
-                    peakRow = j;
-                }
             }
-    return {lo, hi > lo ? hi : lo + std::max(1e-10, std::abs(lo) * 1e-6), peakRow};
+    return {lo, hi > lo ? hi : lo + std::max(1e-10, std::abs(lo) * 1e-6)};
 }
 } // namespace
 
@@ -125,14 +134,18 @@ void BondFigures::setMontage(const QVector<QVector<double>> &axes, const QVector
 void BondFigures::setSpectralSection(SpectralStyle style, const QVector<double> &energy,
                                      const QVector<double> &x, const QVector<QVector<double>> &rows,
                                      const QString &energyLabel, const QString &intensityLabel,
-                                     const QString &sectionLabel) {
+                                     const QString &sectionLabel,
+                                     std::optional<std::pair<double, double>> depthRange) {
     m_kind = Kind::Spectral;
     m_spectralStyle = style;
+    m_spectralDepthRange = depthRange;
     m_axes = {energy, x};
     m_rows = rows;
+    std::tie(m_min, m_max) = spectralLimits(rows);
     m_label = energyLabel;
     m_caption = intensityLabel;
     m_sectionLabel = sectionLabel;
+    setAccessibleDescription(sectionLabel);
     setToolTip(tr("左键拖动旋转，滚轮缩放，双击复位"));
     update();
 }
@@ -141,17 +154,125 @@ void BondFigures::setMesh(const QVector<QVector<double>> &axes, const QVector<Su
                           const QVector<SurfaceTriangle> &second, const QString &caption,
                           const std::array<QColor, 2> &colors) {
     m_kind = Kind::Mesh;
-    m_depthProjector = {};
     m_axes = axes;
     m_mesh[0] = first;
     m_mesh[1] = second;
     m_meshColors = colors;
     m_caption = caption;
+    refreshMeshView();
+}
+
+QWidget *BondFigures::createMeshControls(const QString &prefix) {
+    auto *controls = new QWidget;
+    auto *form = new QFormLayout(controls);
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setSpacing(4);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+
+    m_meshDepthControls = new QWidget;
+    auto *layout = new QVBoxLayout(m_meshDepthControls);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+    auto *range = new QHBoxLayout;
+    range->setSpacing(4);
+    m_meshFrom = new QDoubleSpinBox;
+    m_meshTo = new QDoubleSpinBox;
+    m_meshFrom->setObjectName(prefix + "XFrom");
+    m_meshTo->setObjectName(prefix + "XTo");
+    m_meshFrom->setAccessibleName(tr("X 起点 / mm"));
+    m_meshTo->setAccessibleName(tr("X 终点 / mm"));
+    for (auto *boundary : {m_meshFrom, m_meshTo}) {
+        boundary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        boundary->setKeyboardTracking(false);
+        boundary->setToolTip(tr("起止值相同时，显示最接近该位置的一层。"));
+        connect(boundary, &QDoubleSpinBox::valueChanged, this, [this, boundary](double value) {
+            if (m_meshFrom->value() > m_meshTo->value()) {
+                auto *other = boundary == m_meshFrom ? m_meshTo : m_meshFrom;
+                const QSignalBlocker block(other);
+                other->setValue(value);
+            }
+            refreshMeshView();
+        });
+    }
+    range->addWidget(m_meshFrom, 1);
+    range->addWidget(new QLabel(QStringLiteral("–")));
+    range->addWidget(m_meshTo, 1);
+    layout->addLayout(range);
+    auto *reset = WorkflowUi::button("rotate-ccw", tr("全范围"));
+    reset->setObjectName(prefix + "FullX");
+    layout->addWidget(reset, 0, Qt::AlignRight);
+    connect(reset, &QPushButton::clicked, this, &BondFigures::resetMeshDepthRange);
+    form->addRow(tr("X 范围 / mm"), m_meshDepthControls);
+    m_meshDepthControls->setEnabled(m_meshDepths.size() >= 2);
+    if (m_meshDepths.size() >= 2)
+        resetMeshDepthRange();
+
+    auto *axes = new QCheckBox(tr("显示坐标系"));
+    axes->setObjectName(prefix + "ShowAxes");
+    axes->setChecked(m_meshAxesVisible);
+    form->addRow(axes);
+    connect(axes, &QCheckBox::toggled, this, [this](bool visible) {
+        m_meshAxesVisible = visible;
+        m_depthProjector = {};
+        m_xAxisOnScreen = {};
+        update();
+        emit meshAxesVisibleChanged(visible);
+    });
+    return controls;
+}
+
+void BondFigures::setMeshDepthAxis(const QVector<double> &axis) {
+    if (axis == m_meshDepths)
+        return;
+    m_meshDepths = axis;
+    if (m_meshDepthControls)
+        m_meshDepthControls->setEnabled(axis.size() >= 2);
+    resetMeshDepthRange();
+}
+
+void BondFigures::resetMeshDepthRange() {
+    if (m_meshFrom && m_meshDepths.size() >= 2)
+        WorkflowUi::resetDepthBounds(m_meshFrom, m_meshTo, m_meshDepths);
+    refreshMeshView();
+}
+
+void BondFigures::refreshMeshView() {
+    m_meshCrop.reset();
+    m_visibleMesh = m_mesh;
+    if (m_axes.size() == 3 && m_meshFrom && m_meshDepths.size() >= 2 && m_axes[0] == m_meshDepths) {
+        const auto &x = m_meshDepths;
+        double from = m_meshFrom->value() == m_meshFrom->minimum() ? x.first() : m_meshFrom->value();
+        double to = m_meshTo->value() == m_meshTo->maximum() ? x.last() : m_meshTo->value();
+        if (m_meshFrom->value() == m_meshTo->value()) {
+            const auto i = nearestDepth(x, from);
+            from = i > 0 ? x[i - 1] + .5 * (x[i] - x[i - 1]) : x.first();
+            to = i + 1 < x.size() ? x[i] + .5 * (x[i + 1] - x[i]) : x.last();
+        }
+        if (from > x.first() || to < x.last()) {
+            m_meshCrop = std::pair{from, to};
+            for (size_t layer = 0; layer < m_mesh.size(); ++layer)
+                m_visibleMesh[layer] = Isosurface::clipX(m_mesh[layer], float(from), float(to));
+        }
+    }
+    if (hasMesh()) {
+        const auto &start = m_visibleMesh[0].isEmpty() ? m_visibleMesh[1] : m_visibleMesh[0];
+        m_visibleMeshMin = m_visibleMeshMax = start.first()[0];
+        for (const auto &mesh : m_visibleMesh)
+            for (const auto &triangle : mesh)
+                for (const auto &vertex : triangle)
+                    for (int axis = 0; axis < 3; ++axis) {
+                        m_visibleMeshMin[axis] = std::min(m_visibleMeshMin[axis], vertex[axis]);
+                        m_visibleMeshMax[axis] = std::max(m_visibleMeshMax[axis], vertex[axis]);
+                    }
+    }
+    m_depthProjector = {};
+    m_xAxisOnScreen = {};
     update();
+    emit meshViewChanged();
 }
 
 bool BondFigures::hasMesh() const {
-    return m_kind == Kind::Mesh && (!m_mesh[0].isEmpty() || !m_mesh[1].isEmpty());
+    return m_kind == Kind::Mesh && (!m_visibleMesh[0].isEmpty() || !m_visibleMesh[1].isEmpty());
 }
 
 void BondFigures::setDepthProfile(const QVector<double> &profile, int index, double threshold) {
@@ -169,18 +290,11 @@ std::function<QImage(double)> BondFigures::rotationFrames(const QSize &size) con
     if (!hasMesh() || size.isEmpty())
         return {};
     const double yaw = m_yaw, pitch = m_pitch;
-    return [meshes = m_mesh, colors = m_meshColors, size, yaw, pitch,
+    return [meshes = m_visibleMesh, colors = m_meshColors, size, yaw, pitch,
+            lo = m_visibleMeshMin, hi = m_visibleMeshMax,
             scale = 1., center = QVector3D(), palette = QList<QRgb>()](double turn) mutable {
         if (palette.isEmpty()) {
             // Fit the bounding cylinder at the chosen elevation for the whole turn.
-            QVector3D lo = (meshes[0].isEmpty() ? meshes[1] : meshes[0]).first()[0], hi = lo;
-            for (const auto &mesh : meshes)
-                for (const auto &triangle : mesh)
-                    for (const auto &vertex : triangle)
-                        for (int axis = 0; axis < 3; ++axis) {
-                            lo[axis] = std::min(lo[axis], vertex[axis]);
-                            hi[axis] = std::max(hi[axis], vertex[axis]);
-                        }
             center = (lo + hi) / 2;
             const auto span = hi - lo;
             const double diameter = std::hypot(double(span.x()), double(span.y()));
@@ -216,7 +330,7 @@ void BondFigures::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.fillRect(rect(), Qt::white);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setFont(QFont("Arial", 9));
+    p.setFont(UiTheme::font(9));
     if (m_kind == Kind::Montage)
         drawMontage(p);
     else if (m_kind == Kind::Spectral)
@@ -282,14 +396,12 @@ void BondFigures::drawMontage(QPainter &p) {
 
 void BondFigures::drawSpectralSection(QPainter &p) {
     if (m_rows.isEmpty()) {
-        p.drawText(rect(), Qt::AlignCenter, tr("载入四维结果后显示三维谱图"));
+        p.drawText(rect(), Qt::AlignCenter, m_sectionLabel);
         return;
     }
     const auto &e = m_axes[0], &x = m_axes[1];
-    const auto spectrumLimits = limits(m_rows);
-    const double lo = spectrumLimits.lo, hi = spectrumLimits.hi;
-    const int peakRow = spectrumLimits.peakRow;
-    if (peakRow < 0) {
+    const double lo = m_min, hi = m_max;
+    if (!std::isfinite(lo)) {
         p.drawText(rect(), Qt::AlignCenter, tr("当前 Y/Z 位置没有可显示的谱点"));
         return;
     }
@@ -298,8 +410,10 @@ void BondFigures::drawSpectralSection(QPainter &p) {
     const double cp = std::cos(m_pitch), sp = std::sin(m_pitch);
     const double projectedW = std::abs(ca) * ew + std::abs(sa) * xw;
     const double projectedH = std::abs(sp) * (std::abs(sa) * ew + std::abs(ca) * xw) + std::abs(cp) * iw;
-    const double scale = m_zoom * std::min((width() - 182.) / projectedW, (height() - 140.) / projectedH);
-    const QPointF center(width() / 2., height() / 2.);
+    const bool showColorScale = width() >= 560;
+    const double colorMargin = showColorScale ? 56. : 0.;
+    const double scale = m_zoom * std::min((width() - 182. - colorMargin) / projectedW, (height() - 140.) / projectedH);
+    const QPointF center((width() - colorMargin) / 2., height() / 2.);
     struct Projected {
         QPointF screen;
         double depth;
@@ -314,10 +428,16 @@ void BondFigures::drawSpectralSection(QPainter &p) {
     };
     const double farE = sa < 0 ? 1. : 0., farX = ca < 0 ? 1. : 0.;
     const auto et = PlotStyle::ticks(e.first(), e.last(), 5);
-    const auto xt = PlotStyle::ticks(x.first(), x.last(), 5);
+    const auto [depthLo, depthHi] = m_spectralDepthRange.value_or(std::pair{x.first(), x.last()});
+    const bool singleDepth = depthLo == depthHi;
+    auto xt = PlotStyle::ticks(depthLo, depthHi, 5);
+    if (singleDepth)
+        xt.major.append(depthLo);
     const auto it = PlotStyle::ticks(lo, hi, 5);
     auto energyFraction = [&](double value) { return (value - e.first()) / (e.last() - e.first()); };
-    auto positionFraction = [&](double value) { return (value - x.first()) / (x.last() - x.first()); };
+    auto positionFraction = [&](double value) {
+        return singleDepth ? .5 : std::clamp((value - depthLo) / (depthHi - depthLo), 0., 1.);
+    };
     auto intensityFraction = [&](double value) { return (value - lo) / (hi - lo); };
     p.setPen(QPen(QColor("#d0d4da"), .8, Qt::DashLine));
     for (double value : et.major) {
@@ -336,7 +456,7 @@ void BondFigures::drawSpectralSection(QPainter &p) {
         p.drawLine(project(farE, 0, w).screen, project(farE, 1, w).screen);
     }
 
-    auto vertex = [&](int j, int i) {
+    auto vertex = [&](qsizetype j, qsizetype i) {
         return project(energyFraction(e[i]), positionFraction(x[j]), intensityFraction(m_rows[j][i]));
     };
     if (m_spectralStyle == SpectralStyle::Surface) {
@@ -360,7 +480,7 @@ void BondFigures::drawSpectralSection(QPainter &p) {
             }
         std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) { return a.depth < b.depth; });
         for (const auto &face : faces) {
-            const auto color = fieldColor(face.color, false);
+            const auto color = spectralColor(face.color);
             p.setBrush(color);
             p.setPen(QPen(color.darker(120), .42));
             p.drawPolygon(face.points.data(), int(face.points.size()));
@@ -370,49 +490,57 @@ void BondFigures::drawSpectralSection(QPainter &p) {
             for (int j = 0; j < x.size(); ++j)
                 for (int i = 0; i < e.size(); ++i)
                     if (std::isfinite(m_rows[j][i])) {
-                        p.setBrush(fieldColor(intensityFraction(m_rows[j][i]), false));
+                        p.setBrush(spectralColor(intensityFraction(m_rows[j][i])));
                         p.drawEllipse(vertex(j, i).screen, 2, 2);
                     }
         }
         p.setBrush(Qt::NoBrush);
     } else {
-        const int count = std::min(24, int(x.size()));
-        QVector<int> displayed;
-        for (int k = 0; k < count; ++k)
-            displayed.append(int(k * (x.size() - 1) / (count - 1)));
-        if (!displayed.contains(peakRow)) {
-            auto nearest =
-                std::min_element(displayed.begin() + 1, displayed.end() - 1, [peakRow](int a, int b) {
-                    return std::abs(a - peakRow) < std::abs(b - peakRow);
-                });
-            *nearest = peakRow;
-            std::sort(displayed.begin(), displayed.end());
-        }
-        if (farX > .5)
-            std::reverse(displayed.begin(), displayed.end());
-        for (int j : displayed) {
-            p.setPen(QPen(fieldColor(positionFraction(x[j]), false), 1.15));
-            QPainterPath line;
-            bool connected = false;
-            for (int i = 0; i < e.size(); ++i) {
-                if (!std::isfinite(m_rows[j][i])) {
-                    connected = false;
+        constexpr int bands = 48;
+        std::array<QVector<QLineF>, bands> lines;
+        for (qsizetype layer = 0; layer < x.size(); ++layer) {
+            const auto j = farX > .5 ? x.size() - 1 - layer : layer;
+            const auto &row = m_rows[j];
+            for (qsizetype i = 0; i < e.size(); ++i) {
+                if (!std::isfinite(row[i]))
                     continue;
+                if (i > 0 && std::isfinite(row[i - 1])) {
+                    const double first = intensityFraction(row[i - 1]), last = intensityFraction(row[i]);
+                    const QLineF segment(vertex(j, i - 1).screen, vertex(j, i).screen);
+                    if (std::abs(last - first) > .1 && segment.length() >= 1.) {
+                        QLinearGradient gradient(segment.p1(), segment.p2());
+                        gradient.setColorAt(0., spectralColor(first));
+                        gradient.setColorAt(1., spectralColor(last));
+                        for (int stop = 1; stop < 5; ++stop) {
+                            const double fraction = stop / 5.;
+                            const double offset = (fraction - first) / (last - first);
+                            if (offset > 0. && offset < 1.)
+                                gradient.setColorAt(offset, spectralColor(fraction));
+                        }
+                        p.setPen(QPen(QBrush(gradient), 1.15));
+                        p.drawLine(segment);
+                    } else {
+                        const double t = std::clamp((first + last) * .5, 0., 1.);
+                        const int band = int(std::lround(t * (bands - 1)));
+                        lines[band].append(segment);
+                    }
+                } else if (i + 1 == e.size() || !std::isfinite(row[i + 1])) {
+                    p.setPen(QPen(spectralColor(intensityFraction(row[i])), 1.3));
+                    p.drawPoint(vertex(j, i).screen);
                 }
-                const auto point = vertex(j, i).screen;
-                if (!connected && (i + 1 == e.size() || !std::isfinite(m_rows[j][i + 1])))
-                    p.drawPoint(point);
-                if (connected)
-                    line.lineTo(point);
-                else
-                    line.moveTo(point);
-                connected = true;
             }
-            p.drawPath(line);
+            for (int band = 0; band < bands; ++band) {
+                if (lines[band].isEmpty())
+                    continue;
+                p.setPen(QPen(spectralColor(double(band) / (bands - 1)), 1.15));
+                p.drawLines(lines[band]);
+                lines[band].clear();
+            }
         }
     }
 
-    auto axis = [&](QPointF start, QPointF end, const PlotStyle::Ticks &ticks, auto fraction) {
+    auto axis = [&](QPointF start, QPointF end, const PlotStyle::Ticks &ticks, auto fraction,
+                    bool exact = false) {
         p.setPen(QColor("#333940"));
         p.drawLine(start, end);
         QPointF normal = (start + end) / 2 - center;
@@ -423,7 +551,7 @@ void BondFigures::drawSpectralSection(QPainter &p) {
             const auto at = start + fraction(value) * (end - start);
             p.drawLine(at, at + 4 * normal);
             if (QLineF(start, end).length() >= 82) {
-                const auto text = PlotStyle::label(value, ticks);
+                const auto text = exact ? QString::number(value, 'g', 10) : PlotStyle::label(value, ticks);
                 const double offset = 11 + 22 * std::abs(normal.x());
                 const auto label = at + offset * normal;
                 p.drawText(QRectF(label.x() - 38, label.y() - 8, 76, 16), Qt::AlignCenter, text);
@@ -431,38 +559,62 @@ void BondFigures::drawSpectralSection(QPainter &p) {
         }
     };
     axis(project(0, 1 - farX, 0).screen, project(1, 1 - farX, 0).screen, et, energyFraction);
-    axis(project(1 - farE, 0, 0).screen, project(1 - farE, 1, 0).screen, xt, positionFraction);
+    axis(project(1 - farE, 0, 0).screen, project(1 - farE, 1, 0).screen, xt, positionFraction, singleDepth);
     const auto left = project(farE, 1 - farX, 0).screen.x() < project(1 - farE, farX, 0).screen.x();
     const double vertE = left ? farE : 1 - farE, vertX = left ? 1 - farX : farX;
     axis(project(vertE, vertX, 0).screen, project(vertE, vertX, 1).screen, it, intensityFraction);
 
+    if (showColorScale) {
+        const QRectF bar(width() - 72., (height() - 128.) / 2., 10., 128.);
+        QLinearGradient gradient(bar.bottomLeft(), bar.topLeft());
+        for (int i = 0; i <= 5; ++i)
+            gradient.setColorAt(i / 5., spectralColor(i / 5.));
+        p.fillRect(bar, gradient);
+        p.setPen(QColor("#333940"));
+        p.drawRect(bar);
+        for (double value : {lo, (lo + hi) / 2., hi}) {
+            const double y = bar.bottom() - intensityFraction(value) * bar.height();
+            p.drawLine(QPointF(bar.right(), y), QPointF(bar.right() + 4., y));
+            p.drawText(QRectF(bar.right() + 6., y - 9., 53., 18.), Qt::AlignVCenter,
+                       QString::number(value, 'g', 4));
+        }
+    }
     p.setPen(Qt::black);
     p.drawText(QRectF(8, 8, width() - 16, 24), Qt::AlignCenter, m_sectionLabel);
     p.drawText(QRectF(8, height() - 45, width() - 16, 21), Qt::AlignCenter,
                tr("%1 · %2 · %3").arg(m_label, m_depthAxisLabel, m_caption));
-    p.setPen(QColor("#68717a"));
-    p.drawText(QRectF(8, height() - 23, width() - 16, 18), Qt::AlignCenter,
-               tr("左键拖动旋转 · 滚轮缩放 · 双击复位"));
 }
 
 void BondFigures::drawMesh(QPainter &p) {
-    if (m_axes.size() != 3) {
-        p.drawText(rect(), Qt::AlignCenter, m_caption);
+    const bool emptyCrop = m_meshCrop && (!m_mesh[0].isEmpty() || !m_mesh[1].isEmpty()) && !hasMesh();
+    const auto caption = emptyCrop ? tr("所选 X 范围内没有等值面。") : m_caption;
+    if (m_axes.size() != 3 || (!m_meshAxesVisible && !hasMesh())) {
+        p.drawText(rect(), Qt::AlignCenter, caption);
         return;
     }
     const auto &x = m_axes[0], &y = m_axes[1], &z = m_axes[2];
-    const QVector3D lo(x.first(), y.first(), z.first()), hi(x.last(), y.last(), z.last()),
-        center = (lo + hi) / 2;
+    const auto [from, to] = m_meshCrop.value_or(std::pair{x.first(), x.last()});
+    const auto lo = m_meshAxesVisible ? QVector3D(from, y.first(), z.first()) : m_visibleMeshMin;
+    const auto hi = m_meshAxesVisible ? QVector3D(to, y.last(), z.last()) : m_visibleMeshMax;
+    const auto center = (lo + hi) / 2;
     const double ca = std::cos(m_yaw), sa = std::sin(m_yaw);
     const double cp = std::cos(m_pitch), sp = std::sin(m_pitch);
     const auto span = hi - lo;
     const double projectedW = std::abs(ca) * span.x() + std::abs(sa) * span.y();
     const double projectedH =
         std::abs(sp) * (std::abs(sa) * span.x() + std::abs(ca) * span.y()) + std::abs(cp) * span.z();
-    const bool inspect = m_depthProfile.size() == x.size() && m_depthIndex >= 0 && m_depthIndex < x.size();
+    const bool inspect = m_meshAxesVisible && m_depthProfile.size() == x.size() &&
+                         m_depthIndex >= 0 && m_depthIndex < x.size();
     const double modelHeight = height() - (inspect ? 94 : 0);
-    const double scale = m_zoom * std::min((width() - 160.) / projectedW, (modelHeight - 110.) / projectedH);
+    const double w = width() - (m_meshAxesVisible ? 160. : 44.);
+    const double h = modelHeight - (m_meshAxesVisible ? 110. : 44.);
+    const double fit = std::max(projectedW / w, projectedH / h);
+    const double scale = fit > 0. ? m_zoom / fit : m_zoom;
     const MeshProjection view{center, QPointF(width() * .5, modelHeight * .49), scale, m_yaw, m_pitch};
+    if (!m_meshAxesVisible) {
+        drawMeshFaces(p, m_visibleMesh, m_meshColors, view);
+        return;
+    }
     const auto project = view.projector();
     std::array<QVector3D, 8> box;
     for (int i = 0; i < 8; ++i)
@@ -473,7 +625,7 @@ void BondFigures::drawMesh(QPainter &p) {
         for (int bit : {1, 2, 4})
             if (!(i & bit))
                 p.drawLine(box[i].toPointF(), box[i | bit].toPointF());
-    drawMeshFaces(p, m_mesh, m_meshColors, view, x, m_depthProfile, inspect ? m_lowThreshold : 0.);
+    drawMeshFaces(p, m_visibleMesh, m_meshColors, view, x, m_depthProfile, inspect ? m_lowThreshold : 0.);
     p.setRenderHint(QPainter::Antialiasing);
     if (inspect) {
         auto plane = [&](double depth) {
@@ -494,8 +646,12 @@ void BondFigures::drawMesh(QPainter &p) {
             const int first = i++;
             while (i < x.size() && m_depthProfile[i] < m_lowThreshold)
                 ++i;
-            const auto a = plane(first ? (x[first - 1] + x[first]) * .5 : x.first());
-            const auto b = plane(i < x.size() ? (x[i - 1] + x[i]) * .5 : x.last());
+            const double low = std::max(from, first ? (x[first - 1] + x[first]) * .5 : x.first());
+            const double high = std::min(to, i < x.size() ? (x[i - 1] + x[i]) * .5 : x.last());
+            if (low >= high)
+                continue;
+            const auto a = plane(low);
+            const auto b = plane(high);
             p.drawPolygon(a);
             p.drawPolygon(b);
             for (int k = 0; k < 4; ++k) {
@@ -505,26 +661,27 @@ void BondFigures::drawMesh(QPainter &p) {
         }
         p.setPen(QPen(QColor("#176e85"), 1));
         p.setBrush(QColor(40, 157, 177, 27));
-        p.drawPolygon(plane(x[m_depthIndex]));
+        if (x[m_depthIndex] >= from && x[m_depthIndex] <= to)
+            p.drawPolygon(plane(x[m_depthIndex]));
         m_xAxisOnScreen = QLineF(box[0].toPointF(), box[1].toPointF());
         m_depthProjector = project;
     }
     p.setPen(Qt::black);
-    const QVector<QVector<double>> axes{x, y, z};
+    const std::array bounds{std::pair{from, to}, std::pair{y.first(), y.last()}, std::pair{z.first(), z.last()}};
     for (int i = 0; i < 3; ++i) {
         const auto start = box[0].toPointF(), end = box[std::size_t(1) << i].toPointF();
         p.drawLine(start, end);
-        const auto &axis = axes[i];
-        auto ticks = PlotStyle::ticks(axis.first(), axis.last(), 5);
+        const auto [lower, upper] = bounds[i];
+        auto ticks = PlotStyle::ticks(lower, upper, 5);
         for (double v : ticks.major) {
-            auto point = start + (end - start) * ((v - axis.first()) / (axis.last() - axis.first()));
+            auto point = start + (end - start) * ((v - lower) / (upper - lower));
             p.drawLine(point, point + QPointF(0, 4));
             if (QLineF(start, end).length() > 95)
                 p.drawText(point + QPointF(3, 13), PlotStyle::label(v, ticks));
         }
         p.drawText(end + QPointF(5, -7), i == 0 ? m_depthAxisLabel : QStringLiteral("%1 / mm").arg(QStringLiteral("YZ").at(i - 1)));
     }
-    p.drawText(QRectF(8, modelHeight - 30, width() - 16, 24), Qt::AlignCenter, m_caption);
+    p.drawText(QRectF(8, modelHeight - 30, width() - 16, 24), Qt::AlignCenter, caption);
     if (!inspect)
         return;
     const auto area = depthPlotRect();
@@ -567,22 +724,26 @@ void BondFigures::mousePressEvent(QMouseEvent *event) {
         QWidget::mousePressEvent(event);
         return;
     }
-    if (m_kind == Kind::Mesh && m_axes.size() == 3 && m_depthIndex >= 0 &&
+    if (m_kind == Kind::Mesh && m_meshAxesVisible && m_axes.size() == 3 && m_depthIndex >= 0 &&
         m_depthProfile.size() == m_axes[0].size()) {
         const auto pos = event->position();
         const auto graph = depthPlotRect();
-        double t = -1.;
-        if (graph.adjusted(-3, -3, 3, 3).contains(pos))
-            t = std::clamp((pos.x() - graph.left()) / graph.width(), 0., 1.);
-        else if (m_xAxisOnScreen.length() > 12) {
+        const auto &x = m_axes[0];
+        double selected = NAN;
+        if (graph.adjusted(-3, -3, 3, 3).contains(pos)) {
+            const double t = std::clamp((pos.x() - graph.left()) / graph.width(), 0., 1.);
+            selected = x.first() + t * (x.last() - x.first());
+        } else if (m_xAxisOnScreen.length() > 12) {
             const QPointF d = m_xAxisOnScreen.p2() - m_xAxisOnScreen.p1();
             const double fraction =
                 QPointF::dotProduct(pos - m_xAxisOnScreen.p1(), d) / QPointF::dotProduct(d, d);
-            if (fraction >= 0 && fraction <= 1 && QLineF(pos, m_xAxisOnScreen.pointAt(fraction)).length() < 6)
-                t = fraction;
+            if (fraction >= 0 && fraction <= 1 && QLineF(pos, m_xAxisOnScreen.pointAt(fraction)).length() < 6) {
+                const auto [from, to] = m_meshCrop.value_or(std::pair{x.first(), x.last()});
+                selected = from + fraction * (to - from);
+            }
         }
-        if (t >= 0) {
-            emit depthSelected(qRound(t * (m_axes[0].size() - 1)));
+        if (std::isfinite(selected)) {
+            emit depthSelected(nearestDepth(x, selected));
             event->accept();
             return;
         }
@@ -614,7 +775,7 @@ void BondFigures::mouseReleaseEvent(QMouseEvent *event) {
         // A screen point may hit several faces. Take the frontmost hit and interpolate its physical X.
         auto cross = [](QPointF a, QPointF b) { return a.x() * b.y() - a.y() * b.x(); };
         double front = -INFINITY, selectedX = 0.;
-        for (const auto &mesh : m_mesh)
+        for (const auto &mesh : m_visibleMesh)
             for (const auto &face : mesh) {
                 const auto a = m_depthProjector(face[0]), b = m_depthProjector(face[1]),
                            c = m_depthProjector(face[2]);
@@ -633,9 +794,7 @@ void BondFigures::mouseReleaseEvent(QMouseEvent *event) {
             }
         if (std::isfinite(front)) {
             const auto &x = m_axes[0];
-            emit depthSelected(
-                std::clamp(qRound((selectedX - x.first()) / (x.last() - x.first()) * (x.size() - 1)), 0,
-                           int(x.size() - 1)));
+            emit depthSelected(nearestDepth(x, selectedX));
         }
     }
     if (event->button() == Qt::LeftButton)

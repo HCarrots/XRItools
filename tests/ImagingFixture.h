@@ -80,6 +80,9 @@ inline QJsonObject create(const QString &directory, bool missing = false, bool r
                                         : (channel % 2 ? (spectral ? 6 : 2) : 1)) *
                         (spatial ? 1 + position : 1);
         }
+        const double vu = 90., hl = 81.;
+        f.write("entry/instrument/BL_ID33_XRS_m_VU_RBV", {}, &vu, false);
+        f.write("entry/gui/md/BL_ID33_XRS_m_HL.RBV", {}, &hl, false);
         write(f, "entry/instrument/M_Stage_Y_setpoint", y);
         write(f, "entry/instrument/M_Stage_Z_setpoint", z);
         write(f, "entry/instrument/M_DCM_B5Energy_setpoint", e);

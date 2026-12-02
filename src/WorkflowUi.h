@@ -1,20 +1,38 @@
 #pragma once
+#include "UiTheme.h"
 #include <QtWidgets>
+#include <algorithm>
+#include <cmath>
 
 namespace WorkflowUi {
 inline QIcon icon(const QString &name) {
     return QIcon(QStringLiteral(":/assets/lucide/") + name + QStringLiteral(".svg"));
 }
 
-inline QPushButton *button(const QString &iconName, const QString &label) {
-    auto action = new QPushButton(icon(iconName), label);
+inline QPushButton *button(const QString &iconName, const QString &label, UiTheme::Tone tone = UiTheme::Tone::Neutral) {
+    auto action = new QPushButton(icon(iconName), label.simplified());
     action->setIconSize(QSize(16, 16));
+    UiTheme::setTone(action, tone);
     return action;
 }
 
 inline void compact(QLayout *layout) {
     layout->setContentsMargins(6, 4, 6, 4);
     layout->setSpacing(4);
+}
+
+inline void resetDepthBounds(QDoubleSpinBox *from, QDoubleSpinBox *to, const QVector<double> &axis) {
+    double spacing = axis[1] - axis[0];
+    for (qsizetype i = 2; i < axis.size(); ++i)
+        spacing = std::min(spacing, axis[i] - axis[i - 1]);
+    const int decimals = std::clamp(2 - int(std::floor(std::log10(spacing))), 6, 323);
+    for (auto *boundary : {from, to}) {
+        const QSignalBlocker block(boundary);
+        boundary->setDecimals(decimals);
+        boundary->setRange(axis.first(), axis.last());
+        boundary->setSingleStep(spacing);
+        boundary->setValue(boundary == from ? axis.first() : axis.last());
+    }
 }
 
 inline QScrollArea *scrollBody(QWidget *body) {
@@ -113,7 +131,6 @@ inline QSplitter *analysisSplit(const QString &name, QWidget *controls, QWidget 
     layout->addWidget(toggle, 0, Qt::AlignTop);
     layout->addWidget(preview, 1);
     splitter->addWidget(content);
-    splitter->handle(1)->setToolTip(QCoreApplication::translate("WorkflowUi", "拖动调整参数栏宽度"));
     splitter->setStyleSheet(QStringLiteral(
         "QSplitter#%1::handle { background: palette(midlight); }"
         "QSplitter#%1::handle:hover { background: palette(mid); }").arg(name));
@@ -124,7 +141,7 @@ inline QSplitter *analysisSplit(const QString &name, QWidget *controls, QWidget 
 
 inline QToolButton *disclosureButton(const QString &title, QWidget *body, bool expanded = false) {
     auto toggle = new QToolButton;
-    toggle->setText(title);
+    toggle->setText(title.simplified());
     toggle->setAutoRaise(true);
     toggle->setCheckable(true);
     toggle->setChecked(expanded);

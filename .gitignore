@@ -4,6 +4,7 @@
 /dist/
 /.vs/
 /Data/
+/workspace/
 *.user
 *.nxs
 *.h5

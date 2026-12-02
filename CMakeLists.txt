@@ -36,7 +36,9 @@ foreach(preset_file IN LISTS XRI_FOIL_PRESET_FILES)
 endforeach()
 add_library(xri_imaging STATIC src/Imaging.h src/ImagingIO.h src/ImagingIO.cpp src/BondVolume.cpp src/BondVolume.h
     src/BondDirect.cpp src/BondDirect.h src/BondDirectIO.cpp
-    src/Absorption.h src/Absorption.cpp
+    src/Absorption.h src/Absorption.cpp src/AnalyzerGeometry.h src/AnalyzerGeometry.cpp
+    src/SpectralMask.cpp src/SpectralMask.h src/Spectroscopy.cpp src/Spectroscopy.h
+    src/SpectrumProcessing.cpp src/SpectrumProcessing.h
     src/ImagingConfig.cpp src/ImagingPsf.cpp src/ImagingSolver.cpp src/ImagingFit.cpp src/ImagingStability.cpp src/Imaging.cpp src/Isosurface.cpp src/Isosurface.h)
 target_include_directories(xri_imaging PUBLIC src third_party/eigen3 ${HDF5_INCLUDE_DIRS})
 target_compile_definitions(xri_imaging PUBLIC EIGEN_MPL2_ONLY)
@@ -51,6 +53,14 @@ qt_add_executable(XRI WIN32 src/main.cpp src/HdfFile.cpp src/HdfFile.h
     src/ScientificPlot.cpp src/ScientificPlot.h src/MainWindow.cpp src/MainWindow.h
     src/CrystalRoi.cpp src/CrystalRoi.h src/RoiDialog.cpp src/RoiDialog.h)
 target_compile_definitions(XRI PRIVATE XRI_VERSION="${PROJECT_VERSION}")
+set(XRI_THEME_SOURCES src/UiTheme.cpp src/UiTheme.h src/UiLanguage.cpp src/UiLanguage.h)
+set(XRI_THEME_FONTS
+    assets/fonts/NotoSans-Regular.ttf assets/fonts/NotoSans-Bold.ttf
+    assets/fonts/SourceHanSansCN-Regular.otf assets/fonts/SourceHanSansCN-Bold.otf)
+set(XRI_FONT_LICENSES assets/fonts/NotoSans-OFL.txt assets/fonts/SourceHanSans-OFL.txt)
+target_sources(XRI PRIVATE ${XRI_THEME_SOURCES})
+qt_add_resources(XRI "theme_fonts" BIG_RESOURCES PREFIX "/" FILES ${XRI_THEME_FONTS})
+qt_add_resources(XRI "theme_stylesheet" PREFIX "/" FILES assets/xri-theme.qss)
 set(XRI_LUCIDE_ICONS
     assets/lucide/chart-line.svg assets/lucide/check.svg assets/lucide/chevron-down.svg
     assets/lucide/chevron-left.svg assets/lucide/chevron-right.svg assets/lucide/crosshair.svg
@@ -59,11 +69,15 @@ set(XRI_LUCIDE_ICONS
     assets/lucide/plus.svg assets/lucide/rotate-ccw.svg assets/lucide/save.svg assets/lucide/scan.svg
     assets/lucide/sliders-horizontal.svg assets/lucide/square.svg)
 qt_add_resources(XRI "app_icons" PREFIX "/" FILES assets/xri.png ${XRI_LUCIDE_ICONS})
-set(XRI_TRANSLATION_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/translations/xri_en.ts")
-set(XRI_TRANSLATIONS "${CMAKE_CURRENT_BINARY_DIR}/xri_en.qm")
-add_custom_command(OUTPUT "${XRI_TRANSLATIONS}"
-    COMMAND "${XRI_LRELEASE}" "${XRI_TRANSLATION_SOURCE}" -qm "${XRI_TRANSLATIONS}"
-    DEPENDS "${XRI_TRANSLATION_SOURCE}" VERBATIM)
+set(XRI_TRANSLATIONS)
+foreach(catalog xri_en xri_qt_zh_CN)
+    set(translation_source "${CMAKE_CURRENT_SOURCE_DIR}/translations/${catalog}.ts")
+    set(translation_binary "${CMAKE_CURRENT_BINARY_DIR}/${catalog}.qm")
+    add_custom_command(OUTPUT "${translation_binary}"
+        COMMAND "${XRI_LRELEASE}" "${translation_source}" -qm "${translation_binary}"
+        DEPENDS "${translation_source}" VERBATIM)
+    list(APPEND XRI_TRANSLATIONS "${translation_binary}")
+endforeach()
 qt_add_resources(XRI "ui_translations" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}"
     FILES ${XRI_TRANSLATIONS})
 set(WORKSPACE_PATH_SOURCES src/WorkspacePaths.cpp src/WorkspacePaths.h)
@@ -76,8 +90,7 @@ if(WIN32)
     target_include_directories(XRI PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${CMAKE_CURRENT_SOURCE_DIR}/assets>")
     set_property(SOURCE assets/xri.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/xri.ico")
 endif()
-set(SPECTRUM_CORE_SOURCES src/SpectralMask.cpp src/SpectralMask.h src/Spectroscopy.cpp src/Spectroscopy.h
-    src/SpectrumProcessing.cpp src/SpectrumProcessing.h src/ComptonProcessing.cpp src/ComptonProcessing.h)
+set(SPECTRUM_CORE_SOURCES src/ComptonProcessing.cpp src/ComptonProcessing.h)
 set(SPECTROSCOPY_SOURCES ${SPECTRUM_CORE_SOURCES} src/SpectralMaskDialog.cpp src/SpectralMaskDialog.h
     src/SpectrumPlot.cpp src/SpectrumPlot.h src/SpectroscopyDialog.cpp src/SpectroscopyDialog.h
     src/SpectrumProcessingPage.cpp src/SpectrumProcessingPage.h)
@@ -119,6 +132,9 @@ if(BUILD_TESTING)
         src/ScientificPlot.cpp src/ScientificPlot.h src/HdfFile.cpp src/HdfFile.h
         src/CrystalRoi.cpp src/CrystalRoi.h src/RoiDialog.cpp src/RoiDialog.h)
     qt_add_resources(xri_gui_tests "lucide_icons" PREFIX "/" FILES ${XRI_LUCIDE_ICONS})
+    target_sources(xri_gui_tests PRIVATE ${XRI_THEME_SOURCES})
+    qt_add_resources(xri_gui_tests "test_theme_fonts" BIG_RESOURCES PREFIX "/" FILES ${XRI_THEME_FONTS})
+    qt_add_resources(xri_gui_tests "theme_stylesheet" PREFIX "/" FILES assets/xri-theme.qss)
     qt_add_resources(xri_gui_tests "ui_translations" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}"
         FILES ${XRI_TRANSLATIONS})
     qt_add_resources(xri_gui_tests "dabax_profiles" PREFIX "/dabax" BASE "${XRI_DABAX_DIR}"
@@ -172,6 +188,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/docs)
     install(FILES assets/lucide/LICENSE assets/lucide/LICENSE.feather
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/lucide)
+    install(FILES ${XRI_FONT_LICENSES} DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/fonts)
     install(FILES "${XRI_DABAX_DIR}/LICENSE" "${XRI_DABAX_DIR}/xraylib-LICENSE"
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/dabax)
     set(XRI_ROI_MODEL "" CACHE FILEPATH "Optional trained Mask R-CNN weights for automatic ROI detection")
@@ -202,5 +219,6 @@ else()
     install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md DESTINATION docs)
     install(FILES ${XRI_FOIL_PRESET_FILES} DESTINATION calibration)
     install(FILES assets/lucide/LICENSE assets/lucide/LICENSE.feather DESTINATION licenses/lucide)
+    install(FILES ${XRI_FONT_LICENSES} DESTINATION licenses/fonts)
     install(FILES "${XRI_DABAX_DIR}/LICENSE" "${XRI_DABAX_DIR}/xraylib-LICENSE" DESTINATION licenses/dabax)
 endif()

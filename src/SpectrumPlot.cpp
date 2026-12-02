@@ -74,14 +74,13 @@ void SpectrumPlot::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     auto a = area();
     const bool spectroscopy = m_style == Style::Spectroscopy;
-    QFont f("Arial", spectroscopy ? 10 : 9);
+    auto f = UiTheme::font(spectroscopy ? 10 : 9);
     p.setFont(f);
     p.setPen(Qt::black);
     p.drawText(QRectF(5, 8, width() - 10, 24), Qt::AlignCenter, m_title);
     if (!m_hasData) {
-        p.drawText(a, Qt::AlignCenter,
-                   m_curves.isEmpty() ? tr("完成计算后显示曲线")
-                                      : tr("所选晶体没有有效曲线，请查看下方状态或选择其他晶体"));
+        if (!m_curves.isEmpty())
+            p.drawText(a, Qt::AlignCenter, tr("所选晶体没有有效曲线"));
         return;
     }
     auto point = [&](double x, double y) {

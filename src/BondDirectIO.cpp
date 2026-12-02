@@ -9,27 +9,33 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace ImageUtil;
 namespace {
 const QString root = QStringLiteral("/entry/bond/direct/");
 const QStringList axisNames{"incident_energy_kev", "x_mm", "y_mm", "z_mm"};
-constexpr quint64 storageBytes = 1024ULL * 1024 * 1024;
+constexpr quint64 maxArrayBytes = std::numeric_limits<qsizetype>::max();
+constexpr quint64 maxAxisSize = std::numeric_limits<int>::max();
 
 QString message(const char *source) { return QCoreApplication::translate("BondVolume", source); }
 
 quint64 validateShape(const QVector<quint64> &shape) {
     if (shape.size() != 5 || !shape[0] || shape[2] > 4096)
         fail(message("直接分箱结果须为 [晶体, 能量, X, Y, Z]，且 X 不超过 4096 箱。"));
+    const auto invalidSize = [] { fail(message("直接分箱结果尺寸无效或超出系统可表示的范围。")); };
     quint64 n = shape[0];
+    if (n > maxAxisSize)
+        invalidSize();
     for (qsizetype i = 1; i < shape.size(); ++i) {
-        if (shape[i] < 2 || n > storageBytes / sizeof(float) / shape[i])
-            fail(message("直接分箱结果尺寸异常或超过内存上限。请减少晶体、扫描范围或 X 箱数。"));
-        n *= shape[i];
+        const auto axis = shape[i];
+        if (axis < 2 || axis > maxAxisSize || n > maxArrayBytes / sizeof(float) / axis)
+            invalidSize();
+        n *= axis;
     }
     const quint64 one = n / shape[0];
-    if (n * sizeof(float) + one * 2 * sizeof(double) > storageBytes)
-        fail(message("直接分箱结果尺寸异常或超过内存上限。请减少晶体、扫描范围或 X 箱数。"));
+    if (one > maxArrayBytes / sizeof(double))
+        invalidSize();
     return one;
 }
 
@@ -88,7 +94,7 @@ CrystalGeometry decodeCrystal(const QJsonObject &o, bool relative, const std::at
                             number("fwhm_mm"), number("trajectory_rms"), {}};
     const auto speed = std::hypot(crystal.rowSlope, crystal.columnSlope);
     if (crystal.key.isEmpty() || crystal.key.contains('/') || crystal.label.isEmpty() ||
-        !(crystal.analyzerKev > 0. && std::isfinite(crystal.analyzerKev)) ||
+        (!o["analyzer_kev"].isNull() && !(crystal.analyzerKev > 0. && std::isfinite(crystal.analyzerKev))) ||
         !(crystal.mmPerPixel > 0. && std::isfinite(crystal.mmPerPixel)) ||
         (!(relative && o["fwhm_mm"].isNull()) && !(crystal.fwhmMm > 0. && std::isfinite(crystal.fwhmMm))) ||
         (!(relative && o["trajectory_rms"].isNull()) &&

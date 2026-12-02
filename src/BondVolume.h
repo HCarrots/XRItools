@@ -50,6 +50,39 @@ struct BondSpectralSettings {
     std::optional<BondSpectralReference> compton;
 };
 
+class BondSpectralProcessor {
+  public:
+    BondSpectralProcessor(const QVector<double> &energy, const QVector<bool> &covered, BondSpectralSettings);
+    const QVector<bool> &coverage() const;
+    bool apply(QVector<double> &spectrum) const;
+
+  private:
+    struct Prepared;
+    std::shared_ptr<const Prepared> m_prepared;
+};
+
+class BondSpectralMean {
+  public:
+    BondSpectralMean(const DirectVolume &, const QString &module);
+    const QVector<double> &energyEv() const { return m_energy; }
+    const QVector<qsizetype> &crystals() const { return m_crystals; }
+    qsizetype includedCrystals() const { return m_crystals.size(); }
+    qsizetype totalCrystals() const { return m_total; }
+    QVector<bool> coverage(const QVector<BondSpectralProcessor> &processors = {}) const;
+    QVector<double> spectrum(const DirectVolume &, qsizetype voxel, const QVector<qsizetype> &indices = {},
+                             const QVector<BondSpectralProcessor> &processors = {}) const;
+
+  private:
+    struct Sample {
+        int first, last;
+        double fraction;
+    };
+    qsizetype m_total = 0;
+    QVector<double> m_energy;
+    QVector<qsizetype> m_crystals;
+    QVector<QVector<Sample>> m_samples;
+};
+
 struct BondInputs {
     QJsonObject config;
     ImagingValidation validation;

@@ -72,3 +72,61 @@ QVector<SurfaceTriangle> Isosurface::extract(const QVector<QVector<double>> &axe
     }
     return mesh;
 }
+
+
+QVector<SurfaceTriangle> Isosurface::clipX(const QVector<SurfaceTriangle> &mesh, float from, float to) {
+    using Polygon = std::array<QVector3D, 6>;
+    const auto clip = [](Polygon &polygon, int count, float boundary, bool keepAbove) {
+        if (count == 0)
+            return 0;
+        Polygon result;
+        int size = 0;
+        const auto append = [&](const QVector3D &point) {
+            if (!size || result[size - 1] != point)
+                result[size++] = point;
+        };
+        const auto inside = [&](const QVector3D &point) {
+            return keepAbove ? point.x() >= boundary : point.x() <= boundary;
+        };
+        auto previous = polygon[count - 1];
+        bool previousInside = inside(previous);
+        for (int i = 0; i < count; ++i) {
+            const auto current = polygon[i];
+            const bool currentInside = inside(current);
+            if (currentInside != previousInside) {
+                const float fraction = (boundary - previous.x()) / (current.x() - previous.x());
+                auto intersection = previous + fraction * (current - previous);
+                intersection.setX(boundary);
+                append(intersection);
+            }
+            if (currentInside)
+                append(current);
+            previous = current;
+            previousInside = currentInside;
+        }
+        if (size > 1 && result[0] == result[size - 1])
+            --size;
+        std::copy_n(result.cbegin(), size, polygon.begin());
+        return size;
+    };
+
+    QVector<SurfaceTriangle> result;
+    if (!(from < to))
+        return result;
+    for (const auto &triangle : mesh) {
+        const float lo = std::min({triangle[0].x(), triangle[1].x(), triangle[2].x()});
+        const float hi = std::max({triangle[0].x(), triangle[1].x(), triangle[2].x()});
+        if (hi < from || lo > to)
+            continue;
+        if (lo >= from && hi <= to) {
+            result.append(triangle);
+            continue;
+        }
+        Polygon polygon{triangle[0], triangle[1], triangle[2]};
+        const int count = clip(polygon, clip(polygon, 3, from, true), to, false);
+        for (int i = 1; i + 1 < count; ++i)
+            if (!QVector3D::crossProduct(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).isNull())
+                result.append(SurfaceTriangle{polygon[0], polygon[i], polygon[i + 1]});
+    }
+    return result;
+}

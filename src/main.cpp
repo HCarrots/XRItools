@@ -3,18 +3,18 @@
 #include "MainWindow.h"
 #include "RoiDialog.h"
 #include "SpectroscopyDialog.h"
+#include "UiLanguage.h"
+#include "UiTheme.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
-#include <QLibraryInfo>
-#include <QLocale>
+#include <QMessageBox>
 #include <QPointer>
 #include <QProcess>
 #include <QStyleFactory>
-#include <QSettings>
 #include <QTimer>
 #include <QTranslator>
 #include <cstdio>
@@ -24,21 +24,6 @@ int main(int argc, char *argv[]) {
     QCoreApplication::setOrganizationName("XRI");
     QCoreApplication::setApplicationName("XRI");
     QCoreApplication::setApplicationVersion(QStringLiteral(XRI_VERSION));
-    QTranslator uiTranslator, qtTranslator;
-    const bool english = QSettings().value("ui/language").toString() == "en";
-    if (english) {
-        if (uiTranslator.load(":/i18n/xri_en.qm"))
-            app.installTranslator(&uiTranslator);
-        else
-            qWarning("Cannot load the embedded English UI catalog.");
-        if (QLocale::system().language() != QLocale::English)
-            app.setAttribute(Qt::AA_DontUseNativeDialogs);
-    } else if (qtTranslator.load("qtbase_zh_CN", app.applicationDirPath() + "/translations") ||
-               qtTranslator.load("qtbase_zh_CN", QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {
-        app.installTranslator(&qtTranslator);
-        if (QLocale::system().language() != QLocale::Chinese)
-            app.setAttribute(Qt::AA_DontUseNativeDialogs);
-    }
     app.setWindowIcon(QIcon(QStringLiteral(":/assets/xri.png")));
 #ifdef Q_OS_WIN
     if (auto style = QStyleFactory::create("windowsvista"))
@@ -46,11 +31,13 @@ int main(int argc, char *argv[]) {
 #elif defined(Q_OS_LINUX)
     app.setDesktopFileName("io.github.HCarrots.XRItools");
 #endif
+    UiTheme::configure(app);
     QCommandLineParser parser;
     parser.setApplicationDescription("XRI - Synchrotron HDF5 / NeXus viewer");
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addPositionalArgument("files", "HDF5 / NeXus files to import", "[files...]");
+    parser.addOption({"language", "Switch the interface language (en or zh_CN)", "language"});
     parser.addOption({"dataset", "Select dataset path", "path"});
     parser.addOption({"frame", "Fixed dimension 0 index", "index", "0"});
     parser.addOption({"roi-editor", "Open the shared crystal ROI selection window"});
@@ -62,19 +49,34 @@ int main(int argc, char *argv[]) {
     parser.addOption({"bond-result", "Open an existing four-dimensional contrast result", "path"});
     parser.addOption({"smoke-test", "Render current dataset and exit with verification status", "directory"});
     parser.process(app);
+    const auto requestedLanguage = parser.value("language");
+    if (parser.isSet("language") && !UiLanguage::supported(requestedLanguage))
+        parser.showHelp(1);
+    const auto language = requestedLanguage.isEmpty() ? UiLanguage::preference() : requestedLanguage;
+    QTranslator translator;
+    UiLanguage::configure(app, language, translator);
+    const bool languageSaved = requestedLanguage.isEmpty() || UiLanguage::savePreference(language);
     MainWindow window(nullptr, [](const QStringList &arguments) {
         if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments, QDir::currentPath()))
             return false;
         QCoreApplication::quit();
         return true;
-    });
+    }, language);
     window.show();
-    auto args = parser.positionalArguments();
+    const auto args = parser.positionalArguments();
     if (!args.isEmpty())
         window.openFiles(args);
+    else if (parser.optionNames().isEmpty() || parser.optionNames() == QStringList{"language"})
+        QTimer::singleShot(0, &window, &MainWindow::promptToLoadData);
+    if (!languageSaved)
+        QMessageBox::warning(&window, QCoreApplication::translate("UiLanguage", "警告"),
+                             QCoreApplication::translate("UiLanguage", "语言已切换，本次设置无法保存。"));
     if (parser.isSet("dataset"))
         window.selectPath(parser.value("dataset"));
-    window.setSliceIndex(0, parser.value("frame").toInt());
+    else if (parser.isSet("frame") || parser.isSet("smoke-test"))
+        window.selectDefaultDataset();
+    if (parser.isSet("frame"))
+        window.setSliceIndex(0, parser.value("frame").toInt());
     QPointer<RoiDialog> roiEditor;
     QPointer<SpectroscopyDialog> spectroscopy;
     QPointer<ImagingDialog> imaging;
@@ -124,13 +126,13 @@ int main(int argc, char *argv[]) {
                 if (roiEditor)
                     ok = roiEditor->imagesReady() && window.grab().save(directory + "/window.png") && ok;
                 else if (bond) {
-                    ok = window.grab().save(directory + "/voxel.png") && ok;
+                    ok = bond->grab().save(directory + "/voxel.png") && ok;
                     bond->selectStage(BondWorkspace::Results);
-                    ok = window.grab().save(directory + "/sections.png") && ok;
+                    ok = bond->grab().save(directory + "/sections.png") && ok;
                 } else if (imaging)
-                    ok = window.grab().save(directory + "/window.png") && ok;
+                    ok = imaging->grab().save(directory + "/window.png") && ok;
                 else if (spectroscopy)
-                    ok = window.grab().save(directory + "/window.png") && ok;
+                    ok = spectroscopy->grab().save(directory + "/window.png") && ok;
                 else
                     ok = window.grab().save(directory + "/window.png") && ok;
                 std::printf("%s: %d x %d, finite=%llu, min=%.12g, max=%.12g, mean=%.12g\n",

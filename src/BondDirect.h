@@ -29,10 +29,12 @@ struct Optics {
     double cosTwoTheta = NAN;
 };
 QMap<QString, Optics> opticsTable(const QString &path, const std::atomic_bool &);
-Optics crystalOptics(const QMap<QString, Optics> &, const QJsonObject &direct, const QString &key);
+Optics crystalOptics(const QMap<QString, Optics> &, const QJsonObject &direct, const ImagingRoi &,
+                    const QMap<QString, double> &moduleAngles, const QVector<double> &incidentWaveNumbers,
+                    const std::atomic_bool &);
 double analyticSpeed(double cosTwoTheta, double magnification, double pitch);
 void resolveAnalyticSlopes(CrystalGeometry &, double speed, double angleDeg, const QByteArray &cacheKey = {});
-QByteArray analyticGeometryKey(const DirectSpatial &, double magnification);
+QByteArray analyticGeometryKey(const DirectSpatial &, double magnification, const QJsonObject &moduleAngles);
 void setAnchors(QVector<CrystalGeometry> &, const DirectSpatial &, const std::atomic_bool &,
                 const Imaging::Progress &, QJsonObject &timings);
 void setGrid(DirectSpatial &, const QVector<CrystalGeometry> &, const std::atomic_bool & = std::atomic_bool{false});

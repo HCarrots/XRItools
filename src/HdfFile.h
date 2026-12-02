@@ -9,7 +9,7 @@
 
 struct HdfNode {
     QString name, path, type, shape, link;
-    bool group = false, numeric = false;
+    bool group = false, numeric = false, cacheable = false;
     QVector<quint64> dims;
     QVector<QPair<QString, QString>> attributes;
 };
@@ -39,9 +39,10 @@ class HdfFile {
   public:
     static QMutex &ioMutex();
     static ScanFormat formatFromFileName(const QString &file);
+    static void checkReadable(const QString &file);
     static HdfNode inspect(const QString &file, const QString &path);
     static QVector<HdfNode> children(const QString &file, const QString &path);
-    static DataSlice read(const SliceRequest &request);
+    static DataSlice read(const SliceRequest &request, const std::atomic_bool *cancel = nullptr);
     static DataSlice sumFrames(const QString &file, const QString &path, const std::atomic_bool &cancel,
                                std::atomic<int> *progress = nullptr);
     static void visitFrames(const QString &file, const QString &path, const std::atomic_bool &cancel,

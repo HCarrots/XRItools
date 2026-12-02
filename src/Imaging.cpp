@@ -1,6 +1,8 @@
 #include "BondDirect.h"
+#include "AnalyzerGeometry.h"
 #include "Bench.h"
 #include "Compute.h"
+#include "Spectroscopy.h"
 #include "Absorption.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
@@ -964,7 +966,7 @@ QImage diagnosticImage(const ImagingResult &result) {
     QPainter p(&canvas);
     p.scale(2, 2);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setFont(QFont("Arial", 14));
+    p.setFont(UiTheme::font(14));
     int nx = int(result.axes[0].size()), ny = int(result.axes[1].size()), nz = int(result.axes[2].size());
     std::array<ImageMatrix, 3> projections{ImageMatrix::Zero(ny, nz), ImageMatrix::Zero(nx, nz),
                                            ImageMatrix::Zero(nx, ny)};
@@ -1469,6 +1471,8 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
     auto scan = current, previous = inputs.sourceRevision;
     scan.remove("geometry_table");
     previous.remove("geometry_table");
+    scan.remove("elastic_scan_nxs");
+    previous.remove("elastic_scan_nxs");
     const auto direct = model->config["direct"].toObject();
     const auto source = direct["geometry_source"].toString();
     const bool reference = source == "reference";
@@ -1482,13 +1486,29 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
         fail(QCoreApplication::translate("BondVolume", "扫描或 ROI 已变化，请先重新校验数据。"));
     model->inputs.sourceRevision = current;
 
-    const auto optics = BondDirect::opticsTable(direct["geometry_table"].toString(), stop);
+    auto optics = BondDirect::opticsTable(direct["geometry_table"].toString(), stop);
     const auto analytic = direct["analytic"].toObject();
     const auto pitch = model->config["acquisition"].toObject()["detector_pixel_pitch_mm"].toDouble();
     const auto &validation = model->inputs.validation;
+    auto moduleAngles = AnalyzerGeometry::readAngles(validation.sample.file);
+    const auto overrides = direct["module_angles_deg"].toObject();
+    for (auto it = overrides.constBegin(); it != overrides.constEnd(); ++it)
+        moduleAngles[it.key()] = it.value().toDouble();
+    QJsonObject usedAngles;
+    for (auto it = moduleAngles.constBegin(); it != moduleAngles.constEnd(); ++it)
+        usedAngles[it.key()] = it.value();
+    QVector<double> incidentWaveNumbers;
+    for (const double energy : validation.sample.axes[2]) {
+        if (incidentWaveNumbers.size() % 128 == 0)
+            cancel(stop);
+        incidentWaveNumbers.append(AnalyzerGeometry::waveNumber(energy));
+    }
     model->diagnostics = {{"input_validation", validation.report}, {"geometry_source", source},
                           {"x_coordinate", reference ? "absolute" : "relative"},
-                          {"anchor", reference ? QJsonValue("reference_intercept") : analytic["anchor"]}};
+                          {"anchor", reference ? QJsonValue("reference_intercept") : analytic["anchor"]},
+                          {"module_angles_degrees", usedAngles},
+                          {"module_pitch_degrees", direct["module_pitch_degrees"]},
+                          {"q_definition", "mean momentum transfer over the sample incident energy axis"}};
     if (!reference)
         model->diagnostics["x_origin_mm"] = analytic["x_origin_mm"];
     const auto referenceFile = model->config["input"].toObject()["calibration_nxs"].toString();
@@ -1523,6 +1543,42 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
             referenceError = QString::fromUtf8(error.what());
         }
     }
+    const auto elasticFile = direct["elastic_scan_nxs"].toString();
+    if (!elasticFile.isEmpty()) {
+        const auto acquisition = model->config["acquisition"].toObject();
+        QVector<QVector<QPoint>> masks;
+        QStringList keys;
+        for (const auto &roi : validation.rois)
+            if (!roi.excluded && (!reference || fits.models.contains(roi.key))) {
+                keys.append(roi.key);
+                masks.append(roi.pixels);
+            }
+        if (!masks.isEmpty()) {
+            SpectrumSettings elasticSettings;
+            elasticSettings.elasticFile = elasticFile;
+            elasticSettings.elasticI0 = "/entry/data/" + acquisition["monitor"].toString();
+            elasticSettings.normalizeElastic = ImagingH5(elasticFile).contains(elasticSettings.elasticI0);
+            const auto elasticFits = Spectroscopy::fitElasticRois(elasticSettings,
+                "/entry/data/" + acquisition["detector"].toString(), validation.sample.imageSize, masks, stop, progress);
+            QJsonObject peaks;
+            for (qsizetype i = 0; i < keys.size(); ++i) {
+                const auto &fit = elasticFits[i];
+                if (fit.accepted)
+                    optics[keys[i]].energy = fit.centerKev;
+                peaks[keys[i]] = QJsonObject{{"accepted", fit.accepted}, {"center_kev", fit.centerKev},
+                    {"fwhm_ev", fit.fwhmEv}, {"r_squared", fit.rSquared}, {"reason", fit.reason}};
+            }
+            model->diagnostics["elastic_calibration"] = QJsonObject{{"file", elasticFile},
+                {"monitor_normalized", elasticSettings.normalizeElastic}, {"crystals", peaks}};
+        }
+    }
+    QMap<QString, BondDirect::Optics> resolvedOptics;
+    for (const auto &roi : validation.rois) {
+        cancel(stop);
+        if (!roi.excluded && (!reference || fits.models.contains(roi.key)))
+            resolvedOptics.insert(roi.key, BondDirect::crystalOptics(optics, direct, roi, moduleAngles,
+                                                                   incidentWaveNumbers, stop));
+    }
     if (fitMagnification) {
         QVector<double> estimates;
         QJsonObject perCrystal;
@@ -1531,7 +1587,7 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
             const auto fit = fits.models.constFind(roi.key);
             if (roi.excluded || fit == fits.models.cend())
                 continue;
-            const auto values = BondDirect::crystalOptics(optics, direct, roi.key);
+            const auto values = resolvedOptics.value(roi.key);
             const double sine = BondDirect::analyticSpeed(values.cosTwoTheta, 1., 1.);
             if (!(sine > 0. && std::isfinite(sine)))
                 continue;
@@ -1553,7 +1609,7 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
     if (source == "analytic") {
         model->diagnostics["magnification"] = magnification;
         model->diagnostics["trajectory_angle_deg"] = direction;
-        cacheKey = BondDirect::analyticGeometryKey(*model, magnification);
+        cacheKey = BondDirect::analyticGeometryKey(*model, magnification, usedAngles);
         model->diagnostics["analytic_geometry_key"] = QString::fromLatin1(cacheKey.toHex());
     }
     QMap<QString, double> referenceCosines;
@@ -1562,7 +1618,7 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
         cancel(stop);
         if (roi.excluded || (reference && !fits.models.contains(roi.key)))
             continue;
-        const auto values = BondDirect::crystalOptics(optics, direct, roi.key);
+        const auto values = resolvedOptics.value(roi.key);
         CrystalGeometry crystal;
         crystal.key = roi.key;
         crystal.label = roi.label;
@@ -1589,9 +1645,6 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
                 fail(QCoreApplication::translate("BondVolume", "晶体 %1 的薄膜轨迹无效。").arg(roi.key));
         } else {
             if (source == "analytic") {
-                if (!std::isfinite(values.angle))
-                    fail(QCoreApplication::translate("BondVolume", "晶体 %1 缺少散射角。请提供 2θ，或提供 q 与分析器能量。")
-                             .arg(roi.key));
                 const double speed = BondDirect::analyticSpeed(values.cosTwoTheta, magnification, pitch);
                 BondDirect::resolveAnalyticSlopes(crystal, speed, direction, cacheKey);
             } else {

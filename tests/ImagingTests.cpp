@@ -141,6 +141,38 @@ int main(int argc, char **argv) {
             }
         }
         {
+            DirectVolume volume;
+            volume.axes = {{1., 1.25, 1.5, 1.75}, {0., 1.}, {0., 1.}, {0., 1.}};
+            volume.channelCovered.fill(true, 4);
+            volume.crystals = {{"a", "VU-A1", NAN, 1.}, {"b", "VU-A2", NAN, 1.125},
+                               {"c", "HL-C2", NAN, 1.25}, {"d", "VU-A3"}};
+            for (qsizetype member = 0; member < volume.crystals.size(); ++member) {
+                auto &rate = volume.rate.emplaceBack();
+                const double analyzer = volume.crystals[member].analyzerKev;
+                for (double incident : volume.axes[0])
+                    for (qsizetype voxel = 0; voxel < volume.voxelCount(); ++voxel) {
+                        const double value = std::isfinite(analyzer) ? 4. * (member + 1) + 8. * (incident - analyzer) : 100.;
+                        rate.append(float(value + voxel));
+                    }
+            }
+            const BondSpectralMean module(volume, "VU"), all(volume, {});
+            expect(module.energyEv() == QVector<double>{0., 250., 500., 625.} &&
+                       module.includedCrystals() == 2 && module.totalCrystals() == 3 &&
+                       module.spectrum(volume, 1) == QVector<double>{7., 9., 11., 12.},
+                   "module mean interpolates in energy loss and excludes uncalibrated crystal");
+            expect(all.energyEv() == QVector<double>{0., 250., 500.} &&
+                       all.spectrum(volume, 1) == QVector<double>{9., 11., 13.} &&
+                       all.spectrum(volume, 1, {0, 2}) == QVector<double>{9., 13.},
+                   "all-crystal mean uses the common energy-loss range and equal crystal weights");
+            volume.channelCovered[1] = false;
+            const auto gap = BondSpectralMean(volume, {}).spectrum(volume, 1);
+            expect(std::isnan(gap.first()) && gap.last() == 13.,
+                   "mean spectrum does not interpolate across missing energy channels");
+            volume.crystals[2].analyzerKev = 1.875;
+            expect(BondSpectralMean(volume, {}).energyEv().isEmpty(),
+                   "mean spectrum rejects nonoverlapping energy-loss ranges");
+        }
+        {
             BondVolume volume;
             volume.axes = {{9.7, 9.8}, {0., 1.}, {0., 1.}, {0., 1.}};
             volume.converged = {true, true};
@@ -410,13 +442,6 @@ int main(int argc, char **argv) {
         }
         {
             QTemporaryDir tmp;
-            const auto tablePath = tmp.filePath("analytic.tsv");
-            QFile table(tablePath);
-            expect(table.open(QIODevice::WriteOnly) &&
-                       table.write("key\tq_inv_angstrom\ttwo_theta_deg\tanalyzer_kev\n"
-                                   "1_test\t7.89\t\t12\n") > 0,
-                   "write analytic geometry TSV");
-            table.close();
             auto config = ImagingFixture::create(tmp.filePath("analytic"));
             auto input = config["input"].toObject();
             expect(QFile::remove(input["calibration_nxs"].toString()), "remove the synthetic foil");
@@ -425,18 +450,24 @@ int main(int argc, char **argv) {
             auto acq = config["acquisition"].toObject();
             acq["calibration_exposure_s"] = QJsonValue{};
             config["acquisition"] = acq;
-            config["direct"] = QJsonObject{{"geometry_table", tablePath}, {"monitor_normalized", false},
+            config["roi"] = QJsonObject{{"label_overrides", QJsonObject{{"1", "VU-A1"}}}};
+            config["direct"] = QJsonObject{{"analyzer_kev", 12.}, {"monitor_normalized", false},
                                           {"analytic", QJsonObject{{"magnification", 1.2}}}};
             const auto inputs = BondImaging::prepareInputs(config, stop);
             const auto geometry = BondImaging::prepareGeometry(*inputs, config, stop);
             const auto &crystal = geometry->crystals.first();
-            const double k = 12. / 1.97327;
-            const double qOverK = crystal.qInvAngstrom / k;
-            const double cosine = 1. - qOverK * qOverK / 2.;
+            const double radians = std::acos(-1.) / 180.;
+            const double cosine = std::cos(104. * radians) * std::cos(-7. * radians);
             const double speed = 1.2 * std::sqrt(1. - cosine * cosine) / .055;
-            expect(crystal.rowSlope == speed && crystal.columnSlope == 0. &&
-                       crystal.mmPerPixel == 1. / speed,
-                   "analytic_speed_formula");
+            const double waveNumberPerKev = 2. * std::acos(-1.) / 12.398419297617678;
+            const auto momentum = [&](double incident) {
+                return waveNumberPerKev * std::sqrt(incident * incident + 144. - 24. * incident * cosine);
+            };
+            expect(std::abs(crystal.rowSlope - speed) < 1e-12 && crystal.columnSlope == 0. &&
+                       std::abs(crystal.mmPerPixel - 1. / speed) < 1e-12 &&
+                       std::abs(crystal.angleDeg - std::acos(cosine) / radians) < 1e-12 &&
+                       std::abs(crystal.qInvAngstrom - .5 * (momentum(1.) + momentum(2.))) < 1e-12,
+                   "analytic_speed_formula from module and crystal position");
             const auto direct = BondImaging::run(config, stop);
             const auto selected = direct.select(0);
             const auto corrected = BondImaging::process(selected, selected.axes[0], {}, stop);
@@ -455,10 +486,24 @@ int main(int argc, char **argv) {
                    "analytic_no_calibration");
             expect(throws([&] { Imaging::run(config, stop); }) && throws([&] { Imaging::validate(config, stop); }),
                    "3D still requires a foil scan with a direct config present");
+            auto incidentConfig = config;
+            auto incidentSettings = config["direct"].toObject();
+            incidentSettings.remove("analyzer_kev");
+            incidentConfig["direct"] = incidentSettings;
+            const auto incident = BondImaging::run(incidentConfig, stop);
+            const auto incidentPath = tmp.filePath("incident.h5");
+            BondImaging::saveV2(incidentPath, incident, stop);
+            const auto loadedIncident = BondImaging::loadV2(incidentPath);
+            expect(loadedIncident.axes == direct.axes && loadedIncident.rate == direct.rate &&
+                       loadedIncident.crystals.first().angleDeg == crystal.angleDeg &&
+                       std::isnan(loadedIncident.crystals.first().analyzerKev) &&
+                       std::isnan(loadedIncident.crystals.first().qInvAngstrom),
+                   "without analyzer energies analytic binning round-trips using identical incident-energy data");
             auto signedConfig = config;
+            signedConfig["roi"] = QJsonObject{{"label_overrides", QJsonObject{{"1", "VU-C2"}}}};
             signedConfig["grid"] = QJsonObject{{"x_step_mm", .125}};
             auto signedSettings = QJsonObject{{"geometry_source", "analytic"}, {"analyzer_kev", 12.},
-                                               {"q_inv_angstrom", std::sqrt(2.) * k}, {"monitor_normalized", false}};
+                                               {"monitor_normalized", false}};
             auto anchor = QJsonObject{{"magnification", .55}, {"anchor", "explicit"},
                                       {"row_at_x0", 3.}, {"col_at_x0", 9.}, {"x_origin_mm", 1.}};
             signedSettings["analytic"] = anchor;
@@ -497,23 +542,18 @@ int main(int argc, char **argv) {
             auto config = ImagingFixture::create(tmp.filePath("comparison"), false, false, false, false, false,
                                                  false, 2, {1., 2.}, false, true);
             config["psf"] = QJsonObject{{"auto_select_model", false}};
-            const auto file = tmp.filePath("angle.tsv");
-            QFile table(file);
-            expect(table.open(QIODevice::WriteOnly) &&
-                       table.write("key\ttwo_theta_deg\tanalyzer_kev\n1_test\t90\t12\n") > 0,
-                   "write scattering angle fixture");
-            table.close();
+            config["roi"] = QJsonObject{{"label_overrides", QJsonObject{{"1", "VU-C2"}}}};
             const double pitch = .055;
             const double trueMagnification = std::hypot(8., 4.) * pitch;
             const double direction = std::atan2(4., 8.) * 180. / std::acos(-1.);
             auto model = QJsonObject{{"magnification", trueMagnification}, {"trajectory_angle_deg", direction},
                                      {"anchor", "explicit"}, {"row_at_x0", 23.}, {"col_at_x0", 9.},
                                      {"fwhm_px", 2.5}};
-            auto direct = QJsonObject{{"geometry_source", "analytic"}, {"geometry_table", file}, {"analytic", model}};
+            auto direct = QJsonObject{{"geometry_source", "analytic"}, {"analyzer_kev", 12.}, {"analytic", model}};
             config["direct"] = direct;
             const auto volume = BondImaging::run(config, stop);
             const auto comparison = volume.diagnostics["geometry_reference_comparison"].toObject();
-            const auto pair = comparison["crystals"].toObject()["1_test"].toObject();
+            const auto pair = comparison["crystals"].toObject()["1_VU-C2"].toObject();
             expect(comparison["status"] == "ok" && pair["sign_consistent"].toBool() &&
                        std::abs(pair["ratio"].toDouble() - 1.) < 1e-6 && volume.crystals.first().fwhmMm > 0.,
                    "analytic_vs_reference");
@@ -534,7 +574,7 @@ int main(int argc, char **argv) {
             const auto magnificationFit = fitted.diagnostics["magnification_fit"].toObject();
             expect(fitted.diagnostics["geometry_source"] == "analytic" &&
                        std::abs(fitted.diagnostics["magnification"].toDouble() - trueMagnification) < 1e-6 &&
-                       magnificationFit["by_crystal"].toObject().contains("1_test") && magnificationFit["mad"] == 0.,
+                       magnificationFit["by_crystal"].toObject().contains("1_VU-C2") && magnificationFit["mad"] == 0.,
                    "m_fit");
 
             model["fit_magnification"] = false;
@@ -561,7 +601,7 @@ int main(int argc, char **argv) {
             config["input"] = input;
             const auto &crystal = volume.crystals.first();
             QFile tableSlopes(tmp.filePath("slopes.tsv"));
-            const auto rows = QStringLiteral("key\tanalyzer_kev\trow_slope\tcol_slope\n1_test\t12\t%1\t%2\n")
+            const auto rows = QStringLiteral("key\tanalyzer_kev\trow_slope\tcol_slope\n1_VU-C2\t12\t%1\t%2\n")
                 .arg(crystal.rowSlope, 0, 'g', 17).arg(crystal.columnSlope, 0, 'g', 17).toUtf8();
             expect(tableSlopes.open(QIODevice::WriteOnly) && tableSlopes.write(rows) == rows.size(),
                    "write analytic slopes as a TSV");
@@ -585,20 +625,33 @@ int main(int argc, char **argv) {
             expect(shifted.diagnostics["analytic_geometry_key"] == volume.diagnostics["analytic_geometry_key"],
                    "analytic slope cache ignores exposure and foil thickness");
 
-            QFile inconsistent(tmp.filePath("inconsistent.tsv"));
-            expect(inconsistent.open(QIODevice::WriteOnly) &&
-                       inconsistent.write("key\tq_inv_angstrom\ttwo_theta_deg\tanalyzer_kev\n1_test\t3\t90\t12\n") > 0,
-                   "write inconsistent q and angle fixture");
-            inconsistent.close();
-            direct["geometry_table"] = inconsistent.fileName();
+            QFile legacy(tmp.filePath("legacy.tsv"));
+            expect(legacy.open(QIODevice::WriteOnly) &&
+                       legacy.write("key\tq_inv_angstrom\ttwo_theta_deg\tanalyzer_kev\n1_VU-C2\t3\t12\t12\n") > 0,
+                   "write legacy crystal angle and q columns");
+            legacy.close();
+            direct["geometry_table"] = legacy.fileName();
+            direct["q_inv_angstrom"] = 3.;
             config["direct"] = direct;
-            QString error;
-            try {
-                BondImaging::run(config, stop);
-            } catch (const std::exception &e) {
-                error = QString::fromUtf8(e.what());
-            }
-            expect(error.contains("1_test") && error.contains(QStringLiteral("2°")), "q_angle_inconsistent");
+            const auto automatic = BondImaging::run(config, stop);
+            expect(std::abs(automatic.crystals.first().angleDeg - 90.) < 1e-12 &&
+                       automatic.rate == shifted.rate &&
+                       !automatic.diagnostics["config"].toObject()["direct"].toObject().contains("q_inv_angstrom"),
+                   "legacy crystal angle and q inputs do not override computed geometry");
+
+            config["roi"] = QJsonObject{{"label_overrides", QJsonObject{{"1", "HL-C2"}}}};
+            const auto guiMetadata = BondImaging::run(config, stop);
+            expect(std::abs(guiMetadata.crystals.first().angleDeg - 81.) < 1e-12,
+                   "read module angles from GUI metadata when instrument metadata are absent");
+            config["roi"] = QJsonObject{{"label_overrides", QJsonObject{{"1", "HB-C2"}}}};
+            expect(throws([&] { BondImaging::run(config, stop); }),
+                   "analytic mode reports a missing module angle instead of using legacy crystal angles");
+            direct["module_angles_deg"] = QJsonObject{{"HB", 80.}};
+            config["direct"] = direct;
+            const auto manualModule = BondImaging::run(config, stop);
+            expect(std::abs(manualModule.crystals.first().angleDeg - 80.) < 1e-12 &&
+                       manualModule.diagnostics["analytic_geometry_key"] != shifted.diagnostics["analytic_geometry_key"],
+                   "manual module angle fills missing metadata and changes the slope cache key");
         }
         {
             QTemporaryDir tmp;
@@ -699,15 +752,70 @@ int main(int argc, char **argv) {
                        divided.select(0).diagnostics["units"].toString().contains("I0_ref=3"),
                    "monitor-normalized rate records the scan median and unit qualifier");
             auto noAnalyzer = canonical;
-            noAnalyzer.remove("direct");
-            expect(throws([&] { BondImaging::run(noAnalyzer, stop); }), "missing per-crystal and global analyzer fails");
+            noAnalyzer["direct"] = QJsonObject{{"geometry_source", "reference"}, {"monitor_normalized", false}};
+            const auto uncalibrated = BondImaging::run(noAnalyzer, stop);
+            expect(uncalibrated.rate == direct.rate && std::isnan(uncalibrated.crystals.first().analyzerKev),
+                   "reference geometry can bin without energy calibration");
             QFile incomplete(tmp.filePath("incomplete.tsv"));
             expect(incomplete.open(QIODevice::WriteOnly) && incomplete.write("1_test\t\t1\t30\n") > 0,
                    "write a geometry table missing the second crystal");
             incomplete.close();
             auto missingCrystal = canonical;
-            missingCrystal["direct"] = QJsonObject{{"q_geometry", incomplete.fileName()}};
-            expect(throws([&] { BondImaging::run(missingCrystal, stop); }), "incomplete geometry requires a fallback analyzer");
+            missingCrystal["direct"] = QJsonObject{{"geometry_source", "reference"},
+                                                   {"q_geometry", incomplete.fileName()}};
+            const auto partial = BondImaging::run(missingCrystal, stop);
+            expect(partial.crystals[0].analyzerKev == 1. && std::isnan(partial.crystals[1].analyzerKev),
+                   "a partial energy calibration keeps uncalibrated crystals");
+
+            const auto elasticFile = tmp.filePath("elastic.nxs");
+            constexpr int points = 81, height = 47, width = 38;
+            QVector<double> elasticEnergy, monitor, detector(points * height * width, 0.);
+            for (int frame = 0; frame < points; ++frame) {
+                const double energy = 9.700 - frame * .0001;
+                const double flux = 2. + frame * .05;
+                elasticEnergy.append(energy);
+                monitor.append(-flux);
+                const auto peak = [energy, flux](double center) {
+                    return flux * (3. + 100. / (1. + std::pow((energy - center) * 1000. / .35, 2.)));
+                };
+                detector[frame * height * width] = peak(9.694);
+                detector[frame * height * width + 19] = peak(9.697);
+            }
+            const auto writeElastic = [&](const QString &path) {
+                ImagingH5 elastic(path, true);
+                elastic.write("/entry/instrument/M_DCM_B5Energy_readback", {points}, elasticEnergy.constData());
+                elastic.write("/entry/data/D_SiC_Current1", {points}, monitor.constData());
+                elastic.write("/entry/data/D_LAMBDA", {points, height, width}, detector.constData());
+            };
+            writeElastic(elasticFile);
+            auto elasticConfig = noAnalyzer;
+            auto elasticSettings = noAnalyzer["direct"].toObject();
+            elasticSettings["elastic_scan_nxs"] = elasticFile;
+            elasticConfig["direct"] = elasticSettings;
+            const auto calibrated = BondImaging::run(elasticConfig, stop);
+            const auto report = calibrated.diagnostics["elastic_calibration"].toObject();
+            expect(calibrated.rate == direct.rate && report["monitor_normalized"].toBool() &&
+                       report["crystals"].toObject()["2_second"].toObject()["accepted"].toBool() &&
+                       std::abs(calibrated.crystals[0].analyzerKev - 9.694) < 1e-7 &&
+                       std::abs(calibrated.crystals[1].analyzerKev - 9.697) < 1e-7,
+                   "elastic scan yields separate peak centers on a descending measured energy axis");
+            const auto failedPeakFile = tmp.filePath("elastic_flat_crystal.nxs");
+            for (int frame = 0; frame < points; ++frame)
+                detector[frame * height * width + 19] = 0.;
+            writeElastic(failedPeakFile);
+            elasticSettings["elastic_scan_nxs"] = failedPeakFile;
+            elasticSettings["analyzer_kev"] = 9.69;
+            elasticConfig["direct"] = elasticSettings;
+            const auto fallback = BondImaging::run(elasticConfig, stop);
+            const auto fallbackFile = tmp.filePath("elastic_result.h5");
+            BondImaging::saveV2(fallbackFile, fallback, stop);
+            const auto saved = BondImaging::loadV2(fallbackFile);
+            const auto failedFit = saved.diagnostics["elastic_calibration"].toObject()["crystals"]
+                                       .toObject()["2_second"].toObject();
+            expect(std::abs(saved.crystals[0].analyzerKev - 9.694) < 1e-7 &&
+                       saved.crystals[1].analyzerKev == 9.69 && failedFit["accepted"].isBool() &&
+                       !failedFit["accepted"].toBool() && !failedFit["reason"].toString().isEmpty(),
+                   "an unfit crystal keeps its fallback while the good fit and rejection survive the result round-trip");
             auto smallBins = canonical;
             smallBins["grid"] = QJsonObject{{"x_step_mm", 1e-6}};
             expect(throws([&] { BondImaging::run(smallBins, stop); }), "more than 4096 X bins is rejected");
@@ -717,7 +825,11 @@ int main(int argc, char **argv) {
             expect(throws([&] { BondImaging::prepareCounts(geometry, stop); }), "zero dwell is rejected");
             geometry->inputs.validation.sample.axes[0].resize(5000);
             geometry->inputs.validation.sample.axes[1].resize(5000);
-            expect(throws([&] { BondDirect::setGrid(*geometry, geometry->crystals); }), "memory cap is checked before allocation");
+            BondDirect::setGrid(*geometry, geometry->crystals);
+            expect(geometry->diagnostics["memory_warning"].toBool() &&
+                       geometry->diagnostics["estimated_peak_bytes"].toInteger() > (1LL << 30) &&
+                       !geometry->x.isEmpty(),
+                   "large voxel grids warn without blocking binning or allocating rates during estimation");
             BondVolume integralVolume;
             integralVolume.axes = {{1., 2., 4., 6.}, {0., 1.}, {0., 1.}, {0., 1.}};
             integralVolume.converged.fill(true, 4);
@@ -802,6 +914,23 @@ int main(int argc, char **argv) {
                                        });
                                    }),
                    "isosurface interpolation recovers the known physical plane X=0.5 mm");
+            const QVector<SurfaceTriangle> crossed{
+                SurfaceTriangle{QVector3D(-1, 0, 0), QVector3D(1, 1, 0), QVector3D(1, 0, 1)},
+                SurfaceTriangle{QVector3D(2, 0, 0), QVector3D(2, 1, 0), QVector3D(2, 0, 1)}};
+            const auto clipped = Isosurface::clipX(crossed, 0.f, .5f);
+            bool touchesStart = false, touchesEnd = false;
+            for (const auto &triangle : clipped)
+                for (const auto &point : triangle) {
+                    touchesStart |= point.x() == 0.f;
+                    touchesEnd |= point.x() == .5f;
+                }
+            expect(clipped.size() == 2 && touchesStart && touchesEnd &&
+                       std::all_of(clipped.cbegin(), clipped.cend(), [](const SurfaceTriangle &triangle) {
+                           return std::all_of(triangle.cbegin(), triangle.cend(), [](const QVector3D &point) {
+                               return point.x() >= 0.f && point.x() <= .5f;
+                           });
+                       }) && Isosurface::clipX(crossed, 3.f, 4.f).isEmpty(),
+                   "X clipping preserves partial faces at both boundaries and excludes remote faces");
             const QVector<QVector<double>> maskedAxes{{0, 1, 2, 3}, {0, 1}, {0, 1}};
             const QVector<double> maskedField{NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN,
                                                0,   0,   0,   0,   2,   2,   2,   2};

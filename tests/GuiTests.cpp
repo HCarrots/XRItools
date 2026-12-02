@@ -1,3 +1,4 @@
+#include "BondFigures.h"
 #include "BondWorkspace.h"
 #include "ImagingDialog.h"
 #include "ImagingFixture.h"
@@ -11,6 +12,8 @@
 #include "SpectrumFixture.h"
 #include "SpectrumPlot.h"
 #include "SpectrumProcessing.h"
+#include "UiLanguage.h"
+#include "WorkflowUi.h"
 #include "WorkspacePaths.h"
 #include <QAction>
 #include <QApplication>
@@ -25,7 +28,7 @@
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontDatabase>
+#include <QGlyphRun>
 #include <QGraphicsView>
 #include <QGroupBox>
 #include <QImageReader>
@@ -57,6 +60,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTextLayout>
 #include <QToolButton>
 #include <QTranslator>
 #include <QTreeWidget>
@@ -109,6 +113,44 @@ class GuiTests : public QObject {
     }
 
   private slots:
+    void interfaceTheme() {
+        const auto familiesFor = [](const QString &text) {
+            QTextLayout layout(text, qApp->font());
+            layout.beginLayout();
+            layout.createLine().setLineWidth(1000);
+            layout.endLayout();
+            QStringList families;
+            for (const auto &run : layout.glyphRuns())
+                families.append(run.rawFont().familyName());
+            families.removeDuplicates();
+            return families;
+        };
+        QCOMPARE(familiesFor(QStringLiteral("Ab123")), QStringList{QStringLiteral("Noto Sans")});
+        QCOMPARE(familiesFor(QStringLiteral("开始扫描")), QStringList{QStringLiteral("Source Han Sans CN")});
+        QVERIFY(qApp->palette().color(QPalette::Active, QPalette::Highlight) == QColor("#175aa9"));
+        QVERIFY(qApp->palette().color(QPalette::Disabled, QPalette::ButtonText) == QColor("#656f79"));
+
+        const QScopedPointer<QPushButton> start(WorkflowUi::button("play", "Start\nScan", UiTheme::Tone::Ready));
+        QCOMPARE(start->text(), QStringLiteral("Start Scan"));
+        QVERIFY(!start->icon().isNull());
+        QCOMPARE(start->property("xriTone").toString(), QStringLiteral("ready"));
+        start->setEnabled(false);
+        QVERIFY(!start->isEnabled());
+        QPushButton direct("Stop\nCalculation");
+        direct.ensurePolished();
+        QCOMPARE(direct.text(), QStringLiteral("Stop Calculation"));
+
+        QMessageBox warning(QMessageBox::Warning, "Warning", "Confirm input", QMessageBox::Yes | QMessageBox::No);
+        warning.show();
+        QCOMPARE(warning.property("xriTone").toString(), QStringLiteral("warning"));
+        QCOMPARE(warning.button(QMessageBox::Yes)->property("xriTone").toString(), QStringLiteral("warning"));
+        QMessageBox error(QMessageBox::Critical, "Error", "Read failed", QMessageBox::Ok);
+        error.show();
+        QCOMPARE(error.property("xriTone").toString(), QStringLiteral("stop"));
+        QLabel status;
+        UiTheme::setStatus(&status, QStringLiteral("读取失败"), UiTheme::Tone::Error);
+        QVERIFY(status.text().startsWith(QStringLiteral("报错")));
+    }
     void bilingualUi() {
         const QString key = "ui/language";
         QSettings settings;
@@ -123,7 +165,7 @@ class GuiTests : public QObject {
             MainWindow chinese(nullptr, [&](const QStringList &arguments) {
                 ++launches;
                 restartArguments = arguments;
-                return allowRestart;
+                return allowRestart && UiLanguage::savePreference(arguments.value(1));
             });
             chinese.show();
             auto *menu = chinese.findChild<QMenu *>("LanguageMenu");
@@ -135,6 +177,10 @@ class GuiTests : public QObject {
             chinese.selectPath("/entry/data/D_LAMBDA");
             chinese.setSliceIndex(0, 1);
             QVERIFY(chinese.isReading());
+            QTimer::singleShot(0, [] {
+                if (auto *message = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                    message->accept();
+            });
             english->trigger();
             QCOMPARE(launches, 0);
             QVERIFY(simplified->isChecked());
@@ -152,24 +198,29 @@ class GuiTests : public QObject {
             QCOMPARE(launches, 2);
             QVERIFY(!chinese.isVisible());
             QCOMPARE(QSettings().value(key).toString(), QStringLiteral("en"));
-            QCOMPARE(restartArguments, (QStringList{"--dataset", "/entry/data/D_LAMBDA", "--frame", "1", "--", file}));
+            QCOMPARE(restartArguments, (QStringList{"--language", "en", "--dataset", "/entry/data/D_LAMBDA",
+                                                    "--frame", "1", "--", file}));
         }
         QTranslator translator;
-        QVERIFY(translator.load(":/i18n/xri_en.qm"));
-        QVERIFY(QCoreApplication::installTranslator(&translator));
+        const bool nonNative = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        const auto restoreDialogs = qScopeGuard([nonNative] {
+            QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nonNative);
+        });
+        UiLanguage::configure(*qApp, "en", translator);
         {
             int launches = 0;
-            MainWindow english(nullptr, [&](const QStringList &) {
+            MainWindow english(nullptr, [&](const QStringList &arguments) {
                 ++launches;
-                return true;
+                return arguments == QStringList{"--language", "zh_CN"} && UiLanguage::savePreference(arguments[1]);
             });
             QCOMPARE(english.findChild<QMenu *>("FileMenu")->title(), QStringLiteral("&File"));
             QCOMPARE(english.findChild<QMenu *>("LanguageMenu")->title(), QStringLiteral("&Language"));
             auto *roiMenu = english.findChild<QMenu *>("RoiMenu");
             QVERIFY(roiMenu);
             QCOMPARE(roiMenu->title(), QStringLiteral("&ROI"));
+            QCOMPARE(english.findChild<QMenu *>("AnalysisMenu")->title(), QStringLiteral("&Analysis"));
             QCOMPARE(english.findChild<QAction *>("SelectCrystalRois")->text(), QStringLiteral("Manual ROI"));
-            QCOMPARE(english.findChild<QAction *>("DetectSpotRois")->text(), QStringLiteral("Automatic ROI"));
+            QCOMPARE(english.findChild<QAction *>("DetectSpotRois")->text(), QStringLiteral("Detect ROIs"));
             QVERIFY(english.findChild<QAction *>("Language_en")->isChecked());
             auto *spectroscopy = english.openSpectroscopy()->findChild<QTabWidget *>("SpectroscopySteps");
             auto *imaging = english.openImaging()->findChild<QTabWidget *>("ImagingSteps");
@@ -201,8 +252,18 @@ class GuiTests : public QObject {
             QCOMPARE(QSettings().value(key).toString(), QStringLiteral("zh_CN"));
         }
         QCoreApplication::removeTranslator(&translator);
+        QTranslator chineseTranslator;
+        UiLanguage::configure(*qApp, "zh_CN", chineseTranslator);
         MainWindow chineseAgain;
         QCOMPARE(chineseAgain.findChild<QMenu *>("FileMenu")->title(), QStringLiteral("文件(&F)"));
+        QVERIFY(chineseAgain.findChild<QAction *>("Language_zh_CN")->isChecked());
+        QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        QCOMPARE(buttons.button(QDialogButtonBox::Ok)->text(), QStringLiteral("确定"));
+        QCOMPARE(buttons.button(QDialogButtonBox::Cancel)->text(), QStringLiteral("取消"));
+        QFileDialog fileDialog;
+        fileDialog.setOption(QFileDialog::DontUseNativeDialog);
+        QVERIFY(fileDialog.findChild<QLabel *>("fileNameLabel")->text().contains(QStringLiteral("文件名")));
+        QCoreApplication::removeTranslator(&chineseTranslator);
         if (previous.isValid())
             settings.setValue(key, previous);
         else
@@ -692,6 +753,112 @@ class GuiTests : public QObject {
         QCOMPARE(restoredScans->count(), 2);
     }
 
+    void typedIxsScanGroups() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto elastic = SpectrumFixture::create(temp.path(), true);
+        const auto xrs = SpectrumFixture::create(temp.path(), false);
+        const auto plasmon = SpectrumFixture::create(temp.path(), false, true);
+        SpectroscopyDialog spectrum(elastic);
+        spectrum.show();
+        QVERIFY(spectrum.loadRois(temp.filePath("test.roi.json")));
+        auto *panel = spectrum.findChild<QGroupBox *>("IxsScanGroups");
+        auto *createGroup = spectrum.findChild<QPushButton *>("AddSpectroscopyEdgeGroup");
+        auto *groups = spectrum.findChild<QTableWidget *>("SpectroscopyEdgeGroups");
+        auto *pages = spectrum.findChild<QTabWidget *>("SpectroscopySteps");
+        auto *scans = spectrum.findChild<QListWidget *>("XrsFiles");
+        auto *compton = spectrum.findChild<QCheckBox *>("MeasureCompton");
+        auto *next = spectrum.findChild<QPushButton *>("NextSpectrumStep");
+        auto *step = spectrum.findChild<QDoubleSpinBox *>("SpectrumEnergyStep");
+        QVERIFY(panel && createGroup && groups && pages && scans && compton && next && step);
+        QCOMPARE(panel->title(), QStringLiteral("IXS 扫描"));
+
+        const auto newGroup = [&](const QString &kind, const QString &name) {
+            bool accepted = false;
+            QTimer::singleShot(0, &spectrum, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog)
+                    return;
+                auto *type = dialog->findChild<QComboBox *>("NewScanGroupType");
+                auto *element = dialog->findChild<QComboBox *>("NewEdgeGroupElement");
+                auto *title = dialog->findChild<QLineEdit *>("NewScanGroupName");
+                auto *buttons = dialog->findChild<QDialogButtonBox *>();
+                if (type && element && title && buttons && type->findText(kind) >= 0) {
+                    type->setCurrentText(kind);
+                    title->setText(name);
+                    auto *confirm = buttons->button(QDialogButtonBox::Ok);
+                    if (!element->isVisible() && title->isVisible() && confirm->isEnabled()) {
+                        accepted = true;
+                        confirm->click();
+                        return;
+                    }
+                }
+                dialog->reject();
+            });
+            createGroup->click();
+            return accepted;
+        };
+
+        QVERIFY(spectrum.addEdgeGroup("O", "K"));
+        spectrum.addScans({xrs});
+        compton->setChecked(true);
+        QVERIFY(pages->isTabVisible(5) && pages->isTabVisible(7));
+        QVERIFY(newGroup(QStringLiteral("等离激元"), "Plasmon A"));
+        QCOMPARE(groups->item(1, 3)->text(), QStringLiteral("等离激元"));
+        QCOMPARE(scans->count(), 0);
+        QVERIFY(!compton->isChecked());
+        for (int page = 5; page <= 7; ++page)
+            QVERIFY(!pages->isTabVisible(page));
+        QCOMPARE(pages->tabText(3), QStringLiteral("4 IXS 与 I0"));
+        spectrum.addScans({plasmon, plasmon});
+        QCOMPARE(scans->count(), 1);
+        for (int job : {0, 1, 2}) {
+            spectrum.runStep(job);
+            QTRY_VERIFY_WITH_TIMEOUT(!spectrum.isBusy(), 10000);
+        }
+        QVERIFY2(spectrum.hasResult(), qPrintable(spectrum.statusText()));
+        const auto *extracted = spectrum.findChild<QComboBox *>("ExtractedXrsScan");
+        QVERIFY(extracted);
+        QCOMPARE(extracted->count(), 1);
+        QCOMPARE(extracted->itemText(0), QFileInfo(plasmon).fileName());
+        QCOMPARE(pages->currentIndex(), 4);
+        QVERIFY(!next->isVisible());
+
+        spectrum.selectStep(0);
+        QVERIFY(newGroup(QStringLiteral("声子"), "Phonon A"));
+        spectrum.addScans({xrs});
+        QCOMPARE(step->value(), .001);
+        QVERIFY(newGroup(QStringLiteral("其他 IXS"), "Other A"));
+        spectrum.addScans({plasmon});
+        auto configPath = temp.filePath("mixed.json");
+        QVERIFY(spectrum.saveConfiguration(configPath));
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::ReadOnly));
+        const auto config = QJsonDocument::fromJson(configFile.readAll()).object();
+        QCOMPARE(config.value("version").toInt(), 3);
+        const auto savedGroups = config.value("groups").toArray();
+        QCOMPARE(savedGroups.size(), 4);
+        for (int i = 0; i < savedGroups.size(); ++i) {
+            const auto group = savedGroups.at(i).toObject();
+            QCOMPARE(group.value("scan_type").toString(), QStringList({"xrs", "plasmon", "phonon", "other_ixs"}).at(i));
+            QCOMPARE(group.contains("target_edge"), i == 0);
+        }
+        SpectroscopyDialog restored;
+        QVERIFY(restored.importConfiguration(configPath));
+        auto *restoredGroups = restored.findChild<QTableWidget *>("SpectroscopyEdgeGroups");
+        auto *restoredScans = restored.findChild<QListWidget *>("XrsFiles");
+        auto *restoredPages = restored.findChild<QTabWidget *>("SpectroscopySteps");
+        auto *restoredCompton = restored.findChild<QCheckBox *>("MeasureCompton");
+        QVERIFY(restoredGroups && restoredScans && restoredPages && restoredCompton);
+        QCOMPARE(restoredGroups->currentRow(), 3);
+        QCOMPARE(restoredScans->item(0)->data(Qt::UserRole).toString(), plasmon);
+        restoredGroups->setCurrentCell(0, 0);
+        QCOMPARE(restoredScans->count(), 1);
+        QCOMPARE(restoredScans->item(0)->data(Qt::UserRole).toString(), xrs);
+        QCOMPARE(restoredPages->tabText(3), QStringLiteral("4 XRS 与 I0"));
+        QVERIFY(restoredPages->isTabVisible(5) && restoredPages->isTabVisible(7) && restoredCompton->isChecked());
+    }
+
     void workspaceSaving() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -719,17 +886,17 @@ class GuiTests : public QObject {
                                                {"validate_against_reference", false}};
         ixs->applyConfiguration(directConfig);
         auto select = window.findChild<QAction *>("SpecifyWorkspace");
-        QVERIFY(select && QDir(temp.path()).mkdir("Work"));
-        chooseWorkflowFile(select, temp.filePath("Work"));
-        const QDir workspace(temp.filePath("Work"));
-        QCOMPARE(WorkspacePaths::root(), workspace.canonicalPath());
-        QVERIFY(QDir(temp.path()).mkdir(QStringLiteral("中文")));
-        QVERIFY_EXCEPTION_THROWN(WorkspacePaths::setRoot(temp.filePath(QStringLiteral("中文"))), std::exception);
+        const auto chineseFolder = QStringLiteral("中文工作区");
+        QVERIFY(select && QDir(temp.path()).mkdir(chineseFolder));
+        const QDir workspace(temp.filePath(chineseFolder));
+        chooseWorkflowFile(select, workspace.path());
         QCOMPARE(WorkspacePaths::root(), workspace.canonicalPath());
         QCOMPARE(imaging->findChild<QLabel *>("ImagingWorkspaceOutput")->text(),
                  QDir::toNativeSeparators(workspace.filePath("imaging/results")));
 
-        const auto elastic = SpectrumFixture::create(temp.path(), true);
+        const auto source = SpectrumFixture::create(temp.path(), true);
+        const auto elastic = temp.filePath(QStringLiteral("弹性扫描.nxs"));
+        QVERIFY(QFile::copy(source, elastic));
         const auto scan = SpectrumFixture::create(temp.path(), false);
         RoiDialog editor(elastic, "Workspace test", &window, false);
         QTRY_VERIFY_WITH_TIMEOUT(!editor.isLoading(), 10000);
@@ -744,19 +911,22 @@ class GuiTests : public QObject {
         QVERIFY(QDir(workspace.filePath("ROI/results")).exists());
         const auto name = WorkspacePaths::newPath(WorkspacePaths::Workflow::Roi, WorkspacePaths::Kind::Result,
                                                     QStringLiteral("中文/样品 A 42.nxs"), "spots.json");
-        QVERIFY(QFileInfo(name).fileName().startsWith("A_42_spots_"));
+        QVERIFY(QFileInfo(name).fileName().startsWith(QStringLiteral("样品_A_42_spots_")));
 
         window.openFile(elastic);
+        QCOMPARE(window.currentFile(), QFileInfo(elastic).canonicalFilePath());
+        window.selectPath("/entry/data/D_LAMBDA");
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
+        QVERIFY(!window.currentData().values.isEmpty());
         auto spectrum = window.openSpectroscopy();
         QVERIFY(spectrum->loadRois(savedRoi));
         QVERIFY(spectrum->addEdgeGroup("O", "K"));
-        spectrum->findChild<QLineEdit *>("SpectroscopySampleName")->setText("Sample A");
+        spectrum->findChild<QLineEdit *>("SpectroscopySampleName")->setText(QStringLiteral("中文样品 A"));
         spectrum->addScans({scan});
         spectrum->findChild<QPushButton *>("SaveSpectrumConfig")->click();
         const auto savedPlans = QDir(workspace.filePath("spectroscopy/config")).entryList({"*.config.json"}, QDir::Files);
         QCOMPARE(savedPlans.size(), 1);
-        QVERIFY(savedPlans.first().startsWith("Sample_A_spectroscopy_groups_"));
+        QVERIFY(savedPlans.first().startsWith(QStringLiteral("中文样品_A_spectroscopy_groups_")));
         for (int step : {0, 1, 2}) {
             spectrum->runStep(step);
             QTRY_VERIFY_WITH_TIMEOUT(!spectrum->isBusy(), 10000);
@@ -766,7 +936,7 @@ class GuiTests : public QObject {
         const QDir spectra(workspace.filePath("spectroscopy/results"));
         const auto spectraRuns = spectra.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         QCOMPARE(spectraRuns.size(), 1);
-        QVERIFY(spectraRuns.first().startsWith("Sample_A_O_K_raw_"));
+        QVERIFY(spectraRuns.first().startsWith(QStringLiteral("中文样品_A_O_K_raw_")));
         QVERIFY(QFileInfo(spectra.filePath(spectraRuns.first() + "/spectrum_data.txt")).isFile());
 
         window.openImaging(0);
@@ -800,16 +970,17 @@ class GuiTests : public QObject {
         QVERIFY(temp.isValid());
         auto config = ImagingFixture::create(temp.filePath("scan"), false, true, true, false, false,
                                              true, 2, {1., 2.}, true);
+        config["roi"] = QJsonObject{{"label_overrides", QJsonObject{{"1", "VU-A1"}, {"2", "HL-C2"}}}};
         QFile geometry(temp.filePath("geometry.tsv"));
         QVERIFY(geometry.open(QIODevice::WriteOnly));
-        QVERIFY(geometry.write("key\tq_inv_angstrom\tanalyzer_kev\tangle_deg\n"
-                               "1_test\t\t1\t30\n2_second\t\t2\t45\n") > 0);
+        QVERIFY(geometry.write("key\tanalyzer_kev\n1_VU-A1\t1\n2_HL-C2\t1.25\n") > 0);
         geometry.close();
         auto input = config["input"].toObject();
         QVERIFY(QFile::remove(input["calibration_nxs"].toString()));
         input["calibration_nxs"] = "";
         config["input"] = input;
-        config["direct"] = QJsonObject{{"q_geometry", geometry.fileName()}, {"monitor_normalized", false}};
+        config["direct"] = QJsonObject{{"q_geometry", geometry.fileName()}, {"monitor_normalized", false},
+                                       {"splat", "linear"}, {"store_crystals", "subset"}};
         config["reconstruction"] = QJsonObject{{"fit_gains", "legacy ignored"}, {"anchor_roi", ""},
                                                {"nnls_tolerance", -1.}};
         const auto plan = temp.filePath("legacy.config.json");
@@ -821,27 +992,75 @@ class GuiTests : public QObject {
         auto *source = work->findChild<QComboBox *>("BondGeometrySource");
         auto *magnification = work->findChild<QLineEdit *>("BondMagnification");
         auto *foil = work->findChild<QLineEdit *>("input.calibration_nxs");
-        QVERIFY(source && magnification && foil);
+        auto *geometrySplit = work->findChild<QSplitter *>("BondGeometrySplitter");
+        auto *binSplit = work->findChild<QSplitter *>("BondBinSplitter");
+        auto *spacing = work->findChild<QLineEdit *>("BondXStep");
+        auto *normalize = work->findChild<QCheckBox *>("BondMonitorNormalized");
+        QVERIFY(source && magnification && foil && geometrySplit && binSplit && spacing && normalize);
+        QCOMPARE(geometrySplit->orientation(), Qt::Horizontal);
+        QCOMPARE(binSplit->orientation(), Qt::Horizontal);
+        QVERIFY(geometrySplit->widget(0)->isAncestorOf(source) && binSplit->widget(0)->isAncestorOf(spacing));
         QCOMPARE(source->count(), 3);
         QCOMPARE(source->currentData().toString(), QStringLiteral("analytic"));
         work->selectStage(BondWorkspace::Calibrate);
         QVERIFY(foil->isVisible() && foil->text().isEmpty());
+        auto *tableFile = work->findChild<QLineEdit *>("BondQGeometry");
+        auto *foilExposure = work->findChild<QLineEdit *>("acquisition.calibration_exposure_s");
+        auto *referenceUse = work->findChild<QComboBox *>("BondReferenceUse");
+        auto *referenceStatus = work->findChild<QLabel *>("BondReferenceStatus");
+        auto *summary = work->findChild<QLabel *>("BondGeometrySummary");
+        auto *energySource = work->findChild<QLabel *>("BondEnergySource");
+        auto *moduleTable = work->findChild<QTableWidget *>("BondModuleAngles");
+        QVERIFY(tableFile && foilExposure && referenceUse && referenceStatus && summary && energySource &&
+                moduleTable);
+        QCOMPARE(referenceUse->count(), 3);
+        QCOMPARE(moduleTable->rowCount(), 5);
+        // Each source reveals only its own settings; the reference file stays put in all three.
+        auto *steps = work->findChild<QTabWidget *>("BondSteps");
+        QVERIFY(steps);
+        const auto visibleEditors = [&] {
+            int count = 0;
+            for (auto *editor : steps->widget(1)->findChildren<QWidget *>())
+                if (editor->isVisible() && (qobject_cast<QLineEdit *>(editor) ||
+                                            qobject_cast<QComboBox *>(editor) ||
+                                            qobject_cast<QCheckBox *>(editor)))
+                    ++count;
+            return count;
+        };
+        QVERIFY(magnification->isVisible() && foil->isVisible());
+        QVERIFY(!tableFile->isVisible() && !foilExposure->isVisible());
+        QCOMPARE(visibleEditors(), 8);
         source->setCurrentIndex(source->findData("table"));
-        QVERIFY(!magnification->isVisible());
+        QVERIFY(!magnification->isVisible() && tableFile->isVisible() && foil->isVisible());
+        QVERIFY(!foilExposure->isVisible());
+        QCOMPARE(visibleEditors(), 7);
         source->setCurrentIndex(source->findData("reference"));
-        QVERIFY(foil->isVisible());
+        QVERIFY(foil->isVisible() && foilExposure->isVisible());
+        QVERIFY(!magnification->isVisible() && !tableFile->isVisible());
+        QCOMPARE(visibleEditors(), 6);
         source->setCurrentIndex(source->findData("analytic"));
-        QVERIFY(magnification->isVisible());
+        QVERIFY(magnification->isVisible() && !foilExposure->isVisible());
+        QCOMPARE(visibleEditors(), 8);
         QVERIFY(work->importConfiguration(plan));
         auto *tabs = work->findChild<QTabWidget *>("BondSteps");
         auto *choices = work->findChild<QTableWidget *>("BondSpatialCrystals");
         auto *channels = work->findChild<QTableWidget *>("BondChannelInputs");
         auto *selector = work->findChild<QComboBox *>("BondCrystalChoice");
+        auto *previousCrystal = work->findChild<QToolButton *>("PreviousBondCrystal");
+        auto *nextCrystal = work->findChild<QToolButton *>("NextBondCrystal");
+        auto *voxelSpectrum = work->findChild<SpectrumPlot *>("BondVoxelSpectrum");
         auto *analyzer = work->findChild<QDoubleSpinBox *>("BondAnalyzerReference");
         auto *loss = work->findChild<QCheckBox *>("BondShowEnergyTransfer");
         auto *map = work->findChild<QLabel *>("BondMapInfo");
         auto *mode = work->findChild<QComboBox *>("BondContrastMode");
         QVERIFY(tabs && choices && channels && selector && analyzer && loss && map && mode);
+        QVERIFY(previousCrystal && nextCrystal && voxelSpectrum);
+        QVERIFY(!work->findChild<QComboBox *>("BondSpectrumChoice"));
+        QVERIFY(geometrySplit->widget(1)->isAncestorOf(choices) && binSplit->widget(1)->isAncestorOf(channels));
+        auto *actions = work->findChild<QHBoxLayout *>("BondStepActions");
+        QVERIFY(actions);
+        for (const auto *name : {"CalibrateBondGeometry", "ContinueBondGeometry", "BinBondCrystals"})
+            QVERIFY(actions->indexOf(work->findChild<QPushButton *>(name)) >= 0);
         QCOMPARE(tabs->count(), 5);
         auto click = [&](const char *name) {
             auto *button = work->findChild<QPushButton *>(name);
@@ -852,15 +1071,26 @@ class GuiTests : public QObject {
         QCOMPARE(tabs->currentIndex(), int(BondWorkspace::Calibrate));
         QVERIFY(click("CalibrateBondGeometry"));
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
-        QCOMPARE(choices->columnCount(), 11);
-        QVERIFY(choices->isColumnHidden(10));
+        QCOMPARE(choices->columnCount(), 8);
+        QVERIFY(choices->isColumnHidden(7));
         QCOMPARE(choices->rowCount(), 2);
+        QVERIFY(choices->item(0, 1)->text().toDouble() > 103.);
+        QCOMPARE(choices->item(1, 1)->text().toDouble(), 81.);
+        QVERIFY(summary->text().contains(QStringLiteral("相对")));
+        QVERIFY(energySource->text().contains(QStringLiteral("能量零点")));
+        QVERIFY(referenceStatus->text().startsWith(QStringLiteral("校验")));
+        QVERIFY(!work->findChild<QLineEdit *>("BondDefaultQ"));
         choices->item(1, 6)->setCheckState(Qt::Unchecked);
         auto *estimate = work->findChild<QLabel *>("BondBinMemory");
         QVERIFY(estimate && !estimate->text().isEmpty());
         choices->item(1, 6)->setCheckState(Qt::Checked);
         QVERIFY(click("ContinueBondGeometry"));
         QCOMPARE(tabs->currentIndex(), int(BondWorkspace::Bin));
+        QCOMPARE(channels->rowCount(), 2);
+        QVERIFY(channels->item(0, 1)->text().isEmpty() && channels->item(0, 2)->text().toDouble() > 0.);
+        spacing->setText("0.0625");
+        QVERIFY(QMetaObject::invokeMethod(spacing, "editingFinished", Qt::DirectConnection));
+        normalize->setChecked(true);
         QVERIFY(click("BinBondCrystals"));
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
         QVERIFY2(work->hasResult(), qPrintable(work->statusText()));
@@ -872,18 +1102,93 @@ class GuiTests : public QObject {
                 quality->text().contains(QStringLiteral("ROI 计数质心")) && quality->text().contains("fwhm_px"));
         QCOMPARE(channels->columnCount(), 4);
         QCOMPARE(channels->rowCount(), 2);
-        QCOMPARE(selector->count(), 2);
+        QCOMPARE(selector->count(), 5);
         QVERIFY(analyzer->isReadOnly());
         QCOMPARE(analyzer->value(), 1.);
+        QVERIFY(!previousCrystal->isEnabled() && nextCrystal->isEnabled());
+        QVERIFY(!loss->isChecked());
+        selector->setCurrentIndex(selector->findData("VU"));
+        QCOMPARE(voxelSpectrum->curves().size(), 1);
+        QCOMPARE(voxelSpectrum->curves().first().x, (QVector<double>{0., 1000.}));
+        selector->setCurrentIndex(selector->findData("all"));
+        QCOMPARE(voxelSpectrum->curves().size(), 1);
+        QCOMPARE(voxelSpectrum->curves().first().x, (QVector<double>{0., 750.}));
+        selector->setCurrentIndex(0);
+
+        auto *spectralPlots = work->findChild<QTabWidget *>("BondSpectralPlots");
+        auto *style = work->findChild<QComboBox *>("BondSpectralStyle");
+        auto *figure = work->findChild<QWidget *>("BondEnergyPosition");
+        auto *xIndex = work->findChild<QSpinBox *>("BondVoxelX");
+        auto *from = work->findChild<QDoubleSpinBox *>("BondWaterfallFrom");
+        auto *to = work->findChild<QDoubleSpinBox *>("BondWaterfallTo");
+        QVERIFY(spectralPlots && style && figure && xIndex && from && to);
+        const int layers = xIndex->maximum() + 1;
+        QVERIFY(layers > 24);
+        spectralPlots->setCurrentWidget(figure);
+        QVERIFY(!from->isVisible());
+        style->setCurrentIndex(1);
+        QVERIFY(from->isVisible() && to->isVisible());
+        const auto fullCaption = QStringLiteral("%1 / %1 层").arg(layers);
+        QVERIFY(figure->accessibleDescription().contains(fullCaption));
+
+        const double step = .0625;
+        const double start = from->minimum() + 3 * step;
+        from->setValue(start);
+        to->setValue(start + 4 * step);
+        QVERIFY(figure->accessibleDescription().contains(QStringLiteral("5 / %1 层").arg(layers)));
+        to->setValue(start);
+        QVERIFY(figure->accessibleDescription().contains(QStringLiteral("1 / %1 层").arg(layers)));
+        QVERIFY(!figure->grab().isNull());
+        from->setValue(start + .2 * step);
+        to->setValue(start + .4 * step);
+        QVERIFY(figure->accessibleDescription().contains(QStringLiteral("没有分箱层")));
+        QVERIFY(click("ResetBondWaterfallRange"));
+        QVERIFY(figure->accessibleDescription().contains(fullCaption));
+
+        from->setValue(start);
+        to->setValue(start + 4 * step);
+        selector->setCurrentIndex(selector->findData("all"));
+        QVERIFY(figure->accessibleDescription().contains(QStringLiteral("全晶体平均")));
+        QVERIFY(figure->accessibleDescription().contains(QStringLiteral("2 / 2 个晶体")));
+        QVERIFY(!nextCrystal->isEnabled());
+        selector->setCurrentIndex(0);
         loss->setChecked(true);
-        selector->setCurrentIndex(1);
-        QCOMPARE(analyzer->value(), 2.);
+        xIndex->setValue(1);
+        nextCrystal->click();
+        QCOMPARE(selector->currentIndex(), 1);
+        QCOMPARE(analyzer->value(), 1.25);
+        QCOMPARE(xIndex->value(), 1);
+        QVERIFY(previousCrystal->isEnabled() && nextCrystal->isEnabled());
+        previousCrystal->click();
+        QCOMPARE(selector->currentIndex(), 0);
+        nextCrystal->click();
+        QVERIFY(figure->accessibleDescription().contains(QStringLiteral("5 / %1 层").arg(layers)));
+        QVERIFY(click("ResetBondWaterfallRange"));
         QVERIFY(!work->isBusy());
         work->selectStage(BondWorkspace::Results);
         mode->setCurrentIndex(1);
-        QVERIFY(map->text().contains("second") && map->text().contains("Hz/analyser/voxel"));
+        QVERIFY(map->text().contains("HL-C2") && map->text().contains("Hz/analyser/voxel"));
+        auto *figures = work->findChild<QTabWidget *>("BondResultPlots");
+        auto *mesh = work->findChild<BondFigures *>("BondIsosurface");
+        auto *meshFrom = work->findChild<QDoubleSpinBox *>("BondModelXFrom");
+        auto *meshTo = work->findChild<QDoubleSpinBox *>("BondModelXTo");
+        auto *meshAxes = work->findChild<QCheckBox *>("BondModelShowAxes");
+        QVERIFY(figures && mesh && meshFrom && meshTo && meshAxes);
+        figures->setCurrentWidget(mesh);
+        QVERIFY(meshFrom->isVisible() && meshTo->isEnabled() && meshAxes->isChecked());
         QVERIFY(click("BuildBondSurface"));
         QTRY_VERIFY_WITH_TIMEOUT(!work->isBusy(), 10000);
+        QVERIFY2(mesh->hasMesh(), qPrintable(work->statusText()));
+        const auto full = mesh->grab().toImage();
+        meshAxes->setChecked(false);
+        QVERIFY(mesh->grab().toImage() != full);
+        meshTo->setValue(meshFrom->value());
+        QVERIFY(mesh->grab().toImage() != full);
+        QVERIFY(click("BondModelFullX"));
+        QCOMPARE(meshTo->value(), meshTo->maximum());
+        meshAxes->setChecked(true);
+        QVERIFY(mesh->hasMesh());
+        QCOMPARE(mesh->grab().toImage(), full);
         work->selectStage(BondWorkspace::Volume);
         const auto output = temp.filePath("result.h5");
         work->findChild<QLineEdit *>("BondOutput")->setText(output);
@@ -893,6 +1198,174 @@ class GuiTests : public QObject {
         const auto loaded = BondImaging::loadV2(output);
         QCOMPARE(loaded.crystals.size(), 2);
         QCOMPARE(loaded.diagnostics["geometry_source"].toString(), QStringLiteral("analytic"));
+        QCOMPARE(loaded.diagnostics["x_bin_mm"].toDouble(), .0625);
+        QVERIFY(loaded.diagnostics["monitor_normalized"].toBool());
+    }
+
+    void bondWaterfallColorsByIntensity() {
+        BondFigures figure;
+        figure.resize(510, 400);
+        figure.setSpectralSection(BondFigures::SpectralStyle::Waterfall, {0., 1., 2., 3.}, {0., 1.},
+                                  {{0., 0., 10., 10.}, {0., 0., 10., 10.}},
+                                  "eV", "Intensity", "Waterfall", std::nullopt);
+        const auto pixels = figure.grab().toImage();
+        bool blue = false, red = false;
+        for (int y = 0; y < pixels.height(); ++y)
+            for (int x = 0; x < pixels.width(); ++x) {
+                const auto color = pixels.pixelColor(x, y);
+                blue |= color.blue() > color.red() + 65 && color.blue() > color.green() + 55;
+                red |= color.red() > color.blue() + 65 && color.red() > color.green() + 55;
+            }
+        QVERIFY(blue && red);
+    }
+
+    void bondMeanProcessing() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        DirectVolume volume;
+        volume.axes = {{}, {0., 1.}, {0., 1.}, {0., 1.}};
+        for (int i = 0; i < 7; ++i)
+            volume.axes[0].append(9.28 + i / 1000.);
+        volume.channelCovered.fill(true, 7);
+        volume.dwell.fill(1., 28);
+        volume.dose = volume.dwell;
+        volume.diagnostics = {{"x_bin_mm", 1.}, {"I0_ref", 1.}, {"geometry_source", "analytic"},
+                              {"x_coordinate", "relative"}, {"monitor_normalized", false},
+                              {"resolution_fwhm_mm_median", QJsonValue{}},
+                              {"resolution_fwhm_mm_max", QJsonValue{}},
+                              {"units", "Hz/analyser/voxel"}};
+        for (const auto &label : {QStringLiteral("VU-A1"), QStringLiteral("VU-A2"), QStringLiteral("HL-C2")}) {
+            const int member = int(volume.crystals.size());
+            CrystalGeometry crystal;
+            crystal.key = crystal.label = label;
+            crystal.analyzerKev = 9. + member / 1000.;
+            crystal.rowSlope = crystal.mmPerPixel = 1.;
+            crystal.fwhmMm = crystal.trajectoryRms = NAN;
+            crystal.pixels = {{0, 0}};
+            volume.crystals.append(crystal);
+            auto &rate = volume.rate.emplaceBack();
+            for (int i = 0; i < 7; ++i) {
+                const int lossOffset = i - member;
+                const int peak = lossOffset == 2 ? 4 + 2 * member : lossOffset == 3 ? 2 : 0;
+                rate += QVector<float>(8, float(5 + member + lossOffset + peak));
+            }
+        }
+        const auto file = temp.filePath("mean-spectra.h5");
+        const std::atomic_bool stop{false};
+        BondImaging::saveV2(file, volume, stop);
+        BondWorkspace work(QString{});
+        work.openVolume(file);
+        QTRY_VERIFY_WITH_TIMEOUT(!work.isBusy(), 10000);
+        QVERIFY(work.hasResult());
+        auto *selector = work.findChild<QComboBox *>("BondCrystalChoice");
+        auto *background = work.findChild<QLineEdit *>("BondBackground");
+        auto *norm = work.findChild<QLineEdit *>("BondAreaNormalization");
+        auto *linearLabel = work.findChild<QLabel *>("BondLinearWindowLabel");
+        auto *apply = work.findChild<QPushButton *>("ApplyBondSpectralProcessing");
+        auto *source = work.findChild<QComboBox *>("BondViewSource");
+        auto *spectrum = work.findChild<SpectrumPlot *>("BondVoxelSpectrum");
+        QVERIFY(selector && background && norm && linearLabel && apply && source && spectrum);
+        for (const auto &group : {QStringLiteral("VU"), QStringLiteral("all")}) {
+            selector->setCurrentIndex(selector->findData(group));
+            QVERIFY(linearLabel->text().endsWith(" / eV"));
+            QCOMPARE(source->currentIndex(), 0);
+            const auto raw = spectrum->curves().first().y;
+            background->setText("280:281");
+            norm->setText("282:283");
+            apply->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!work.isBusy(), 10000);
+            QCOMPARE(source->currentIndex(), 1);
+            const auto curve = spectrum->curves().last();
+            QVERIFY(std::abs(curve.x[2] - 282.) < 1e-9);
+            QVERIFY(std::abs(curve.y[0]) < 1e-8 && std::abs(curve.y[1]) < 1e-8);
+            const double expected = group == "VU" ? 10. / 7. : 1.5;
+            QVERIFY(std::abs(curve.y[2] - expected) < 1e-8);
+            QVERIFY(std::abs((curve.y[2] + curve.y[3]) / 2. - 1.) < 1e-8);
+            source->setCurrentIndex(0);
+            QCOMPARE(spectrum->curves().last().y, raw);
+        }
+        ProcessedSpectrum wide;
+        wide.energyEv = {277., 278., 279., 280., 281., 282., 283., 284., 285., 286.};
+        wide.intensityUnit = "a.u.";
+        for (const auto &crystal : volume.crystals) {
+            wide.crystals.insert(crystal.label, QVector<double>(wide.energyEv.size(), 2.));
+            wide.geometry.insert(crystal.label, {3., crystal.analyzerKev, 80.});
+        }
+        const auto reference = temp.filePath("wide.h5");
+        SpectrumProcessing::save(reference, wide);
+        auto *mode = work.findChild<QComboBox *>("BondBackgroundMode");
+        auto *wideFile = work.findChild<QLineEdit *>("BondWideSpectrum");
+        QVERIFY(mode && wideFile);
+        mode->setCurrentIndex(1);
+        wideFile->setText(reference);
+        apply->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!work.isBusy(), 10000);
+        QCOMPARE(source->currentIndex(), 1);
+        QVERIFY(std::abs(spectrum->curves().last().y[2] - 1.5) < 1e-8);
+        work.selectStage(BondWorkspace::Results);
+        QCOMPARE(selector->currentIndex(), 0);
+    }
+
+    void bondProcessingEnergyWindows() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto file = temp.filePath("loss-windows.h5");
+        constexpr double analyzer = 9.;
+        const QVector<double> axis{9.28, 9.281, 9.282, 9.283, 9.284};
+        const QVector<double> xyz{0., 1.}, sensitivity{1., 1.};
+        const QVector<quint64> covered(5, 1);
+        QVector<double> rate;
+        for (const double value : {2., 3., 8., 7., 6.})
+            rate += QVector<double>(8, value);
+        {
+            ImagingH5 hdf(file, true);
+            hdf.write("/entry/bond/intensity", {5, 2, 2, 2}, rate.constData());
+            hdf.write("/entry/bond/incident_energy_kev", {5}, axis.constData(), false);
+            for (const QString &key : {"x_mm", "y_mm", "z_mm"})
+                hdf.write("/entry/bond/" + key, {2}, xyz.constData(), false);
+            hdf.write("/entry/bond/x_sensitivity", {2}, sensitivity.constData(), false);
+            hdf.writeUInt("/entry/bond/channel_converged", {5}, covered.constData(), false);
+            hdf.writeText("/entry/bond/diagnostics_json", QString::fromUtf8(QJsonDocument(
+                QJsonObject{{"schema", "XRI.bond.v1"}, {"analyzer_kev", analyzer}}).toJson()));
+        }
+        BondWorkspace work(QString{});
+        work.openVolume(file);
+        QTRY_VERIFY_WITH_TIMEOUT(!work.isBusy(), 10000);
+        QVERIFY(work.hasResult());
+        auto *loss = work.findChild<QCheckBox *>("BondShowEnergyTransfer");
+        auto *background = work.findChild<QLineEdit *>("BondBackground");
+        auto *norm = work.findChild<QLineEdit *>("BondAreaNormalization");
+        auto *linearLabel = work.findChild<QLabel *>("BondLinearWindowLabel");
+        auto *normalizationLabel = work.findChild<QLabel *>("BondNormalizationWindowLabel");
+        auto *apply = work.findChild<QPushButton *>("ApplyBondSpectralProcessing");
+        auto *source = work.findChild<QComboBox *>("BondViewSource");
+        auto *spectrum = work.findChild<SpectrumPlot *>("BondVoxelSpectrum");
+        QVERIFY(loss && background && norm && linearLabel && normalizationLabel && apply && source && spectrum);
+        background->setText("9.28:9.281, 9.284:9.284");
+        loss->setChecked(true);
+        QCOMPARE(background->text(), QStringLiteral("9.28:9.281, 9.284:9.284"));
+        loss->setChecked(false);
+        background->setText("9.28:9.281");
+        norm->setText("9.282:9.283");
+        loss->setChecked(true);
+        QCOMPARE(background->text(), QStringLiteral("280:281"));
+        QCOMPARE(norm->text(), QStringLiteral("282:283"));
+        QVERIFY(linearLabel->text().endsWith(" / eV") && normalizationLabel->text().endsWith(" / eV"));
+        apply->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!work.isBusy(), 10000);
+        QCOMPARE(source->currentIndex(), 1);
+        QCOMPARE(spectrum->curves().size(), 1);
+        const auto processed = spectrum->curves().first().y;
+        QVERIFY(std::abs(processed[0]) < 1e-7 && std::abs(processed[1]) < 1e-7);
+        QVERIFY(std::abs(processed[2] - 4. / .003) < 1e-7);
+        QVERIFY(std::abs(processed[3] - 2. / .003) < 1e-7);
+        loss->setChecked(false);
+        QCOMPARE(background->text(), QStringLiteral("9.28:9.281"));
+        QCOMPARE(norm->text(), QStringLiteral("9.282:9.283"));
+        QVERIFY(linearLabel->text().endsWith(" / keV") && normalizationLabel->text().endsWith(" / keV"));
+        apply->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!work.isBusy(), 10000);
+        QCOMPARE(spectrum->curves().first().y, processed);
     }
 
     void bondReferenceMaps() {
@@ -976,7 +1449,7 @@ class GuiTests : public QObject {
         const auto dir = qEnvironmentVariable("XRI_BOND_SCREENSHOTS");
         if (!dir.isEmpty()) {
             QVERIFY(QDir().mkpath(dir));
-            QVERIFY(window.grab().save(QDir(dir).filePath("reference-fit-four-panel.png")));
+            QVERIFY(work->grab().save(QDir(dir).filePath("reference-fit-four-panel.png")));
         }
     }
     void academicTicks() {
@@ -1025,7 +1498,7 @@ class GuiTests : public QObject {
         QVERIFY(automaticAction && manualAction && convertTextRois && exportTextRois && backToBrowser && roiMenu);
         QCOMPARE(roiMenu->title(), QStringLiteral("ROI(&R)"));
         QCOMPARE(manualAction->text(), QStringLiteral("手动选取 ROI"));
-        QCOMPARE(automaticAction->text(), QStringLiteral("自动选取 ROI"));
+        QCOMPARE(automaticAction->text(), QStringLiteral("自动识别 ROI"));
         QVERIFY(menuBar->actions().contains(roiMenu->menuAction()));
         QVERIFY(!menuBar->actions().contains(manualAction) && !menuBar->actions().contains(automaticAction));
         QCOMPARE(roiMenu->actions(), (QList<QAction *>{manualAction, automaticAction, convertTextRois, exportTextRois}));
@@ -1054,11 +1527,12 @@ class GuiTests : public QObject {
         window.openFile(second);
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QVERIFY(sourceStatus->text().contains(QFileInfo(second).fileName()));
-        auto *files = window.findChild<QComboBox *>("BrowserFiles");
-        const int selectedFile = files->currentIndex();
-        files->setCurrentIndex(-1);
+        auto *files = window.findChild<QTreeWidget *>("BrowserFileTree");
+        QVERIFY(files);
+        auto *selected = files->currentItem();
+        files->setCurrentItem(nullptr);
         QVERIFY(window.currentFile().isEmpty() && !automaticAction->isEnabled());
-        files->setCurrentIndex(selectedFile);
+        files->setCurrentItem(selected);
         QVERIFY(!window.currentFile().isEmpty() && automaticAction->isEnabled());
         window.closeCurrentFile();
         QVERIFY(automaticAction->isEnabled());
@@ -1075,44 +1549,75 @@ class GuiTests : public QObject {
         QCOMPARE(stack->currentWidget(), automatic);
         backToBrowser->click();
         QCOMPARE(stack->currentWidget(), browser);
-        auto spectrum = window.openSpectroscopy(2);
-        QVERIFY(!spectrum->isWindow() && stack->currentWidget() == spectrum);
-        QVERIFY(window.findChild<QPushButton *>("CloseWorkflow")->isHidden());
-        window.findChild<QAction *>("ShowDataBrowser")->trigger();
-        QCOMPARE(stack->currentWidget(), browser);
-        QCOMPARE(window.openSpectroscopy(), spectrum);
-        QCOMPARE(spectrum->findChild<QTabWidget *>("SpectroscopySteps")->currentIndex(), 2);
         auto editor = window.openRoi(file);
-        QVERIFY(editor && !editor->isWindow() && stack->currentWidget() == editor);
+        QCOMPARE(editor, manual);
         QTRY_VERIFY_WITH_TIMEOUT(!editor->isLoading(), 10000);
         QVERIFY(editor->imagesReady());
         QVERIFY(editor->loadFrom(temp.path() + "/test.roi.json"));
         auto saved = editor->rois().items()[0].rect;
         editor->findChild<QPushButton *>("ReturnFromRoi")->click();
-        QCOMPARE(stack->currentWidget(), spectrum);
-        auto image = window.openImaging();
+
+        auto *analysis = window.findChild<QMenu *>("AnalysisMenu");
+        auto *spectrumAction = window.findChild<QAction *>("SpectroscopyStep0");
+        auto *imageAction = window.findChild<QAction *>("ImagingStep0");
+        auto *bondAction = window.findChild<QAction *>("OpenBondWorkspace");
+        QVERIFY(analysis && spectrumAction && imageAction && bondAction);
+        QCOMPARE(analysis->actions(), (QList<QAction *>{spectrumAction, imageAction, bondAction}));
+        QCOMPARE(spectrumAction->text(), QStringLiteral("谱学"));
+        QCOMPARE(imageAction->text(), QStringLiteral("成像"));
+        QCOMPARE(bondAction->text(), QStringLiteral("IXS 衬度分析"));
+        spectrumAction->trigger();
+        auto *spectrum = window.findChild<SpectroscopyDialog *>();
+        QVERIFY(spectrum && spectrum->isWindow() && spectrum->isVisible() && !spectrum->isModal());
+        spectrum->selectStep(2);
+        auto *closeSpectrum = spectrum->findChild<QPushButton *>("CloseWorkflow");
+        QVERIFY(closeSpectrum && closeSpectrum->isVisible());
+        closeSpectrum->click();
+        QVERIFY(!spectrum->isVisible());
+        QCOMPARE(window.openSpectroscopy(), spectrum);
+        QCOMPARE(spectrum->findChild<QTabWidget *>("SpectroscopySteps")->currentIndex(), 2);
+        spectrum->selectStep(0);
+
+        const auto editRoi = [&](QWidget *owner, QPushButton *button) {
+            QVERIFY(button && button->isEnabled());
+            bool opened = false;
+            QTimer::singleShot(0, &window, [&] {
+                if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                    if (auto *popup = qobject_cast<RoiDialog *>(modal))
+                        opened = popup->isWindow() && popup->parentWidget() == owner &&
+                                 popup->rois().items()[0].rect == saved;
+                    modal->reject();
+                }
+            });
+            button->click();
+            QVERIFY(opened);
+            QCOMPARE(stack->currentWidget(), browser);
+            QVERIFY(owner->isVisible());
+        };
+        editRoi(spectrum, spectrum->findChild<QPushButton *>("EditSpectrumRoi"));
+        imageAction->trigger();
+        auto *image = window.findChild<ImagingDialog *>();
+        QVERIFY(image && image->isWindow() && image->isVisible() && !image->isModal());
         image->findChild<QLineEdit *>("input.sample_nxs")->setText(file);
-        QCOMPARE(window.openRoi(file), editor);
-        QCOMPARE(editor->rois().items()[0].rect, saved);
-        editor->findChild<QPushButton *>("ReturnFromRoi")->click();
-        QCOMPARE(stack->currentWidget(), image);
+        editRoi(image, image->findChild<QPushButton *>("SelectImagingInputRoi"));
         auto roi = image->findChild<QLineEdit *>("input.roi_table");
         QVERIFY(QFileInfo::exists(roi->text()));
         QVERIFY(!image->findChild<QPushButton *>("RunImaging")->isVisible());
-        auto bond = window.openBondImaging();
+        bondAction->trigger();
+        auto *bond = window.findChild<BondWorkspace *>();
+        QVERIFY(bond && bond->isWindow() && bond->isVisible());
         auto bondSample = bond->findChild<QLineEdit *>("input.sample_nxs");
         auto bondRoi = bond->findChild<QLineEdit *>("input.roi_table");
         auto selectRoi = bond->findChild<QPushButton *>("SelectImagingInputRoi");
         QVERIFY(bondSample && bondRoi && selectRoi);
         bondSample->setText(file);
-        selectRoi->click();
-        QCOMPARE(stack->currentWidget(), editor);
-        editor->findChild<QPushButton *>("ReturnFromRoi")->click();
-        QCOMPARE(stack->currentWidget(), bond);
+        editRoi(bond, selectRoi);
         QCOMPARE(bondRoi->text(), roi->text());
-        window.findChild<QAction *>("ShowDataBrowser")->trigger();
         QCOMPARE(stack->currentWidget(), browser);
+        QVERIFY(!backToBrowser->isVisible());
         QCOMPARE(window.currentFile(), QFileInfo(file).canonicalFilePath());
+        window.close();
+        QVERIFY(!spectrum->isVisible() && !image->isVisible() && !bond->isVisible());
     }
     void defaultFoilIsShared() {
         QTemporaryDir temp;
@@ -1236,17 +1741,17 @@ class GuiTests : public QObject {
         window.setSliceIndex(0, 1000);
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QDir().mkpath(directory);
-        auto capture = [&](const QString &name) {
+        auto capture = [&](const QString &name, QWidget &target) {
             QTest::qWait(60);
-            QVERIFY(window.grab().save(directory + "/" + name + ".png"));
+            QVERIFY(target.grab().save(directory + "/" + name + ".png"));
         };
-        capture("browser");
+        capture("browser", window);
         auto roi = window.openRoi(scan);
         QTRY_VERIFY_WITH_TIMEOUT(!roi->isLoading(), 15000);
         QVERIFY(roi->imagesReady());
-        capture("roi");
+        capture("roi", window);
         roi->findChild<QCheckBox *>("ShowRoiProfiles")->setChecked(true);
-        capture("roi-profiles");
+        capture("roi-profiles", window);
         auto spec = window.openSpectroscopy(0);
         spec->findChild<QLineEdit *>("ElasticFile")->setText(scan);
         if (!qEnvironmentVariable("XRI_REAL_ROI").isEmpty()) {
@@ -1258,7 +1763,7 @@ class GuiTests : public QObject {
         }
         for (int i = 0; i < 5; ++i) {
             spec->selectStep(i);
-            capture(QString("spectrum%1").arg(i));
+            capture(QString("spectrum%1").arg(i), *spec);
         }
         auto image = window.openImaging();
         if (!qEnvironmentVariable("XRI_IMAGING_CONFIG").isEmpty())
@@ -1269,10 +1774,105 @@ class GuiTests : public QObject {
         QVERIFY(imagingSteps);
         for (int i = 0; i < imagingSteps->count(); ++i) {
             image->selectStep(i);
-            capture(QString("imaging%1").arg(i));
+            capture(QString("imaging%1").arg(i), *image);
         }
-        window.openBondImaging();
-        capture("ixs-contrast");
+        auto *bond = window.openBondImaging();
+        capture("ixs-contrast", *bond);
+    }
+    void fixedDataBrowserLayout() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto file = SpectrumFixture::create(temp.path(), true);
+        QSettings settings;
+        const QString geometryKey = "geometry", splitterKey = "browser/splitterState";
+        const auto geometry = settings.value(geometryKey);
+        const auto splitterState = settings.value(splitterKey);
+        const auto restore = qScopeGuard([&] {
+            for (const auto &entry : {qMakePair(geometryKey, geometry), qMakePair(splitterKey, splitterState)}) {
+                if (entry.second.isValid())
+                    settings.setValue(entry.first, entry.second);
+                else
+                    settings.remove(entry.first);
+            }
+        });
+        settings.remove(splitterKey);
+        MainWindow window;
+        window.resize(1320, 800);
+        window.show();
+        QStringList labels;
+        for (auto action : window.menuBar()->actions()) {
+            auto label = action->text();
+            label.remove(QRegularExpression("\\(&[A-Za-z]\\)"));
+            labels.append(label);
+        }
+        QCOMPARE(labels, QStringList({QString::fromUtf8("文件"), "ROI", QString::fromUtf8("分析"),
+                                      QString::fromUtf8("语言"),
+                                      QString::fromUtf8("帮助")}));
+        auto *stack = window.findChild<QStackedWidget *>("ProcessingWorkspaces");
+        auto *browser = window.findChild<QSplitter *>("DataBrowserSplitter");
+        auto *tree = window.findChild<QTreeWidget *>("BrowserFileTree");
+        auto *reset = window.findChild<QToolButton *>("ResetBrowserPlot");
+        auto *stats = window.findChild<QToolButton *>("BrowserStatistics");
+        auto *tabs = window.findChild<QTabWidget *>("BrowserModes");
+        QVERIFY(stack && browser && tree && reset && stats && tabs);
+        QCOMPARE(stack->currentWidget(), browser);
+        QCOMPARE(browser->orientation(), Qt::Horizontal);
+        QCOMPARE(browser->count(), 2);
+        QVERIFY(!browser->childrenCollapsible());
+        QVERIFY(browser->widget(0)->isAncestorOf(tree) && tree->isVisible());
+        QVERIFY(browser->widget(1)->isAncestorOf(reset) && reset->isVisible());
+        QCOMPARE(reset->text(), QStringLiteral("重置视图"));
+        QCOMPARE(stats->text(), QStringLiteral("切片统计"));
+        QVERIFY(!stats->isEnabled());
+
+        const auto dragDivider = [browser](int delta) {
+            auto *handle = browser->handle(1);
+            const auto center = handle->rect().center();
+            QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, center);
+            QTest::mouseMove(handle, center + QPoint(delta, 0));
+            QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, center);
+        };
+        const int initialWidth = browser->sizes().first();
+        dragDivider(100);
+        QTRY_VERIFY(browser->sizes().first() > initialWidth + 40);
+        const int widerWidth = browser->sizes().first();
+        dragDivider(-55);
+        QTRY_VERIFY(browser->sizes().first() < widerWidth - 20);
+        const int selectedWidth = browser->sizes().first();
+
+        window.openSpectroscopy();
+        QVERIFY(tree->isVisible());
+        window.openFiles({file});
+        QCOMPARE(stack->currentWidget(), browser);
+        QVERIFY(tree->isVisible());
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QCOMPARE(browser->sizes().first(), selectedWidth);
+        QVERIFY(!window.isReading() && !stats->isEnabled());
+        auto *root = tree->topLevelItem(0);
+        QCOMPARE(root->childCount(), 0);
+        QVERIFY(!root->isExpanded());
+        root->setExpanded(true);
+        QTRY_VERIFY(root->childCount() > 0);
+        QVERIFY(window.currentData().values.isEmpty() && !stats->isEnabled());
+        window.selectPath("/entry/data/D_LAMBDA");
+        QTRY_VERIFY(!window.isReading());
+        QVERIFY(stats->isEnabled());
+        QString statistics;
+        QTimer::singleShot(0, &window, [&] {
+            if (auto *message = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                statistics = message->text();
+                message->accept();
+            }
+        });
+        stats->click();
+        QVERIFY(statistics.contains(QStringLiteral("总和")));
+        tabs->setCurrentIndex(1);
+        QVERIFY(!reset->isVisible());
+        window.close();
+        MainWindow reopened;
+        reopened.resize(window.size());
+        reopened.show();
+        QTRY_COMPARE(reopened.findChild<QSplitter *>("DataBrowserSplitter")->sizes().first(), selectedWidth);
     }
     void multipleBrowserFiles() {
         auto grid = QFileInfo(qEnvironmentVariable("XRI_TEST_FILE")).canonicalFilePath();
@@ -1281,33 +1881,19 @@ class GuiTests : public QObject {
             QSKIP("Real browser files unavailable");
         MainWindow window;
         window.show();
-        QStringList labels;
-        for (auto action : window.menuBar()->actions()) {
-            auto label = action->text();
-            label.remove(QRegularExpression("\\(&[A-Za-z]\\)"));
-            labels.append(label);
-        }
-        QCOMPARE(labels, QStringList({QString::fromUtf8("文件"), QString::fromUtf8("数据浏览器"), "ROI",
-                                      QString::fromUtf8("谱学"), QString::fromUtf8("成像"),
-                                      QString::fromUtf8("IXS衬度成像"), QString::fromUtf8("语言"),
-                                      QString::fromUtf8("帮助")}));
-        auto browser = window.findChild<QMenu *>("DataBrowserMenu");
-        auto fileMenu = window.findChild<QMenu *>("FileMenu");
-        QVERIFY(browser && fileMenu);
-        QVERIFY(browser->actions().contains(window.findChild<QAction *>("ResetBrowserPlot")));
-        QVERIFY(!fileMenu->actions().contains(window.findChild<QAction *>("ResetBrowserPlot")));
         window.openFile(grid);
+        window.selectPath("/entry/data/D_LAMBDA");
         window.setSliceIndex(0, 1000);
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.currentData().sum, 5274719.);
         window.openFile(scan);
+        QVERIFY(window.currentData().values.isEmpty());
+        window.selectPath("/entry/data/D_LAMBDA");
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.openedFiles().size(), 2);
         QCOMPARE(window.currentData().sum, 37754.);
-        auto files = window.findChild<QComboBox *>("BrowserFiles");
         auto tree = window.findChild<QTreeWidget *>("BrowserFileTree");
-        QVERIFY(files && tree);
-        QCOMPARE(files->count(), 2);
+        QVERIFY(tree);
         QCOMPARE(tree->topLevelItemCount(), 2);
         auto child = [](QTreeWidgetItem *parent, const QString &name) {
             for (int i = 0; i < parent->childCount(); ++i)
@@ -1319,14 +1905,16 @@ class GuiTests : public QObject {
         QVERIFY(entry);
         tree->topLevelItem(0)->setExpanded(true);
         entry->setExpanded(true);
+        QTRY_VERIFY(child(entry, "instrument"));
         auto instrument = child(entry, "instrument");
         QVERIFY(instrument);
         instrument->setExpanded(true);
+        QTRY_VERIFY(child(instrument, "M_DCM_B5Energy_setpoint"));
         auto energy = child(instrument, "M_DCM_B5Energy_setpoint");
         QVERIFY(energy);
         QCOMPARE(energy->text(1), QString("7056"));
         QCOMPARE(window.currentFile(), QFileInfo(scan).canonicalFilePath());
-        files->setCurrentIndex(0);
+        tree->setCurrentItem(tree->topLevelItem(0));
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.currentFile(), grid);
         QCOMPARE(window.currentData().sum, 5274719.);
@@ -1335,8 +1923,8 @@ class GuiTests : public QObject {
         window.setSliceIndex(0, 100);
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.currentData().sum, 19113.);
-        files->setCurrentIndex(1);
-        files->setCurrentIndex(0);
+        tree->setCurrentItem(tree->topLevelItem(1));
+        tree->setCurrentItem(tree->topLevelItem(0));
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.currentData().path, QString("/entry/data/D_MINIPIX"));
         QCOMPARE(window.currentData().sum, 19113.);
@@ -1344,6 +1932,8 @@ class GuiTests : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.openedFiles().size(), 2);
         QCOMPARE(window.findChild<QSpinBox *>("FrameIndex")->value(), 0);
+        QCOMPARE(tree->topLevelItem(0)->childCount(), 0);
+        QVERIFY(window.currentData().values.isEmpty());
         window.closeCurrentFile();
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.openedFiles().size(), 1);
@@ -1355,6 +1945,238 @@ class GuiTests : public QObject {
         QVERIFY(window.openedFiles().isEmpty() && window.currentFile().isEmpty() &&
                 window.currentData().values.isEmpty());
         QVERIFY(!window.findChild<QAction *>("ExportHdfFile")->isEnabled());
+    }
+    void startupMixedImport() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir database(temp.filePath("database"));
+        QVERIFY(database.mkpath("nested"));
+        const QFileInfo source(SpectrumFixture::create(database.path(), true));
+        const auto copy = database.filePath("nested/" + source.fileName());
+        QVERIFY(QFile::copy(source.filePath(), copy));
+        const auto discarded = database.filePath("discarded.nxs");
+        QVERIFY(QFile::copy(source.filePath(), discarded));
+        const auto invalid = database.filePath("invalid.nxs");
+        {
+            QFile badFile(invalid);
+            QVERIFY(badFile.open(QIODevice::WriteOnly));
+            QCOMPARE(badFile.write("invalid HDF5"), 12);
+        }
+        MainWindow window;
+        window.show();
+        auto *showImported = window.findChild<QToolButton *>("ShowImportedFiles");
+        QVERIFY(showImported && !showImported->isEnabled());
+
+        QTimer::singleShot(0, &window, [] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dialog->reject();
+        });
+        window.promptToLoadData();
+        QVERIFY(window.openedFiles().isEmpty());
+
+        const bool nonNative = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        const auto restore = qScopeGuard([nonNative] {
+            QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nonNative);
+        });
+        QElapsedTimer deadline;
+        deadline.start();
+        QTimer respond;
+        QPointer<QFileDialog> activePicker;
+        bool addedHdf = false, addedDatabase = false, confirmed = false, sawFileError = false;
+        QStringList pending;
+        connect(&respond, &QTimer::timeout, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            if (deadline.hasExpired(5000)) {
+                dialog->reject();
+            } else if (auto *picker = qobject_cast<QFileDialog *>(dialog)) {
+                if (activePicker == picker) {
+                    QMetaObject::invokeMethod(picker, "accept");
+                } else {
+                    activePicker = picker;
+                    const QFileInfo selection(picker->fileMode() == QFileDialog::Directory
+                                                  ? database.path() : source.filePath());
+                    picker->setDirectory(selection.absolutePath());
+                    picker->selectFile(selection.fileName());
+                    if (auto *name = picker->findChild<QLineEdit *>("fileNameEdit"))
+                        name->setText(selection.fileName());
+                }
+            } else if (auto *error = qobject_cast<QMessageBox *>(dialog)) {
+                sawFileError = error->icon() == QMessageBox::Critical &&
+                               error->windowTitle() == QStringLiteral("报错");
+                error->accept();
+            } else if (dialog->objectName() == "DatabaseHdfFilePicker") {
+                auto *files = dialog->findChild<QTableView *>("DatabaseHdfFiles");
+                auto *select = dialog->findChild<QPushButton *>("ImportSelectedDatabaseFiles");
+                if (files && select && files->model()->rowCount() == 4) {
+                    files->selectAll();
+                    select->click();
+                }
+            } else if (dialog->objectName() == "StartupDataImport") {
+                auto *list = dialog->findChild<QTreeWidget *>("PendingImportFiles");
+                auto *confirm = dialog->findChild<QPushButton *>("ConfirmStartupImport");
+                auto *hdf = dialog->findChild<QPushButton *>("StartupImportHdf");
+                auto *fromDatabase = dialog->findChild<QPushButton *>("StartupImportDatabase");
+                auto *remove = dialog->findChild<QPushButton *>("RemovePendingImportFiles");
+                if (!list || !confirm || !hdf || !fromDatabase || !remove)
+                    return;
+                if (!addedHdf && !confirm->isEnabled()) {
+                    addedHdf = true;
+                    QTimer::singleShot(0, hdf, &QPushButton::click);
+                } else if (addedHdf && !addedDatabase && list->topLevelItemCount() == 1) {
+                    addedDatabase = true;
+                    QTimer::singleShot(0, fromDatabase, &QPushButton::click);
+                } else if (addedDatabase && list->topLevelItemCount() == 4 && window.openedFiles().isEmpty()) {
+                    for (int i = 0; i < list->topLevelItemCount(); ++i) {
+                        auto *item = list->topLevelItem(i);
+                        if (item->text(0) == "discarded.nxs")
+                            item->setSelected(true);
+                    }
+                    remove->click();
+                    for (int i = 0; i < list->topLevelItemCount(); ++i)
+                        pending.append(list->topLevelItem(i)->text(1));
+                    confirmed = confirm->isEnabled();
+                    confirm->click();
+                }
+            }
+        });
+        respond.start(20);
+        window.promptToLoadData();
+        respond.stop();
+        QVERIFY(confirmed && sawFileError);
+        const auto canonicalCopy = QFileInfo(copy).canonicalFilePath();
+        QCOMPARE(pending, (QStringList{QDir::toNativeSeparators(source.canonicalFilePath()),
+                                      QDir::toNativeSeparators(QFileInfo(invalid).canonicalFilePath()),
+                                      QDir::toNativeSeparators(canonicalCopy)}));
+        QCOMPARE(window.openedFiles(), (QStringList{source.canonicalFilePath(), canonicalCopy}));
+        QVERIFY(showImported->isEnabled());
+
+        QStringList reviewedNames, reviewedPaths;
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            if (auto *list = dialog->findChild<QTreeWidget *>("ImportedBrowserFiles")) {
+                for (int i = 0; i < list->topLevelItemCount(); ++i) {
+                    reviewedNames.append(list->topLevelItem(i)->text(0));
+                    reviewedPaths.append(list->topLevelItem(i)->text(1));
+                }
+            }
+            dialog->reject();
+        });
+        showImported->click();
+        QCOMPARE(reviewedNames, (QStringList{source.fileName(), source.fileName()}));
+        QCOMPARE(reviewedPaths, (QStringList{pending.first(), pending.last()}));
+        window.closeAllFiles();
+        QVERIFY(!showImported->isEnabled());
+    }
+    void startupWorkspaceRestore() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QSettings settings;
+        const QString rootKey = "workspace/root";
+        const auto previousRoot = settings.value(rootKey);
+        const auto restoreSettings = qScopeGuard([&] {
+            if (previousRoot.isValid())
+                settings.setValue(rootKey, previousRoot);
+            else
+                settings.remove(rootKey);
+        });
+        const QDir source(temp.filePath(QStringLiteral("旧工作区")));
+        const QDir moved(temp.filePath(QStringLiteral("新工作区")));
+        QVERIFY(QDir().mkpath(source.path()));
+        QVERIFY(QDir().mkpath(moved.path()));
+        WorkspacePaths::setRoot(source.path());
+        const auto first = SpectrumFixture::create(source.path(), true);
+        const QString secondName = "another_scan.nxs", missingName = "missing_scan.nxs";
+        const auto second = source.filePath(secondName);
+        const auto missing = source.filePath(missingName);
+        QVERIFY(QFile::copy(first, second));
+        QVERIFY(QFile::copy(first, missing));
+        const QString manifest = "sample.workspace.json";
+        const QString lambda = "/entry/data/D_LAMBDA", mini = "/entry/data/D_MINIPIX";
+        {
+            MainWindow window;
+            window.show();
+            window.openFiles({first, second, missing});
+            window.activateFile(second);
+            window.selectPath(mini);
+            window.setSliceIndex(0, 7);
+            QTRY_COMPARE(window.currentData().path, mini);
+            window.activateFile(first);
+            window.selectPath(lambda);
+            window.setSliceIndex(0, 23);
+            QTRY_COMPARE(window.currentData().path, lambda);
+            window.findChild<QTabWidget *>("BrowserModes")->setCurrentIndex(1);
+            auto *save = window.findChild<QAction *>("SaveWorkspace");
+            QVERIFY(save);
+            chooseWorkflowFile(save, source.filePath(manifest));
+            QVERIFY(QFileInfo::exists(source.filePath(manifest)));
+        }
+        const auto firstName = QFileInfo(first).fileName();
+        for (const auto &name : {manifest, firstName, secondName})
+            QVERIFY(QFile::copy(source.filePath(name), moved.filePath(name)));
+        QVERIFY(!QFileInfo::exists(moved.filePath(missingName)));
+        const QString unrelated = "roi.json";
+        {
+            QFile invalid(moved.filePath(unrelated));
+            QVERIFY(invalid.open(QIODevice::WriteOnly));
+            QCOMPARE(invalid.write("{}"), 2);
+        }
+
+        MainWindow reopened;
+        reopened.show();
+        const bool nonNative = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        const auto restoreAttribute = qScopeGuard([nonNative] {
+            QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nonNative);
+        });
+        QElapsedTimer deadline;
+        deadline.start();
+        QTimer respond;
+        int pickerAttempts = 0;
+        bool reportedInvalid = false, reportedMissing = false;
+        connect(&respond, &QTimer::timeout, &reopened, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            if (deadline.hasExpired(7000)) {
+                dialog->reject();
+            } else if (auto *picker = qobject_cast<QFileDialog *>(dialog)) {
+                picker->setDirectory(moved.path());
+                picker->selectFile(reportedInvalid ? manifest : unrelated);
+                QMetaObject::invokeMethod(picker, "accept");
+            } else if (auto *error = qobject_cast<QMessageBox *>(dialog)) {
+                reportedInvalid |= error->icon() == QMessageBox::Critical &&
+                                   error->text() == QStringLiteral("无法恢复工作区。");
+                reportedMissing |= error->icon() == QMessageBox::Critical && error->text().contains(missingName);
+                error->accept();
+            } else if (dialog->objectName() == "StartupDataImport" &&
+                       pickerAttempts == int(reportedInvalid)) {
+                if (auto *restore = dialog->findChild<QPushButton *>("StartupRestoreWorkspace")) {
+                    ++pickerAttempts;
+                    QTimer::singleShot(0, restore, &QPushButton::click);
+                }
+            }
+        });
+        respond.start(20);
+        reopened.promptToLoadData();
+        respond.stop();
+        QCOMPARE(pickerAttempts, 2);
+        QVERIFY(reportedInvalid && reportedMissing);
+        QCOMPARE(WorkspacePaths::root(), moved.canonicalPath());
+        const auto restoredFirst = QFileInfo(moved.filePath(firstName)).canonicalFilePath();
+        const auto restoredSecond = QFileInfo(moved.filePath(secondName)).canonicalFilePath();
+        QCOMPARE(reopened.openedFiles(), (QStringList{restoredFirst, restoredSecond}));
+        QCOMPARE(reopened.currentFile(), restoredFirst);
+        QTRY_COMPARE(reopened.currentData().path, lambda);
+        QCOMPARE(reopened.findChild<QSpinBox *>("FrameIndex")->value(), 23);
+        QCOMPARE(reopened.findChild<QTabWidget *>("BrowserModes")->currentIndex(), 1);
+        reopened.activateFile(restoredSecond);
+        QTRY_COMPARE(reopened.currentData().path, mini);
+        QCOMPARE(reopened.findChild<QSpinBox *>("FrameIndex")->value(), 7);
     }
     void databaseFolderImport() {
         QTemporaryDir temp;
@@ -1399,6 +2221,16 @@ class GuiTests : public QObject {
                 dialog->reject();
                 return;
             }
+            if (auto *progress = dialog->findChild<QProgressBar *>("DataImportProgress")) {
+                if (!progressStarted) {
+                    progressStarted = progress->isVisible() && progress->value() == 0 && progress->maximum() == afterCtrl;
+                    connect(progress, &QProgressBar::valueChanged, &window, [&](int value) {
+                        if (value > 0)
+                            progressSteps.append(value);
+                    });
+                }
+                return;
+            }
             if (auto *picker = qobject_cast<QFileDialog *>(dialog)) {
                 if (pickedFolder) {
                     QMetaObject::invokeMethod(picker, "accept");
@@ -1415,8 +2247,7 @@ class GuiTests : public QObject {
                 return;
             auto *list = dialog->findChild<QTableView *>("DatabaseHdfFiles");
             auto *import = dialog->findChild<QPushButton *>("ImportSelectedDatabaseFiles");
-            auto *progress = dialog->findChild<QProgressBar *>("DatabaseImportProgress");
-            if (!list || !import || !progress || list->model()->rowCount() == 0)
+            if (!list || !import || list->model()->rowCount() == 0)
                 return;
             found = list->model()->rowCount();
             if (found != paths.size()) {
@@ -1436,18 +2267,12 @@ class GuiTests : public QObject {
             click(4, Qt::ControlModifier);
             afterCtrl = list->selectionModel()->selectedRows().size();
             testedSelection = import->isEnabled();
-            if (testedSelection) {
-                connect(progress, &QProgressBar::valueChanged, &window, [&](int value) {
-                    if (value > 0)
-                        progressSteps.append(value);
-                });
+            if (testedSelection)
                 import->click();
-                progressStarted = progress->isVisible() && progress->value() == 0 && progress->maximum() == afterCtrl;
-            } else {
+            else
                 dialog->reject();
-            }
         });
-        respond.start(20);
+        respond.start(5);
         action->trigger();
         respond.stop();
         QVERIFY(pickedFolder && testedSelection);
@@ -1471,9 +2296,21 @@ class GuiTests : public QObject {
         MainWindow window;
         window.openFiles({other, source});
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
+        int warnings = 0;
+        const auto dismissWarning = [&] {
+            if (auto *message = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                if (message->icon() == QMessageBox::Warning && message->windowTitle() == QStringLiteral("警告"))
+                    ++warnings;
+                message->accept();
+            }
+        };
+        QTimer::singleShot(0, &window, dismissWarning);
         QVERIFY(!window.exportFile(source));
+        QTimer::singleShot(0, &window, dismissWarning);
         QVERIFY(!window.exportFile(other));
+        QCOMPARE(warnings, 2);
         QVERIFY(!window.exportError().isEmpty());
+        QVERIFY(window.statusBar()->currentMessage() != window.exportError());
         QVERIFY(window.exportFile(out));
         window.closeCurrentFile();
         QTRY_VERIFY_WITH_TIMEOUT(!window.isExporting(), 10000);
@@ -1487,11 +2324,14 @@ class GuiTests : public QObject {
         QVERIFY(!digest(out).isEmpty());
         QCOMPARE(digest(source), digest(out));
         window.openFile(out);
+        window.selectPath("/entry/data/D_LAMBDA");
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.currentData().dims, QVector<quint64>({8, 47, 19}));
         QCOMPARE(window.openedFiles().size(), 2);
-        window.findChild<QAction *>("BrowserMode1")->trigger();
-        QCOMPARE(window.findChild<QTabWidget *>()->currentIndex(), 1);
+        auto *tabs = window.findChild<QTabWidget *>("BrowserModes");
+        QVERIFY(tabs);
+        tabs->setCurrentIndex(1);
+        QCOMPARE(tabs->currentIndex(), 1);
     }
     void imagingWorkflow() {
         QTemporaryDir temp;
@@ -1507,8 +2347,8 @@ class GuiTests : public QObject {
         QVERIFY(dialog);
         dialog->applyConfiguration(config);
         auto *localStatus = dialog->findChild<QLabel *>("ImagingStatus");
-        QVERIFY(localStatus && localStatus->isHidden());
-        QCOMPARE(window.statusBar()->currentMessage(), dialog->statusText());
+        QVERIFY(localStatus && localStatus->isVisible());
+        QVERIFY(localStatus->text().isEmpty());
         auto *band = dialog->findChild<QComboBox *>("integration.mode");
         auto *energy = dialog->findChild<QLineEdit *>("integration.energy_kev");
         auto *windows = dialog->findChild<QLineEdit *>("integration.windows_kev");
@@ -1588,7 +2428,7 @@ class GuiTests : public QObject {
         QTRY_VERIFY(logChoices->isVisible());
         logChoices->setCurrentRow(0);
         if (const auto screenshots = qEnvironmentVariable("XRI_WORKFLOW_SCREENSHOTS"); !screenshots.isEmpty())
-            QVERIFY(window.grab().save(screenshots + "/imaging-log.png"));
+            QVERIFY(dialog->grab().save(screenshots + "/imaging-log.png"));
         dialog->selectStep(3);
         {
             const auto outputDir = temp.filePath("output");
@@ -1655,7 +2495,7 @@ class GuiTests : public QObject {
             QVERIFY(dialog->grab().save(screenshots + "/profile-analysis.png"));
         dialog->selectStep(4);
         auto modelSplit = steps->widget(4)->findChild<QSplitter *>("ImagingModelSplitter");
-        auto model = dialog->findChild<QWidget *>("ImagingModel");
+        auto model = dialog->findChild<BondFigures *>("ImagingModel");
         auto modelSource = dialog->findChild<QComboBox *>("ImagingModelSource");
         auto threshold = dialog->findChild<QLineEdit *>("ImagingModelThreshold");
         QVERIFY(modelSplit && model && modelSource && threshold && model->isVisible() && buildModel->isEnabled());
@@ -1714,7 +2554,27 @@ class GuiTests : public QObject {
         QTest::mouseDClick(model, Qt::LeftButton, Qt::NoModifier, origin);
         QCOMPARE(model->grab().toImage(), initial);
 
-        QVERIFY(saveGif->isEnabled());
+        auto *meshFrom = dialog->findChild<QDoubleSpinBox *>("ImagingModelXFrom");
+        auto *meshTo = dialog->findChild<QDoubleSpinBox *>("ImagingModelXTo");
+        auto *meshAxes = dialog->findChild<QCheckBox *>("ImagingModelShowAxes");
+        auto *fullX = dialog->findChild<QPushButton *>("ImagingModelFullX");
+        QVERIFY(meshFrom && meshTo && meshAxes && fullX && saveGif->isEnabled());
+        const auto fullExport = model->rotationFrames(QSize(160, 160))(0.);
+        meshAxes->setChecked(false);
+        QVERIFY(!depth->isVisible() && model->grab().toImage() != initial);
+        meshTo->setValue(meshFrom->value());
+        const auto firstLayer = model->rotationFrames(QSize(160, 160));
+        if (firstLayer) {
+            QVERIFY(firstLayer(0.) != fullExport);
+        } else {
+            QVERIFY(!saveGif->isEnabled());
+        }
+        fullX->click();
+        QCOMPARE(meshTo->value(), meshTo->maximum());
+        QCOMPARE(model->rotationFrames(QSize(160, 160))(0.), fullExport);
+        meshAxes->setChecked(true);
+        QVERIFY(depth->isVisible() && saveGif->isEnabled());
+
         const auto gifBase = temp.filePath(QStringLiteral("模型旋转"));
         chooseWorkflowFile(saveGif, gifBase, 2.5);
         QTRY_VERIFY_WITH_TIMEOUT(!dialog->isBusy(), 15000);
@@ -2021,13 +2881,12 @@ class GuiTests : public QObject {
         auto *pages = workbench.findChild<QTabWidget *>("SpectroscopySteps");
         auto *source = workbench.findChild<QComboBox *>("MaskPreviewSource");
         QVERIFY(advance && pages && source && calculateMask && resetMask && maskFraction && localStatus);
-        QVERIFY(calculateMask->isHidden() && resetMask->isHidden() && localStatus->isHidden());
+        QVERIFY(calculateMask->isHidden() && resetMask->isHidden() && localStatus->isVisible());
         advance->click();
         QTRY_VERIFY_WITH_TIMEOUT(!workbench.isBusy(), 10000);
         QCOMPARE(pages->currentIndex(), 1);
         QVERIFY(calculateMask->isVisible() && calculateMask->geometry().right() < advance->geometry().left());
         QVERIFY(resetMask->isVisible() && resetMask->geometry().right() < calculateMask->geometry().left());
-        QCOMPARE(window.statusBar()->currentMessage(), workbench.statusText());
         QVERIFY(!workbench.hasCalibration());
         QCOMPARE(source->currentIndex(), 1);
         auto *lambda = pages->widget(1)->findChild<ScientificPlot *>("LambdaMaskPreview");
@@ -2160,7 +3019,7 @@ class GuiTests : public QObject {
         open->click();
         QVERIFY(finished);
         QCOMPARE(mini->data().sum, double(revisedCount));
-        QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("参数暂停生效")));
+        QVERIFY(workbench.statusText().contains(QStringLiteral("参数暂停生效")));
         QVERIFY(!corrections->item(1, 0)->text().endsWith(QStringLiteral("✓")));
         for (const int row : {0, 60})
             QVERIFY(corrections->item(row, 0)->text().endsWith(QStringLiteral("✓")));
@@ -2203,12 +3062,12 @@ class GuiTests : public QObject {
         QVERIFY(!advance->isEnabled() && !pages->isTabEnabled(2));
         advance->click();
         QCOMPARE(pages->currentIndex(), 1);
-        QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("当前使用谱分解掩膜")));
+        QVERIFY(workbench.statusText().contains(QStringLiteral("当前使用谱分解掩膜")));
         corrections->item(0, 1)->setText("invalid");
         calculateMask->click();
         QVERIFY(!workbench.isBusy() && workbench.hasCalibration() && !advance->isEnabled());
         QCOMPARE(mini->data().sum, double(revisedCount));
-        QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("ROI 修正必须为整数")));
+        QVERIFY(workbench.statusText().contains(QStringLiteral("ROI 修正必须为整数")));
         corrections->item(0, 1)->setText("0");
 
         auto *cancelMask = workbench.findChild<QPushButton *>("CancelSpectrumCalculation");
@@ -2272,9 +3131,9 @@ class GuiTests : public QObject {
         QCOMPARE(source->currentText(), QStringLiteral("原始 ROI 区域"));
         for (const int row : {0, 60})
             QVERIFY(!corrections->item(row, 0)->text().endsWith(QStringLiteral("✓")));
-        QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("当前使用原始 ROI")));
+        QVERIFY(workbench.statusText().contains(QStringLiteral("当前使用原始 ROI")));
         if (const auto screenshots = qEnvironmentVariable("XRI_WORKFLOW_SCREENSHOTS"); !screenshots.isEmpty())
-            QVERIFY(window.grab().save(screenshots + "/reset-masks.png"));
+            QVERIFY(workbench.grab().save(screenshots + "/reset-masks.png"));
         const auto resetPlan = temp.filePath("original-roi-plan.json");
         QVERIFY(workbench.saveConfiguration(resetPlan));
         {
@@ -2304,7 +3163,7 @@ class GuiTests : public QObject {
         QCOMPARE(mini->data().sum, 3.);
         QCOMPARE(lambda->data().sum, 6.);
         QVERIFY(!corrections->item(60, 0)->text().endsWith(QStringLiteral("✓")));
-        QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("已应用参数掩膜")));
+        QVERIFY(workbench.statusText().contains(QStringLiteral("已应用参数掩膜")));
         resetMask->click();
         QTRY_VERIFY_WITH_TIMEOUT(!workbench.isBusy(), 10000);
         QCOMPARE(mini->data().sum, 4.);
@@ -3260,6 +4119,8 @@ class GuiTests : public QObject {
         MainWindow window;
         window.show();
         window.openFile(file);
+        QVERIFY(window.currentData().values.isEmpty());
+        window.selectPath("/entry/data/D_LAMBDA");
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.currentData().width, 516);
         QVERIFY(window.windowTitle().contains("grid_scan"));
@@ -3269,6 +4130,7 @@ class GuiTests : public QObject {
         frame->setValue(1000);
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.currentData().sum, 5274719.0);
+        const auto firstFrame = window.currentData().values;
 
         // Keep a selected table visible when the frame changes.
         auto tabs = window.findChild<QTabWidget *>();
@@ -3278,6 +4140,10 @@ class GuiTests : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(tabs->currentIndex(), 1);
         QCOMPARE(window.currentData().sum, 2415629.0);
+        window.setSliceIndex(0, 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
+        QCOMPARE(window.currentData().sum, 5274719.0);
+        QCOMPARE(window.currentData().values.constData(), firstFrame.constData());
 
         // Multiple queued changes must resolve to the last selected dataset.
         window.setSliceIndex(0, 7055);
@@ -3301,6 +4167,7 @@ class GuiTests : public QObject {
         const QString scanFile = QFileInfo(file).dir().filePath("14516_scan_20260917142117_1.nxs");
         if (QFileInfo::exists(scanFile)) {
             window.openFile(scanFile);
+            window.selectPath("/entry/data/D_LAMBDA");
             QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
             QVERIFY(window.windowTitle().contains(QString::fromUtf8("scan · 一维扫描")));
             QCOMPARE(window.currentData().dims, QVector<quint64>({51, 516, 516}));
@@ -3315,6 +4182,8 @@ class GuiTests : public QObject {
             QCOMPARE(window.currentData().width, 51);
             QVERIFY(window.currentData().error.isEmpty());
             window.openFile(file);
+            QVERIFY(window.currentData().values.isEmpty());
+            window.selectPath("/entry/data/D_LAMBDA");
             QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
             QCOMPARE(frame->maximum(), 7055);
             QCOMPARE(frame->value(), 0);
@@ -3325,17 +4194,7 @@ class GuiTests : public QObject {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-#ifdef Q_OS_WIN
-    if (!qEnvironmentVariable("XRI_SPECTROSCOPY_SCREENSHOTS").isEmpty() ||
-        !qEnvironmentVariable("XRI_IMAGING_SCREENSHOTS").isEmpty() ||
-        !qEnvironmentVariable("XRI_WORKFLOW_SCREENSHOTS").isEmpty() ||
-        !qEnvironmentVariable("XRI_ROI_ML_SCREENSHOT").isEmpty() ||
-        !qEnvironmentVariable("XRI_BOND_SCREENSHOTS").isEmpty()) {
-        QFontDatabase::addApplicationFont("C:/Windows/Fonts/arial.ttf");
-        QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyh.ttc");
-        app.setFont(QFont("Microsoft YaHei", 9));
-    }
-#endif
+    UiTheme::configure(app);
     QCoreApplication::setOrganizationName("XRI-Tests");
     QCoreApplication::setApplicationName("XRI-Tests");
     QTemporaryDir settingsDirectory;

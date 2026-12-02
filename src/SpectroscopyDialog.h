@@ -8,6 +8,7 @@ class QTabWidget;
 class QDir;
 class QLineEdit;
 class QMenu;
+class QFormLayout;
 class QComboBox;
 class QCheckBox;
 class QDoubleSpinBox;
@@ -56,6 +57,7 @@ class SpectroscopyDialog : public QDialog {
     void statusChanged(const QString &text);
 
   private:
+    enum class ScanType { Xrs, Plasmon, Phonon, OtherIxs };
     enum class EdgeStatus { Pending, Combined, Partial, Completed };
     enum class MaskSource { Current, Parameters, Spectral, Original };
     struct EdgeConfiguration {
@@ -77,6 +79,7 @@ class SpectroscopyDialog : public QDialog {
         EdgeStatus status = EdgeStatus::Pending;
         QJsonObject lastSaved;
         QString targetElement, targetShell;
+        ScanType type = ScanType::Xrs;
     };
     struct Work {
         ElasticCalibration masks, calibration;
@@ -92,7 +95,12 @@ class SpectroscopyDialog : public QDialog {
     QJsonObject writeEdgeConfiguration(const EdgeConfiguration &) const;
     void applyEdgeConfiguration(const EdgeConfiguration &);
     bool validEdgeName(const QString &name, int except = -1) const;
-    void chooseNewEdgeGroup();
+    void chooseNewScanGroup();
+    bool addScanGroup(ScanType type, const QString &name, const QString &element = {}, const QString &shell = {});
+    static QString scanTypeName(ScanType type);
+    static QString scanTypeKey(ScanType type);
+    bool isXrsGroup() const;
+    int lastWorkflowPage() const;
     void switchEdgeGroup(int index);
     void refreshEdgeGroups();
     void chooseEdgeHfShells();
@@ -167,6 +175,8 @@ class SpectroscopyDialog : public QDialog {
     QSpinBox *m_roiSize = nullptr;
     QListWidget *m_files = nullptr;
     QTableWidget *m_edgeTable = nullptr;
+    QFormLayout *m_hfShellForm = nullptr;
+    QWidget *m_comptonInputs = nullptr;
     QPushButton *m_newEdge = nullptr, *m_renameEdge = nullptr, *m_removeEdge = nullptr,
                 *m_addScans = nullptr, *m_removeScans = nullptr, *m_saveConfig = nullptr;
     QTableWidget *m_corrections = nullptr, *m_fits = nullptr, *m_inclusion = nullptr;

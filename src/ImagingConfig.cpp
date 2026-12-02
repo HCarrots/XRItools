@@ -2,6 +2,7 @@
 #include "Absorption.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
+#include "AnalyzerGeometry.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -755,9 +756,13 @@ QJsonObject Imaging::defaults() {
                            {"max_iterations", 40000},
                            {"tolerance", 1e-6}}},
         {"runtime", QJsonObject{{"chunk_frames", 16}, {"output_dir", QJsonValue()}, {"threads", QJsonValue()}}},
+        // splat and store_crystals stay in the defaults so configurations written by
+        // earlier releases still load. Only the triangle splat and all-crystal storage
+        // exist, so their values are no longer validated.
         {"direct", QJsonObject{{"splat", "triangle"}, {"monitor_normalized", true},
-                               {"analyzer_kev", QJsonValue()}, {"q_inv_angstrom", QJsonValue()},
-                               {"geometry_source", "analytic"}, {"geometry_table", ""},
+                               {"analyzer_kev", QJsonValue()}, {"module_angles_deg", QJsonObject()},
+                               {"module_pitch_degrees", AnalyzerGeometry::defaultPitchDegrees},
+                               {"geometry_source", "analytic"}, {"geometry_table", ""}, {"elastic_scan_nxs", ""},
                                {"validate_against_reference", true}, {"store_crystals", "all"},
                                {"analytic", QJsonObject{{"magnification", 1.}, {"trajectory_angle_deg", 0.},
                                                         {"anchor", "roi_centroid"}, {"row_at_x0", QJsonValue()},
@@ -772,6 +777,7 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
     auto supplied = input;
     if (supplied.value("direct").isObject()) {
         auto direct = supplied["direct"].toObject();
+        direct.remove("q_inv_angstrom"); // Legacy fallback used to infer a crystal angle.
         if (direct.contains("q_geometry")) {
             const auto legacy = direct.take("q_geometry");
             if (!legacy.isString() || (direct.contains("geometry_table") && !legacy.toString().isEmpty() &&
@@ -961,15 +967,20 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
         };
         if (!sampleGeometry && geometrySource != "reference")
             failField("direct.geometry_source");
-        if (direct["splat"] != "triangle" || direct["store_crystals"] != "all" ||
-            !direct["monitor_normalized"].isBool() || !direct["validate_against_reference"].isBool())
+        if (!direct["monitor_normalized"].isBool() || !direct["validate_against_reference"].isBool())
             failField("direct");
-        for (const auto &key : {"analyzer_kev", "q_inv_angstrom"}) {
-            const auto value = direct[key];
-            if (!value.isNull() && (!isNumber(value) || value.toDouble() < 0. ||
-                                    (key == QStringLiteral("analyzer_kev") && value.toDouble() == 0.)))
-                failField("direct." + QString(key));
-        }
+        const auto energy = direct["analyzer_kev"];
+        if (!energy.isNull() && (!isNumber(energy) || energy.toDouble() <= 0.))
+            failField("direct.analyzer_kev");
+        const auto crystalPitch = direct["module_pitch_degrees"];
+        if (!isNumber(crystalPitch) || crystalPitch.toDouble() < 0. || crystalPitch.toDouble() > 90.)
+            failField("direct.module_pitch_degrees");
+        if (!direct["module_angles_deg"].isObject())
+            failField("direct.module_angles_deg");
+        const auto overrides = direct["module_angles_deg"].toObject();
+        for (auto it = overrides.constBegin(); it != overrides.constEnd(); ++it)
+            if (!AnalyzerGeometry::modules().contains(it.key()) || !isNumber(it.value()))
+                failField("direct.module_angles_deg." + it.key());
         const auto anchor = analytic["anchor"].toString();
         if (anchor != "roi_centroid" && anchor != "detector_center" && anchor != "explicit")
             failField("direct.analytic.anchor");
@@ -1000,6 +1011,10 @@ QJsonObject Imaging::config(const QJsonObject &input, const QString &directory) 
                 fail(QCoreApplication::translate("BondVolume", "找不到晶体几何 TSV：%1。").arg(path));
             direct["geometry_table"] = path;
         }
+        if (!direct["elastic_scan_nxs"].isString())
+            failField("direct.elastic_scan_nxs");
+        const auto elastic = direct["elastic_scan_nxs"].toString().trimmed();
+        direct["elastic_scan_nxs"] = elastic.isEmpty() ? QString{} : QFileInfo(QDir(directory), elastic).absoluteFilePath();
         c["direct"] = direct;
     }
     return c;
