@@ -15,6 +15,7 @@ struct SpectrumFile {
     qsizetype skipped = 0;
 
     static SpectrumFile read(const QString &path);
+    static bool hasHeader(const QString &path);
     static QString displayName(const QString &path);
 };
 

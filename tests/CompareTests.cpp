@@ -9,16 +9,20 @@
 #include <QMimeData>
 #include <QRawFont>
 #include "compare/Export.h"
+#include <QAction>
 #include <QDir>
+#include <QFileDialog>
 #include <QPdfDocument>
 #include <QSvgRenderer>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
 #include <QTreeWidget>
+#include <algorithm>
 #include <cmath>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 using namespace compare;
@@ -32,16 +36,29 @@ private slots:
     void projects();
     void comparisonAndRender();
     void windowGroups();
+    void importArbitraryNames();
     void exports();
     void realCarbon();
 };
 
-static QString writeFile(const QTemporaryDir &directory, const QByteArray &bytes) {
-    const QString path = directory.filePath(QStringLiteral("spectrum_data.txt"));
+static QString writeFile(const QTemporaryDir &directory, const QByteArray &bytes,
+                         const QString &name = QStringLiteral("spectrum_data.txt")) {
+    const QString path = directory.filePath(name);
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
         return {};
     return path;
+}
+
+static void dropUrls(ProjectWindow &window, const QList<QUrl> &urls) {
+    QMimeData dropped;
+    dropped.setUrls(urls);
+    QDragEnterEvent enter(QPoint(400, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&window, &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(QPointF(400, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&window, &drop);
+    QVERIFY(drop.isAccepted());
 }
 
 void CompareTests::initTestCase() {
@@ -271,6 +288,72 @@ void CompareTests::windowGroups() {
     QCOMPARE(missing->foreground(0).color(), QColor("#656f79"));
     QVERIFY(canvas->curves()[0].plotted.isEmpty());
 }
+void CompareTests::importArbitraryNames() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(QDir(directory.path()).mkpath("batch/first/second/third"));
+    const QByteArray tsv = QByteArray::fromHex("efbbbf") +
+        "Intensity\t energy Transfer ( eV )\r\n2\t280\r\n3\t290\r\n2\t310\r\n";
+    const auto selected = writeFile(directory, tsv, QStringLiteral("样品 1.CSV"));
+    const auto dropped = writeFile(directory, tsv, QStringLiteral("sample.compare.json"));
+    const auto noExtension = writeFile(directory, tsv, QStringLiteral("batch/first/second/无后缀"));
+    const auto otherExtension = writeFile(directory, tsv, QStringLiteral("batch/first/second/sample.bin"));
+    QVERIFY(!selected.isEmpty() && !dropped.isEmpty() && !noExtension.isEmpty() && !otherExtension.isEmpty());
+    QVERIFY(!writeFile(directory, tsv, "batch/first/second/third/ignored").isEmpty());
+    QVERIFY(!writeFile(directory, QByteArray("\0", 1) + tsv, "batch/notes.bin").isEmpty());
+
+    const auto path = directory.filePath("project.compare.json");
+    QString error;
+    QVERIFY2(CompareProject::create("Import").save(path, error), qPrintable(error));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.show();
+    const auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
+    QVERIFY(canvas);
+    const auto actions = window.findChildren<QAction *>();
+    const auto add = std::find_if(actions.cbegin(), actions.cend(), [](const QAction *action) {
+        return action->text() == QStringLiteral("添加谱");
+    });
+    QVERIFY(add != actions.cend() && (*add)->isEnabled());
+
+    const bool previouslyNonNative = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QTimer::singleShot(0, &window, [&] {
+        auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        auto *chooser = qobject_cast<QFileDialog *>(modal);
+        if (!chooser) {
+            if (modal)
+                modal->reject();
+            QFAIL("File chooser did not open.");
+        }
+        QTimer::singleShot(2000, modal, &QDialog::reject);
+        chooser->selectFile(selected);
+        modal->accept();
+    });
+    (*add)->trigger();
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previouslyNonNative);
+    QCOMPARE(canvas->curves().size(), 1);
+    QCOMPARE(canvas->curves().first().style.displayName, QStringLiteral("样品 1.CSV"));
+
+    dropUrls(window, {QUrl::fromLocalFile(dropped)});
+    QCOMPARE(canvas->curves().size(), 2);
+    dropUrls(window, {QUrl::fromLocalFile(directory.filePath("batch"))});
+    QCOMPARE(canvas->curves().size(), 4);
+    for (const auto &curve : canvas->curves())
+        QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
+    CompareProject loaded;
+    QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
+    QStringList sources;
+    for (const auto &series : loaded.groups.first().series)
+        sources.append(series.sourcePath);
+    QCOMPARE(sources.size(), 4);
+    for (const auto &source : {selected, dropped, noExtension, otherExtension})
+        QVERIFY(sources.contains(QFileInfo(source).canonicalFilePath()));
+}
+
 void CompareTests::exports() {
     QTemporaryDir directory;
     const auto path = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n290\t4\n310\t2\n");
@@ -347,15 +430,8 @@ void CompareTests::realCarbon() {
     ProjectWindow window;
     QVERIFY(window.openProject(projectPath));
     window.show();
-    QMimeData dropped;
-    dropped.setUrls({QUrl::fromLocalFile(results.absoluteFilePath(diamond.first())),
-                     QUrl::fromLocalFile(results.absoluteFilePath(graphite.first()))});
-    QDragEnterEvent enter(QPoint(400, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(&window, &enter);
-    QVERIFY(enter.isAccepted());
-    QDropEvent drop(QPointF(400, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(&window, &drop);
-    QVERIFY(drop.isAccepted());
+    dropUrls(window, {QUrl::fromLocalFile(results.absoluteFilePath(diamond.first() + "/spectrum_data.txt")),
+                      QUrl::fromLocalFile(results.absoluteFilePath(graphite.first() + "/spectrum_data.txt"))});
     QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
     const auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
     QVERIFY(canvas);

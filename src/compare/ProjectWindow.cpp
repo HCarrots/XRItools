@@ -78,13 +78,13 @@ QString pathKey(const QString &path) {
 }
 
 void findSpectra(const QFileInfo &entry, int depth, QStringList &paths) {
-    if (entry.isFile() && entry.fileName().compare("spectrum_data.txt", Qt::CaseInsensitive) == 0) {
+    if (entry.isFile()) {
         const auto path = entry.canonicalFilePath();
-        if (!path.isEmpty() && !paths.contains(path))
+        if (!path.isEmpty() && !paths.contains(path) && SpectrumFile::hasHeader(path))
             paths.append(path);
     } else if (entry.isDir() && depth >= 0) {
         const auto children = QDir(entry.absoluteFilePath()).entryInfoList(
-            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
+            QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
         for (const auto &child : children)
             findSpectra(child, depth - 1, paths);
     }
@@ -212,7 +212,7 @@ void ProjectWindow::setupMenus() {
     down_ = add(groupMenu_, "下移组", [this] { editGroup(Down); });
     toolbar->addAction(add(seriesMenu_, "添加谱", [this] {
         addFiles(QFileDialog::getOpenFileNames(this, "添加谱", settings_.value("compare/lastDirectory").toString(),
-                                             "谱学结果 (spectrum_data.txt)"));
+                                             "所有文件 (*)"));
     }));
     copy_ = add(seriesMenu_, "复制到另一组", [this] { copySeries(); });
     remove_ = add(seriesMenu_, "移除系列", [this] {
@@ -940,8 +940,9 @@ void ProjectWindow::addFiles(const QStringList &paths) {
     QString selected;
     QStringList errors;
     for (const auto &path : paths) {
-        const auto source = QFileInfo(path).canonicalFilePath();
-        if (source.isEmpty() || QFileInfo(source).fileName().compare("spectrum_data.txt", Qt::CaseInsensitive) != 0) {
+        const QFileInfo file(path);
+        const auto source = file.canonicalFilePath();
+        if (!file.isFile() || source.isEmpty()) {
             errors.append(path);
             continue;
         }
@@ -1005,16 +1006,26 @@ void ProjectWindow::dropEvent(QDropEvent *event) {
     const auto urls = event->mimeData()->urls();
     if (urls.size() == 1 && urls.first().isLocalFile() &&
         urls.first().toLocalFile().endsWith(".compare.json", Qt::CaseInsensitive)) {
-        if (openProject(urls.first().toLocalFile()))
-            event->acceptProposedAction();
-        return;
+        const auto path = urls.first().toLocalFile();
+        if (QFileInfo(path).isFile() && !SpectrumFile::hasHeader(path)) {
+            if (openProject(path))
+                event->acceptProposedAction();
+            return;
+        }
     }
     QStringList paths;
-    for (const auto &url : urls)
-        if (url.isLocalFile())
-            findSpectra(QFileInfo(url.toLocalFile()), 2, paths);
+    for (const auto &url : urls) {
+        if (!url.isLocalFile())
+            continue;
+        const QFileInfo entry(url.toLocalFile());
+        if (entry.isDir())
+            findSpectra(entry, 2, paths);
+        else if (entry.isFile())
+            paths.append(entry.canonicalFilePath());
+    }
+    paths.removeDuplicates();
     if (paths.isEmpty()) {
-        QMessageBox::warning(this, "未找到谱线", "未找到 spectrum_data.txt。");
+        QMessageBox::warning(this, "未找到谱线", "目录中没有带能量列表头的谱线文件。");
         return;
     }
     if (!project_)

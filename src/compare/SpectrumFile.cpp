@@ -14,6 +14,31 @@ QString columnKey(QString name) {
     static const QRegularExpression spaces(QStringLiteral("\\s+"));
     return name.remove(spaces).toCaseFolded();
 }
+
+bool isEnergyKey(const QString &key) {
+    return key == QStringLiteral("energytransfer(ev)") || key == QStringLiteral("energy(ev)");
+}
+
+QStringList readHeader(QFile &file) {
+    const auto prefix = file.peek(4096);
+    const auto newline = prefix.indexOf('\n');
+    const auto nul = prefix.indexOf('\0');
+    if (nul >= 0 && (newline < 0 || nul < newline))
+        return {};
+    auto header = QString::fromUtf8(file.readLine()).split(QLatin1Char('\t'));
+    if (header.first().startsWith(QChar::ByteOrderMark))
+        header.first().remove(0, 1);
+    return header;
+}
+}
+
+bool SpectrumFile::hasHeader(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    const auto header = readHeader(file);
+    return std::any_of(header.cbegin(), header.cend(),
+        [](const QString &column) { return isEnergyKey(columnKey(column)); });
 }
 
 SpectrumFile SpectrumFile::read(const QString &path) {
@@ -23,18 +48,13 @@ SpectrumFile SpectrumFile::read(const QString &path) {
         data.error = file.errorString();
         return data;
     }
-    auto headerLine = QString::fromUtf8(file.readLine());
-    while (headerLine.endsWith(QLatin1Char('\n')) || headerLine.endsWith(QLatin1Char('\r')))
-        headerLine.chop(1);
-    auto header = headerLine.split(QLatin1Char('\t'));
-    if (!header.isEmpty() && header.first().startsWith(QChar::ByteOrderMark))
-        header.first().remove(0, 1);
+    const auto header = readHeader(file);
     QList<qsizetype> candidates;
     qsizetype energyColumn = -1;
     qsizetype intensityColumn = -1;
     for (qsizetype i = 0; i < header.size(); ++i) {
         const auto key = columnKey(header[i]);
-        if (key == QStringLiteral("energytransfer(ev)") || key == QStringLiteral("energy(ev)")) {
+        if (isEnergyKey(key)) {
             if (energyColumn >= 0) {
                 data.error = QStringLiteral("能量列表头重复。");
                 return data;
@@ -144,7 +164,13 @@ SpectrumFile SpectrumFile::read(const QString &path) {
 
 QString SpectrumFile::displayName(const QString &path) {
     static const QRegularExpression suffix(QStringLiteral("_\\d{8}_\\d{6}_\\d{3}_[0-9a-fA-F]{8,}$"));
-    return QFileInfo(path).dir().dirName().remove(suffix);
+    const QFileInfo file(path);
+    if (file.fileName().compare(QStringLiteral("spectrum_data.txt"), Qt::CaseInsensitive) == 0) {
+        const auto name = file.dir().dirName().remove(suffix);
+        if (!name.isEmpty())
+            return name;
+    }
+    return file.fileName();
 }
 
 double interpolate(const QVector<double> &x, const QVector<double> &y, double position) {
