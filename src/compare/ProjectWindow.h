@@ -3,6 +3,7 @@
 
 #include <QMainWindow>
 #include <QSettings>
+#include <functional>
 
 class QAction;
 class QCheckBox;
@@ -21,8 +22,12 @@ class QTreeWidget;
 
 namespace compare {
 class ProjectWindow : public QMainWindow {
+    Q_OBJECT
+
 public:
-    explicit ProjectWindow(QWidget *parent = nullptr);
+    using Relaunch = std::function<bool(const QStringList &)>;
+    explicit ProjectWindow(QWidget *parent = nullptr, Relaunch relaunch = {},
+                           const QString &language = QStringLiteral("zh_CN"));
     bool openProject(const QString &path);
 
 protected:
@@ -52,6 +57,7 @@ private:
     QWidget *groupPanel();
     QWidget *seriesPanel();
     void setupMenus();
+    bool restartForLanguage(const QString &language);
     void recent();
     void remember();
     void startProject();
@@ -77,6 +83,8 @@ private:
     void exportCurrent(bool all);
 
     QSettings settings_;
+    Relaunch relaunch_;
+    QString language_;
     std::optional<CompareProject> project_;
     QHash<QString, SpectrumFile> files_;
     QString path_, selection_;

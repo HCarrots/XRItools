@@ -1,5 +1,6 @@
 #include "Export.h"
 
+#include <QCoreApplication>
 #include <QImage>
 #include <QPageLayout>
 #include <QPainter>
@@ -94,7 +95,7 @@ QString exportBaseName(QString name) {
 bool exportGroup(const QString &path, ExportFormat format, double widthMm, const EnergyGroup &group,
                  const RootCanvas &canvas, QString &error) {
     if (format != ExportFormat::Tsv && (!std::isfinite(widthMm) || widthMm < 30 || widthMm > 400)) {
-        error = QStringLiteral("图幅宽度必须在 30 至 400 mm 之间。");
+        error = QCoreApplication::translate("CompareExport", "图幅宽度必须在 30 至 400 mm 之间。");
         return false;
     }
     QSaveFile file(path);
@@ -139,7 +140,7 @@ bool exportGroup(const QString &path, ExportFormat format, double widthMm, const
         break;
     }
     if (!ok) {
-        error = file.error() == QFileDevice::NoError ? QStringLiteral("无法生成导出文件。") : file.errorString();
+        error = file.error() == QFileDevice::NoError ? QCoreApplication::translate("CompareExport", "无法生成导出文件。") : file.errorString();
         return false;
     }
     if (!file.commit()) {

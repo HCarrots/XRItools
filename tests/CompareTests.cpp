@@ -4,6 +4,7 @@
 
 #include "compare/ProjectWindow.h"
 #include "compare/RootStyle.h"
+#include "UiLanguage.h"
 #include "UiTheme.h"
 #include <QDragEnterEvent>
 #include <QMimeData>
@@ -18,6 +19,10 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
+#include <QScopeGuard>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <algorithm>
 #include <cmath>
@@ -41,6 +46,7 @@ private slots:
     void importArbitraryNames();
     void exports();
     void realCarbon();
+    void languageSwitch();
 };
 
 static QString writeFile(const QTemporaryDir &directory, const QByteArray &bytes,
@@ -532,5 +538,86 @@ void CompareTests::realCarbon() {
             QVERIFY2(exportGroup(QDir(qa).filePath(file), format, 177.8, group, *canvas, error), qPrintable(error));
     }
 }
+void CompareTests::languageSwitch() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    const auto path = directory.filePath("Language test.compare.json");
+    QString error;
+    QVERIFY2(CompareProject::create("Language test").save(path, error), qPrintable(error));
+
+    const auto previousDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreDialogs = qScopeGuard([previousDialogs] {
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previousDialogs);
+    });
+    QTranslator chineseTranslation;
+    UiLanguage::configure(*qApp, "zh_CN", chineseTranslation, ":/i18n/xri_compare_en.qm");
+    QVERIFY(!chineseTranslation.isEmpty());
+    QStringList arguments;
+    {
+        ProjectWindow chinese(nullptr, [&](const QStringList &args) {
+            arguments = args;
+            return true;
+        });
+        QVERIFY(chinese.openProject(path));
+        chinese.show();
+        auto *menu = chinese.findChild<QMenu *>("LanguageMenu");
+        auto *english = chinese.findChild<QAction *>("Language_en");
+        auto *mandarin = chinese.findChild<QAction *>("Language_zh_CN");
+        QVERIFY(menu && english && mandarin);
+        QCOMPARE(menu->title(), QStringLiteral("语言(&L)"));
+        QVERIFY(mandarin->isChecked());
+
+        auto *automatic = chinese.findChild<QCheckBox *>("compareAutoWindow");
+        QVERIFY(automatic);
+        automatic->setChecked(false);
+        QVERIFY(chinese.isWindowModified());
+        bool prompted = false;
+        QTimer::singleShot(0, &chinese, [&] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                prompted = true;
+                dialog->reject();
+            }
+        });
+        english->trigger();
+        QVERIFY(prompted);
+        QVERIFY(arguments.isEmpty());
+        QVERIFY(chinese.isVisible() && mandarin->isChecked());
+        QTRY_VERIFY_WITH_TIMEOUT(!chinese.isWindowModified(), 2000);
+
+        english->trigger();
+        QCOMPARE(arguments, (QStringList{"--language", "en", "--project", path}));
+        QVERIFY(!chinese.isVisible());
+    }
+    QCoreApplication::removeTranslator(&chineseTranslation);
+
+    QTranslator englishTranslation;
+    UiLanguage::configure(*qApp, "en", englishTranslation, ":/i18n/xri_compare_en.qm");
+    const auto removeEnglish = qScopeGuard([&englishTranslation] { QCoreApplication::removeTranslator(&englishTranslation); });
+    QVERIFY(!englishTranslation.isEmpty());
+    ProjectWindow english(nullptr, [&](const QStringList &args) {
+        arguments = args;
+        return true;
+    }, "en");
+    QVERIFY(english.openProject(path));
+    english.show();
+    auto *menu = english.findChild<QMenu *>("LanguageMenu");
+    auto *englishOption = english.findChild<QAction *>("Language_en");
+    auto *chineseOption = english.findChild<QAction *>("Language_zh_CN");
+    auto *automatic = english.findChild<QCheckBox *>("compareAutoWindow");
+    auto *normalization = english.findChild<QComboBox *>("compareNormalization");
+    QVERIFY(menu && englishOption && chineseOption && automatic && normalization);
+    QCOMPARE(menu->title(), QStringLiteral("&Language"));
+    QCOMPARE(automatic->text(), QStringLiteral("Auto"));
+    QCOMPARE(normalization->currentText(), QStringLiteral("Area"));
+    QVERIFY(englishOption->isChecked());
+    QVERIFY(!automatic->isChecked());
+    const auto invalid = SpectrumFile::read(writeFile(directory, "X\tIntensity\n1\t2\n"));
+    QVERIFY(invalid.error.startsWith("Missing the Energy Transfer"));
+    chineseOption->trigger();
+    QCOMPARE(arguments, (QStringList{"--language", "zh_CN", "--project", path}));
+}
+
 QTEST_MAIN(CompareTests)
 #include "CompareTests.moc"

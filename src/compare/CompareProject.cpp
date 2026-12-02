@@ -1,5 +1,6 @@
 #include "CompareProject.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -40,7 +41,7 @@ struct JsonObject {
     }
 
     static void fail(const QString &key) {
-        throw QStringLiteral("项目字段无效：%1").arg(key);
+        throw QCoreApplication::translate("CompareProject", "项目字段无效：%1").arg(key);
     }
 
     QString string(const QString &key) const { return value(key, QJsonValue::String).toString(); }
@@ -147,7 +148,7 @@ CompareProject CompareProject::create(const QString &name) {
 EnergyGroup &CompareProject::addGroup() {
     EnergyGroup group;
     group.id = newId();
-    group.name = QStringLiteral("能区组 %1").arg(groups.size() + 1);
+    group.name = QCoreApplication::translate("CompareProject", "能区组 %1").arg(groups.size() + 1);
     group.window = defaults.window;
     group.autoWindow = true;
     group.widthMm = defaults.widthMm;
@@ -168,12 +169,12 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
     QJsonParseError parse;
     const auto document = QJsonDocument::fromJson(file.readAll(), &parse);
     if (parse.error != QJsonParseError::NoError || !document.isObject()) {
-        error = QStringLiteral("项目 JSON 无效：%1").arg(parse.errorString());
+        error = QCoreApplication::translate("CompareProject", "项目 JSON 无效：%1").arg(parse.errorString());
         return false;
     }
     const JsonObject root{document.object()};
     if (root.data.value("schema") != schema || root.data.value("version") != 1) {
-        error = QStringLiteral("仅支持 xri.compare.project 版本 1。");
+        error = QCoreApplication::translate("CompareProject", "仅支持 xri.compare.project 版本 1。");
         return false;
     }
     try {

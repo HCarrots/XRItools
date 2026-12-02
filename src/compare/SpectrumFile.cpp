@@ -1,5 +1,6 @@
 #include "SpectrumFile.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -56,7 +57,7 @@ SpectrumFile SpectrumFile::read(const QString &path) {
         const auto key = columnKey(header[i]);
         if (isEnergyKey(key)) {
             if (energyColumn >= 0) {
-                data.error = QStringLiteral("能量列表头重复。");
+                data.error = QCoreApplication::translate("SpectrumFile", "能量列表头重复。");
                 return data;
             }
             energyColumn = i;
@@ -67,7 +68,7 @@ SpectrumFile SpectrumFile::read(const QString &path) {
         }
     }
     if (energyColumn < 0) {
-        data.error = QStringLiteral("缺少 Energy Transfer (eV) 或 Energy(eV) 列。");
+        data.error = QCoreApplication::translate("SpectrumFile", "缺少 Energy Transfer (eV) 或 Energy(eV) 列。");
         return data;
     }
 
@@ -104,7 +105,7 @@ SpectrumFile SpectrumFile::read(const QString &path) {
             continue;
         const auto name = header[candidates[i]].trimmed();
         if (data.channels.contains(name, Qt::CaseInsensitive)) {
-            data.error = QStringLiteral("通道表头重复：%1").arg(name);
+            data.error = QCoreApplication::translate("SpectrumFile", "通道表头重复：%1").arg(name);
             return data;
         }
         selected.append(i);
@@ -113,11 +114,11 @@ SpectrumFile SpectrumFile::read(const QString &path) {
             data.defaultChannel = name;
     }
     if (data.channels.isEmpty()) {
-        data.error = QStringLiteral("文件中没有数值强度通道。");
+        data.error = QCoreApplication::translate("SpectrumFile", "文件中没有数值强度通道。");
         return data;
     }
     if (data.defaultChannel.isEmpty())
-        data.warnings.append(QStringLiteral("缺少 Intensity，请选择数值通道。"));
+        data.warnings.append(QCoreApplication::translate("SpectrumFile", "缺少 Intensity，请选择数值通道。"));
 
     const qsizetype total = rows.size();
     rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const Row &row) {
@@ -126,24 +127,24 @@ SpectrumFile SpectrumFile::read(const QString &path) {
     }), rows.end());
     data.skipped = total - rows.size();
     if (data.skipped > total / 100) {
-        data.error = QStringLiteral("跳过 %1/%2 行，非数值或非有限数据超过 1%。").arg(data.skipped).arg(total);
+        data.error = QCoreApplication::translate("SpectrumFile", "跳过 %1/%2 行，非数值或非有限数据超过 1%。").arg(data.skipped).arg(total);
         return data;
     }
     if (data.skipped)
-        data.warnings.append(QStringLiteral("已跳过 %1 行无效数据。").arg(data.skipped));
+        data.warnings.append(QCoreApplication::translate("SpectrumFile", "已跳过 %1 行无效数据。").arg(data.skipped));
     const auto ascending = [](const Row &a, const Row &b) { return a.energy < b.energy; };
     if (!std::is_sorted(rows.begin(), rows.end(), ascending)) {
         std::stable_sort(rows.begin(), rows.end(), ascending);
-        data.warnings.append(QStringLiteral("能量已按升序排序。"));
+        data.warnings.append(QCoreApplication::translate("SpectrumFile", "能量已按升序排序。"));
     }
     const auto distinct = std::unique(rows.begin(), rows.end(),
         [](const Row &a, const Row &b) { return a.energy == b.energy; });
     if (distinct != rows.end()) {
         rows.erase(distinct, rows.end());
-        data.warnings.append(QStringLiteral("重复能量点保留首行。"));
+        data.warnings.append(QCoreApplication::translate("SpectrumFile", "重复能量点保留首行。"));
     }
     if (rows.size() < 2) {
-        data.error = QStringLiteral("至少需要两个不同的有效能量点。");
+        data.error = QCoreApplication::translate("SpectrumFile", "至少需要两个不同的有效能量点。");
         return data;
     }
     data.values.resize(selected.size());

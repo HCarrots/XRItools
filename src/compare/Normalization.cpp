@@ -1,6 +1,7 @@
 #include "Normalization.h"
 #include "SpectrumFile.h"
 
+#include <QCoreApplication>
 #include <algorithm>
 #include <cmath>
 
@@ -79,18 +80,18 @@ NormalizedSpectrum normalize(const QVector<double> &x, const QVector<double> &y,
                              Range window, const Normalization &settings) {
     NormalizedSpectrum result;
     if (!window.valid() || x.size() < 2 || x.size() != y.size()) {
-        result.error = QStringLiteral("归一化窗口或数据无效。");
+        result.error = QCoreApplication::translate("CompareNormalization", "归一化窗口或数据无效。");
         return result;
     }
     const auto overlap = clipped(x, window);
     if (!overlap.valid()) {
-        result.error = QStringLiteral("谱线与能区窗口无重叠（覆盖率 0%）。");
+        result.error = QCoreApplication::translate("CompareNormalization", "谱线与能区窗口无重叠（覆盖率 0%）。");
         return result;
     }
     result.coverage = (overlap.high - overlap.low) / (window.high - window.low);
     auto corrected = y;
     if (settings.baselineEnabled && !subtractBaseline(x, corrected, settings.baseline)) {
-        result.error = QStringLiteral("基线区间至少需要两个可拟合的能量点。");
+        result.error = QCoreApplication::translate("CompareNormalization", "基线区间至少需要两个可拟合的能量点。");
         return result;
     }
     result.area = integrate(x, corrected, overlap);
@@ -111,7 +112,7 @@ NormalizedSpectrum normalize(const QVector<double> &x, const QVector<double> &y,
         const auto first = std::lower_bound(x.begin(), x.end(), settings.edge.low) - x.begin();
         const auto last = std::upper_bound(x.begin(), x.end(), settings.edge.high) - x.begin();
         if (!settings.edge.valid() || first >= last) {
-            result.error = QStringLiteral("前边区内没有可用能量点。");
+            result.error = QCoreApplication::translate("CompareNormalization", "前边区内没有可用能量点。");
             return result;
         }
         double sum = 0;
@@ -122,14 +123,14 @@ NormalizedSpectrum normalize(const QVector<double> &x, const QVector<double> &y,
     }
     }
     if (!std::isfinite(result.divisor) || result.divisor == 0) {
-        result.error = QStringLiteral("归一化除数为零或非有限值。");
+        result.error = QCoreApplication::translate("CompareNormalization", "归一化除数为零或非有限值。");
         return result;
     }
     const double multiplier = settings.mode == NormalizationMode::Area && settings.percent ? 100.0 : 1.0;
     for (double &value : corrected) {
         value = (value / result.divisor) * multiplier;
         if (!std::isfinite(value)) {
-            result.error = QStringLiteral("归一化产生非有限值。");
+            result.error = QCoreApplication::translate("CompareNormalization", "归一化产生非有限值。");
             return result;
         }
     }

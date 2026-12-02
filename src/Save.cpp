@@ -1,5 +1,6 @@
 #include "Save.h"
 #include "ImagingIO.h"
+#include "UiLanguage.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -276,6 +277,9 @@ bool StateStore::saveLanguage(const QString &language) {
     }
     return writeSetting(ini, entry, language) || writeSetting(portable, entry, language);
 }
+
+QString UiLanguage::preference() { return StateStore::language(); }
+bool UiLanguage::savePreference(const QString &language) { return StateStore::saveLanguage(language); }
 
 QString SavePaths::root() { return StateStore::value(StateStore::Key::Workspace).toString(); }
 void SavePaths::setRoot(const QString &path) {

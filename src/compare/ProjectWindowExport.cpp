@@ -17,16 +17,16 @@ void ProjectWindow::exportCurrent(bool all) {
     if (!active)
         return;
     QDialog dialog(this);
-    dialog.setWindowTitle(all ? "导出全部组" : "导出当前组");
+    dialog.setWindowTitle(all ? tr("导出全部组") : tr("导出当前组"));
     auto *layout = new QFormLayout(&dialog);
     auto *format = new QComboBox(&dialog);
     format->addItems({"PNG · 300 dpi", "SVG", "PDF", "TSV"});
-    layout->addRow("格式", format);
+    layout->addRow(tr("格式"), format);
     auto *width = new QComboBox(&dialog);
-    width->addItem(all ? QStringLiteral("使用各组设置") : QStringLiteral("组设置 · %1 mm").arg(active->widthMm), 0.0);
-    width->addItem("单栏 · 3.4 in", 86.36);
-    width->addItem("双栏 · 7 in", 177.8);
-    layout->addRow("图宽", width);
+    width->addItem(all ? tr("使用各组设置") : tr("组设置 · %1 mm").arg(active->widthMm), 0.0);
+    width->addItem(tr("单栏 · 3.4 in"), 86.36);
+    width->addItem(tr("双栏 · 7 in"), 177.8);
+    layout->addRow(tr("图宽"), width);
     connect(format, &QComboBox::currentIndexChanged, width,
             [width](int index) { width->setEnabled(index != int(ExportFormat::Tsv)); });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
@@ -46,7 +46,7 @@ void ProjectWindow::exportCurrent(bool all) {
 
     QStringList outputs;
     if (all) {
-        const auto directory = QFileDialog::getExistingDirectory(this, "选择导出目录", suggestion);
+        const auto directory = QFileDialog::getExistingDirectory(this, tr("选择导出目录"), suggestion);
         if (directory.isEmpty())
             return;
         QSet<QString> used;
@@ -61,20 +61,20 @@ void ProjectWindow::exportCurrent(bool all) {
             existing += QFileInfo::exists(path);
             outputs.append(path);
         }
-        if (existing && QMessageBox::question(this, "确认覆盖",
-            QStringLiteral("替换导出目录中已有的 %1 个文件？").arg(existing), QMessageBox::Yes | QMessageBox::Cancel,
+        if (existing && QMessageBox::question(this, tr("确认覆盖"),
+            tr("替换导出目录中已有的 %1 个文件？").arg(existing), QMessageBox::Yes | QMessageBox::Cancel,
             QMessageBox::Cancel) != QMessageBox::Yes)
             return;
     } else {
-        auto path = QFileDialog::getSaveFileName(this, "保存导出",
+        auto path = QFileDialog::getSaveFileName(this, tr("保存导出"),
             QDir(suggestion).filePath(stem(*active) + '.' + extension),
             QStringLiteral("%1 (*.%2)").arg(extension.toUpper(), extension));
         if (path.isEmpty())
             return;
         if (!path.endsWith('.' + extension, Qt::CaseInsensitive)) {
             path += '.' + extension;
-            if (QFileInfo::exists(path) && QMessageBox::question(this, "确认覆盖",
-                QStringLiteral("替换 %1？").arg(QFileInfo(path).fileName()), QMessageBox::Yes | QMessageBox::Cancel,
+            if (QFileInfo::exists(path) && QMessageBox::question(this, tr("确认覆盖"),
+                tr("替换 %1？").arg(QFileInfo(path).fileName()), QMessageBox::Yes | QMessageBox::Cancel,
                 QMessageBox::Cancel) != QMessageBox::Yes)
                 return;
         }
@@ -101,6 +101,6 @@ void ProjectWindow::exportCurrent(bool all) {
         save(ready, canvas);
     }
     if (!errors.isEmpty())
-        QMessageBox::critical(this, "导出失败", errors.join('\n'));
+        QMessageBox::critical(this, tr("导出失败"), errors.join('\n'));
 }
 } // namespace compare

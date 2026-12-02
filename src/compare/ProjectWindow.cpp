@@ -3,6 +3,8 @@
 #include "UiTheme.h"
 
 #include <QAction>
+#include <QActionGroup>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -49,7 +51,7 @@ QDoubleSpinBox *number(QWidget *parent, double min = -1e50, double max = 1e50, i
 
 QComboBox *modes(QWidget *parent) {
     auto *combo = new QComboBox(parent);
-    combo->addItems({"无", "面积", "峰值", "前边均值"});
+    combo->addItems({ProjectWindow::tr("无"), ProjectWindow::tr("面积"), ProjectWindow::tr("峰值"), ProjectWindow::tr("前边均值")});
     return combo;
 }
 
@@ -116,10 +118,10 @@ Range ProjectWindow::RangeFields::get() const {
 
 void ProjectWindow::NormFields::add(QFormLayout *form, QWidget *parent) {
     mode = modes(parent);
-    percent = new QCheckBox("百分比", parent);
-    baseline = new QCheckBox("扣基线", parent);
-    form->addRow("归一化", row(parent, {mode, percent}));
-    form->addRow("前边区 (eV)", edge.create(parent));
+    percent = new QCheckBox(tr("百分比"), parent);
+    baseline = new QCheckBox(tr("扣基线"), parent);
+    form->addRow(tr("归一化"), row(parent, {mode, percent}));
+    form->addRow(tr("前边区 (eV)"), edge.create(parent));
     form->addRow(baseline, background.create(parent));
     const auto enable = [fields = *this] {
         fields.percent->setEnabled(fields.mode->currentIndex() == int(NormalizationMode::Area));
@@ -147,8 +149,9 @@ Normalization ProjectWindow::NormFields::get() const {
             baseline->isChecked(), background.get()};
 }
 
-ProjectWindow::ProjectWindow(QWidget *parent)
-    : QMainWindow(parent), settings_("XRItools", "XRICompare") {
+ProjectWindow::ProjectWindow(QWidget *parent, Relaunch relaunch, const QString &language)
+    : QMainWindow(parent), settings_("XRItools", "XRICompare"),
+      relaunch_(std::move(relaunch)), language_(language) {
     resize(1150, 750);
     setAcceptDrops(true);
     autosave_ = new QTimer(this);
@@ -166,11 +169,31 @@ ProjectWindow::ProjectWindow(QWidget *parent)
 }
 
 void ProjectWindow::setupMenus() {
-    auto *file = menuBar()->addMenu("项目");
-    groupMenu_ = menuBar()->addMenu("能区组");
-    seriesMenu_ = menuBar()->addMenu("系列");
-    auto *exports = menuBar()->addMenu("导出");
-    auto *toolbar = addToolBar("项目");
+    auto *file = menuBar()->addMenu(tr("项目"));
+    groupMenu_ = menuBar()->addMenu(tr("能区组"));
+    seriesMenu_ = menuBar()->addMenu(tr("系列"));
+    auto *exports = menuBar()->addMenu(tr("导出"));
+    auto *languageMenu = menuBar()->addMenu(tr("语言(&L)"));
+    languageMenu->setObjectName("LanguageMenu");
+    auto *choices = new QActionGroup(languageMenu);
+    const auto addLanguage = [&](const QString &label, const QString &code) {
+        auto *action = languageMenu->addAction(label);
+        action->setObjectName("Language_" + code);
+        action->setCheckable(true);
+        action->setChecked(code == language_);
+        action->setData(code);
+        choices->addAction(action);
+    };
+    addLanguage(QStringLiteral("简体中文"), "zh_CN");
+    addLanguage(QStringLiteral("English"), "en");
+    connect(choices, &QActionGroup::triggered, this, [this, choices](const QAction *action) {
+        const auto language = action->data().toString();
+        if (language != language_ && !restartForLanguage(language)) {
+            for (auto *option : choices->actions())
+                option->setChecked(option->data().toString() == language_);
+        }
+    });
+    auto *toolbar = addToolBar(tr("项目"));
     toolbar->setMovable(false);
     const auto add = [this](QMenu *menu, const QString &name, auto task,
                             const QKeySequence &shortcut = {}, bool inProject = true) {
@@ -181,12 +204,12 @@ void ProjectWindow::setupMenus() {
             projectActions_.append(action);
         return action;
     };
-    add(file, "新建项目", [this] { startProject(); }, QKeySequence::New, false);
-    toolbar->addAction(add(file, "打开项目", [this] { chooseProject(); }, QKeySequence::Open, false));
-    toolbar->addAction(add(file, "保存", [this] { save(); }, QKeySequence::Save));
-    add(file, "另存为", [this] { save(true); }, QKeySequence::SaveAs);
-    add(file, "项目默认值", [this] { editDefaults(); });
-    add(file, "关闭项目", [this] {
+    add(file, tr("新建项目"), [this] { startProject(); }, QKeySequence::New, false);
+    toolbar->addAction(add(file, tr("打开项目"), [this] { chooseProject(); }, QKeySequence::Open, false));
+    toolbar->addAction(add(file, tr("保存"), [this] { save(); }, QKeySequence::Save));
+    add(file, tr("另存为"), [this] { save(true); }, QKeySequence::SaveAs);
+    add(file, tr("项目默认值"), [this] { editDefaults(); });
+    add(file, tr("关闭项目"), [this] {
         if (!allowClose())
             return;
         autosave_->stop();
@@ -200,22 +223,22 @@ void ProjectWindow::setupMenus() {
         title();
     }, QKeySequence::Close);
     toolbar->addSeparator();
-    toolbar->addAction(add(groupMenu_, "新建组", [this] {
+    toolbar->addAction(add(groupMenu_, tr("新建组"), [this] {
         project_->addGroup();
         modified();
         refresh();
     }));
-    add(groupMenu_, "重命名组", [this] { editGroup(Rename); });
-    add(groupMenu_, "复制组", [this] { editGroup(Copy); });
-    delete_ = add(groupMenu_, "删除组", [this] { editGroup(Remove); });
-    up_ = add(groupMenu_, "上移组", [this] { editGroup(Up); });
-    down_ = add(groupMenu_, "下移组", [this] { editGroup(Down); });
-    toolbar->addAction(add(seriesMenu_, "添加谱", [this] {
-        addFiles(QFileDialog::getOpenFileNames(this, "添加谱", settings_.value("compare/lastDirectory").toString(),
-                                             "所有文件 (*)"));
+    add(groupMenu_, tr("重命名组"), [this] { editGroup(Rename); });
+    add(groupMenu_, tr("复制组"), [this] { editGroup(Copy); });
+    delete_ = add(groupMenu_, tr("删除组"), [this] { editGroup(Remove); });
+    up_ = add(groupMenu_, tr("上移组"), [this] { editGroup(Up); });
+    down_ = add(groupMenu_, tr("下移组"), [this] { editGroup(Down); });
+    toolbar->addAction(add(seriesMenu_, tr("添加谱"), [this] {
+        addFiles(QFileDialog::getOpenFileNames(this, tr("添加谱"), settings_.value("compare/lastDirectory").toString(),
+                                             tr("所有文件 (*)")));
     }));
-    copy_ = add(seriesMenu_, "复制到另一组", [this] { copySeries(); });
-    remove_ = add(seriesMenu_, "移除系列", [this] {
+    copy_ = add(seriesMenu_, tr("复制到另一组"), [this] { copySeries(); });
+    remove_ = add(seriesMenu_, tr("移除系列"), [this] {
         auto *active = group();
         if (active->comparison.reference == selection_)
             active->comparison.reference.clear();
@@ -224,8 +247,30 @@ void ProjectWindow::setupMenus() {
         refresh();
     });
     toolbar->addSeparator();
-    toolbar->addAction(add(exports, "导出当前组", [this] { exportCurrent(false); }));
-    add(exports, "导出全部组", [this] { exportCurrent(true); });
+    toolbar->addAction(add(exports, tr("导出当前组"), [this] { exportCurrent(false); }));
+    add(exports, tr("导出全部组"), [this] { exportCurrent(true); });
+}
+
+bool ProjectWindow::restartForLanguage(const QString &language) {
+    const bool savePending = autosave_->isActive();
+    autosave_->stop();
+    const bool quitOnClose = QApplication::quitOnLastWindowClosed();
+    QApplication::setQuitOnLastWindowClosed(false);
+    const bool closed = close();
+    QStringList arguments{"--language", language};
+    if (!path_.isEmpty())
+        arguments << "--project" << path_;
+    const bool relaunched = closed && relaunch_ && relaunch_(arguments);
+    QApplication::setQuitOnLastWindowClosed(quitOnClose);
+    if (relaunched)
+        return true;
+    if (savePending && dirty_)
+        autosave_->start();
+    if (closed) {
+        show();
+        QMessageBox::critical(this, tr("语言切换失败"), tr("无法重新启动 XRICompare。"));
+    }
+    return false;
 }
 
 QWidget *ProjectWindow::startup() {
@@ -241,11 +286,11 @@ QWidget *ProjectWindow::startup() {
     font.setBold(true);
     heading->setFont(font);
     layout->addWidget(heading);
-    auto *create = new QPushButton("新建项目", center);
-    auto *open = new QPushButton("打开项目", center);
+    auto *create = new QPushButton(tr("新建项目"), center);
+    auto *open = new QPushButton(tr("打开项目"), center);
     layout->addWidget(row(center, {create, open}));
     layout->addSpacing(12);
-    layout->addWidget(new QLabel("最近项目", center));
+    layout->addWidget(new QLabel(tr("最近项目"), center));
     recent_ = new QListWidget(center);
     recent_->setMaximumHeight(208);
     layout->addWidget(recent_);
@@ -272,8 +317,8 @@ QWidget *ProjectWindow::editor() {
     right->setChildrenCollapsible(false);
     canvas_ = new RootCanvas(right);
     panels_ = new QTabWidget(right);
-    panels_->addTab(groupPanel(), "能区组");
-    panels_->addTab(seriesPanel(), "系列");
+    panels_->addTab(groupPanel(), tr("能区组"));
+    panels_->addTab(seriesPanel(), tr("系列"));
     split->setStretchFactor(1, 1);
     split->setSizes({235, 915});
     right->setStretchFactor(0, 1);
@@ -307,29 +352,29 @@ QWidget *ProjectWindow::groupPanel() {
     auto *norm = column(layout, 0);
     auto *comparison = column(layout, 1);
     auto *axes = column(layout, 2);
-    autoWindow_ = new QCheckBox("自动", page);
+    autoWindow_ = new QCheckBox(tr("自动"), page);
     autoWindow_->setObjectName("compareAutoWindow");
-    autoWindow_->setToolTip("取组内谱线的最低和最高能量。");
-    norm->addRow("窗口 (eV)", row(page, {window_.create(page, "compareWindow"), autoWindow_}));
+    autoWindow_->setToolTip(tr("取组内谱线的最低和最高能量。"));
+    norm->addRow(tr("窗口 (eV)"), row(page, {window_.create(page, "compareWindow"), autoWindow_}));
     norm_.add(norm, page);
     norm_.mode->setObjectName("compareNormalization");
 
     comparison_ = new QComboBox(page);
-    comparison_->addItems({"叠加", "瀑布", "比值"});
+    comparison_->addItems({tr("叠加"), tr("瀑布"), tr("比值")});
     reference_ = new QComboBox(page);
     reference_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     reference_->setMinimumContentsLength(8);
     step_ = number(page);
-    reverse_ = new QCheckBox("反转顺序", page);
-    comparison->addRow("比较", comparison_);
-    comparison->addRow("间距", row(page, {step_, reverse_}));
-    comparison->addRow("参考谱", reference_);
+    reverse_ = new QCheckBox(tr("反转顺序"), page);
+    comparison->addRow(tr("比较"), comparison_);
+    comparison->addRow(tr("间距"), row(page, {step_, reverse_}));
+    comparison->addRow(tr("参考谱"), reference_);
 
-    manualX_ = new QCheckBox("限定 X", page);
-    manualY_ = new QCheckBox("限定 Y", page);
-    log_ = new QCheckBox("对数 Y", page);
-    grid_ = new QCheckBox("网格", page);
-    invert_ = new QCheckBox("反转 X", page);
+    manualX_ = new QCheckBox(tr("限定 X"), page);
+    manualY_ = new QCheckBox(tr("限定 Y"), page);
+    log_ = new QCheckBox(tr("对数 Y"), page);
+    grid_ = new QCheckBox(tr("网格"), page);
+    invert_ = new QCheckBox(tr("反转 X"), page);
     axes->addRow(manualX_, xRange_.create(page));
     axes->addRow(manualY_, yRange_.create(page));
     axes->addRow(row(page, {log_, grid_, invert_}));
@@ -358,27 +403,27 @@ QWidget *ProjectWindow::seriesPanel() {
     auto *values = column(layout, 2);
     label_ = new QLineEdit(page);
     channel_ = new QComboBox(page);
-    visible_ = new QCheckBox("显示", page);
-    override_ = new QPushButton("归一化设置", page);
-    identity->addRow("名称", label_);
-    identity->addRow("通道", channel_);
+    visible_ = new QCheckBox(tr("显示"), page);
+    override_ = new QPushButton(tr("归一化设置"), page);
+    identity->addRow(tr("名称"), label_);
+    identity->addRow(tr("通道"), channel_);
     identity->addRow(row(page, {visible_, override_}));
 
-    color_ = new QPushButton("颜色", page);
+    color_ = new QPushButton(tr("颜色"), page);
     marker_ = new QComboBox(page);
-    marker_->addItem("无", "none");
-    marker_->addItem("圆", "circle");
-    marker_->addItem("方", "square");
-    marker_->addItem("三角", "triangle");
+    marker_->addItem(tr("无"), "none");
+    marker_->addItem(tr("圆"), "circle");
+    marker_->addItem(tr("方"), "square");
+    marker_->addItem(tr("三角"), "triangle");
     width_ = number(page, .1, 20, 1);
     style->addRow(color_);
-    style->addRow("标记", marker_);
-    style->addRow("线宽", width_);
+    style->addRow(tr("标记"), marker_);
+    style->addRow(tr("线宽"), width_);
 
     scale_ = number(page);
     offset_ = number(page);
-    values->addRow("倍率", scale_);
-    values->addRow("偏移", offset_);
+    values->addRow(tr("倍率"), scale_);
+    values->addRow(tr("偏移"), offset_);
     info_ = new QLabel(page);
     info_->setWordWrap(true);
     info_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -394,7 +439,7 @@ QWidget *ProjectWindow::seriesPanel() {
     connect(override_, &QPushButton::clicked, this, [this] { editOverride(); });
     connect(color_, &QPushButton::clicked, this, [this] {
         auto *entry = series();
-        const auto color = QColorDialog::getColor(QColor(entry->colorKey), this, "系列颜色");
+        const auto color = QColorDialog::getColor(QColor(entry->colorKey), this, tr("系列颜色"));
         if (color.isValid() && color.name() != entry->colorKey) {
             entry->colorKey = color.name();
             modified();
@@ -431,8 +476,8 @@ void ProjectWindow::startProject() {
     if (!allowClose())
         return;
     bool accepted = false;
-    const auto name = QInputDialog::getText(this, "新建项目", "项目名称", QLineEdit::Normal,
-                                           "多谱比较", &accepted).trimmed();
+    const auto name = QInputDialog::getText(this, tr("新建项目"), tr("项目名称"), QLineEdit::Normal,
+                                           tr("多谱比较"), &accepted).trimmed();
     if (!accepted || name.isEmpty())
         return;
     project_ = CompareProject::create(name);
@@ -445,8 +490,8 @@ void ProjectWindow::startProject() {
 }
 
 void ProjectWindow::chooseProject() {
-    const auto path = QFileDialog::getOpenFileName(this, "打开项目", QFileInfo(path_).absolutePath(),
-                                                   "XRICompare 项目 (*.compare.json)");
+    const auto path = QFileDialog::getOpenFileName(this, tr("打开项目"), QFileInfo(path_).absolutePath(),
+                                                   tr("XRICompare 项目 (*.compare.json)"));
     if (!path.isEmpty())
         openProject(path);
 }
@@ -456,7 +501,7 @@ bool ProjectWindow::openProject(const QString &path) {
     CompareProject loaded;
     QString error;
     if (!CompareProject::load(path, loaded, error)) {
-        QMessageBox::critical(this, "打开项目失败", error);
+        QMessageBox::critical(this, tr("打开项目失败"), error);
         return false;
     }
     project_ = std::move(loaded);
@@ -474,7 +519,7 @@ bool ProjectWindow::openProject(const QString &path) {
 bool ProjectWindow::allowClose() {
     if (!dirty_)
         return true;
-    const auto answer = QMessageBox::question(this, "保存项目", QStringLiteral("保存对 %1 的修改？").arg(project_->name),
+    const auto answer = QMessageBox::question(this, tr("保存项目"), tr("保存对 %1 的修改？").arg(project_->name),
         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
     if (answer == QMessageBox::Save)
         return save();
@@ -488,20 +533,20 @@ bool ProjectWindow::save(bool asNew) {
     QString destination = path_;
     if (asNew || destination.isEmpty()) {
         const auto suggestion = destination.isEmpty() ? project_->name + ".compare.json" : destination;
-        destination = QFileDialog::getSaveFileName(this, "保存项目", suggestion, "XRICompare 项目 (*.compare.json)");
+        destination = QFileDialog::getSaveFileName(this, tr("保存项目"), suggestion, tr("XRICompare 项目 (*.compare.json)"));
         if (destination.isEmpty())
             return false;
         if (!destination.endsWith(".compare.json", Qt::CaseInsensitive)) {
             destination += ".compare.json";
-            if (QFileInfo::exists(destination) && QMessageBox::question(this, "确认覆盖",
-                QStringLiteral("替换 %1？").arg(QFileInfo(destination).fileName()), QMessageBox::Yes | QMessageBox::Cancel,
+            if (QFileInfo::exists(destination) && QMessageBox::question(this, tr("确认覆盖"),
+                tr("替换 %1？").arg(QFileInfo(destination).fileName()), QMessageBox::Yes | QMessageBox::Cancel,
                 QMessageBox::Cancel) != QMessageBox::Yes)
                 return false;
         }
     }
     QString error;
     if (!project_->save(destination, error)) {
-        QMessageBox::critical(this, "保存项目失败", error);
+        QMessageBox::critical(this, tr("保存项目失败"), error);
         return false;
     }
     path_ = QFileInfo(destination).absoluteFilePath();
@@ -565,7 +610,7 @@ void ProjectWindow::refresh(const QString &selected) {
                 if (spectrum.id == selection_ && entry.id == project_->activeGroup)
                     current = child;
                 if (!spectrum.available) {
-                    child->setText(0, seriesText(spectrum) + " · 缺失");
+                    child->setText(0, seriesText(spectrum) + tr(" · 缺失"));
                     child->setForeground(0, QColor("#656f79"));
                 }
             }
@@ -602,7 +647,7 @@ void ProjectWindow::loadControls() {
     step_->setValue(active->comparison.offset);
     reverse_->setChecked(active->comparison.reverse);
     reference_->clear();
-    reference_->addItem("请选择", QString{});
+    reference_->addItem(tr("请选择"), QString{});
     for (const auto &candidate : active->series)
         reference_->addItem(seriesText(candidate), candidate.id);
     reference_->setCurrentIndex(std::max(0, reference_->findData(active->comparison.reference)));
@@ -629,8 +674,8 @@ void ProjectWindow::loadControls() {
     offset_->setValue(entry->offset);
     width_->setValue(entry->lineWidth);
     marker_->setCurrentIndex(std::max(0, marker_->findData(entry->marker)));
-    color_->setText(QStringLiteral("颜色 %1").arg(entry->colorKey));
-    override_->setText(entry->normalizationOverride ? "自定义归一化" : "继承组归一化");
+    color_->setText(tr("颜色 %1").arg(entry->colorKey));
+    override_->setText(entry->normalizationOverride ? tr("自定义归一化") : tr("继承组归一化"));
     channel_->clear();
     const auto file = files_.constFind(entry->sourcePath);
     if (file != files_.cend() && file->error.isEmpty())
@@ -697,8 +742,8 @@ void ProjectWindow::draw() {
         if (groupItem && i < groupItem->childCount()) {
             auto *item = groupItem->child(int(i));
             const auto label = seriesText(entry);
-            item->setText(0, !entry.available ? label + " · 缺失" : !curve.error.isEmpty() ? label + " · 无效"
-                            : !curve.warnings.isEmpty() ? label + " · 警告" : label);
+            item->setText(0, !entry.available ? label + tr(" · 缺失") : !curve.error.isEmpty() ? label + tr(" · 无效")
+                            : !curve.warnings.isEmpty() ? label + tr(" · 警告") : label);
             const QColor color = !entry.available || !entry.visible ? QColor("#656f79")
                 : !curve.error.isEmpty() ? QColor("#8c2330") : !curve.warnings.isEmpty() ? QColor("#674800") : QColor();
             item->setData(0, Qt::ForegroundRole, color.isValid() ? QVariant::fromValue(QBrush(color)) : QVariant{});
@@ -713,7 +758,7 @@ void ProjectWindow::draw() {
         if (entry.id == selection_) {
             const auto file = files_.constFind(entry.sourcePath);
             if (file != files_.cend() && !file->energy.isEmpty()) {
-                notes.prepend(QStringLiteral("%1–%2 eV  ·  步长中位数 %3 eV  ·  通道 %4  ·  跳过 %5 行")
+                notes.prepend(tr("%1–%2 eV  ·  步长中位数 %3 eV  ·  通道 %4  ·  跳过 %5 行")
                     .arg(file->energy.first()).arg(file->energy.last()).arg(file->step)
                     .arg(file->channels.join(", ")).arg(file->skipped));
             }
@@ -722,9 +767,9 @@ void ProjectWindow::draw() {
     }
     QStringList status;
     if (invalid)
-        status.append(QStringLiteral("%1 条谱无效").arg(invalid));
+        status.append(tr("%1 条谱无效").arg(invalid));
     if (warnings)
-        status.append(QStringLiteral("%1 条谱有警告").arg(warnings));
+        status.append(tr("%1 条谱有警告").arg(warnings));
     UiTheme::setStatus(status_, status.join("  ·  "),
         invalid ? UiTheme::Tone::Error : warnings ? UiTheme::Tone::Warning : UiTheme::Tone::Neutral);
     canvas_->setData(*active, std::move(curves));
@@ -746,7 +791,7 @@ void ProjectWindow::applyGroup() {
     if (!window.valid() || !normalization.edge.valid() || !normalization.baseline.valid() ||
         (plot.xRange && !plot.xRange->valid()) ||
         (plot.yRange && (!plot.yRange->valid() || (plot.logY && plot.yRange->low <= 0)))) {
-        UiTheme::setStatus(status_, "上限须大于下限，对数 Y 的下限须大于零。", UiTheme::Tone::Warning);
+        UiTheme::setStatus(status_, tr("上限须大于下限，对数 Y 的下限须大于零。"), UiTheme::Tone::Warning);
         return;
     }
     const Comparison comparison{ComparisonMode(comparison_->currentIndex()), step_->value(),
@@ -794,7 +839,7 @@ void ProjectWindow::applySeries() {
             return other.id != entry->id && pathKey(other.sourcePath) == pathKey(entry->sourcePath) && other.channel == channel;
         });
         if (duplicate != active->series.end()) {
-            if (QMessageBox::question(this, "替换系列", "替换同一路径与通道的系列？",
+            if (QMessageBox::question(this, tr("替换系列"), tr("替换同一路径与通道的系列？"),
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
                 loadControls();
                 return;
@@ -826,14 +871,14 @@ void ProjectWindow::applySeries() {
 
 void ProjectWindow::editDefaults() {
     QDialog dialog(this);
-    dialog.setWindowTitle("项目默认值");
+    dialog.setWindowTitle(tr("项目默认值"));
     auto *layout = new QFormLayout(&dialog);
     auto *mode = modes(&dialog);
     auto *width = number(&dialog, 30, 400, 2);
     RangeFields window;
-    layout->addRow("窗口 (eV)", window.create(&dialog));
-    layout->addRow("归一化", mode);
-    layout->addRow("图宽 (mm)", width);
+    layout->addRow(tr("窗口 (eV)"), window.create(&dialog));
+    layout->addRow(tr("归一化"), mode);
+    layout->addRow(tr("图宽 (mm)"), width);
     window.set(project_->defaults.window);
     mode->setCurrentIndex(int(project_->defaults.normalization));
     width->setValue(project_->defaults.widthMm);
@@ -843,7 +888,7 @@ void ProjectWindow::editDefaults() {
         if (window.get().valid())
             dialog.accept();
         else
-            QMessageBox::warning(&dialog, "窗口无效", "窗口上限须大于下限。");
+            QMessageBox::warning(&dialog, tr("窗口无效"), tr("窗口上限须大于下限。"));
     });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() == QDialog::Accepted) {
@@ -856,9 +901,9 @@ void ProjectWindow::editOverride() {
     auto *entry = series();
     auto *active = group();
     QDialog dialog(this);
-    dialog.setWindowTitle("系列归一化");
+    dialog.setWindowTitle(tr("系列归一化"));
     auto *layout = new QFormLayout(&dialog);
-    auto *inherit = new QCheckBox("继承能区组", &dialog);
+    auto *inherit = new QCheckBox(tr("继承能区组"), &dialog);
     inherit->setChecked(!entry->normalizationOverride);
     auto *form = new QWidget(&dialog);
     auto *inputs = new QFormLayout(form);
@@ -869,7 +914,7 @@ void ProjectWindow::editOverride() {
     layout->addRow(form);
     RangeFields window;
     NormFields normalization;
-    inputs->addRow("窗口 (eV)", window.create(form));
+    inputs->addRow(tr("窗口 (eV)"), window.create(form));
     normalization.add(inputs, form);
     const auto effective = entry->normalizationOverride.value_or(SeriesNormalization{active->window, active->normalization});
     window.set(effective.window);
@@ -881,7 +926,7 @@ void ProjectWindow::editOverride() {
                                      normalization.background.get().valid()))
             dialog.accept();
         else
-            QMessageBox::warning(&dialog, "区间无效", "区间上限须大于下限。");
+            QMessageBox::warning(&dialog, tr("区间无效"), tr("区间上限须大于下限。"));
     });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() == QDialog::Accepted) {
@@ -901,7 +946,7 @@ void ProjectWindow::editGroup(int operation) {
     switch (operation) {
     case Rename: {
         bool accepted = false;
-        const auto name = QInputDialog::getText(this, "重命名组", "能区组名称", QLineEdit::Normal,
+        const auto name = QInputDialog::getText(this, tr("重命名组"), tr("能区组名称"), QLineEdit::Normal,
                                                active->name, &accepted).trimmed();
         if (!accepted || name.isEmpty() || name == active->name)
             return;
@@ -911,7 +956,7 @@ void ProjectWindow::editGroup(int operation) {
     case Copy: {
         auto copy = *active;
         copy.id = newId();
-        copy.name += " 副本";
+        copy.name += tr(" 副本");
         for (auto &entry : copy.series) {
             const auto id = newId();
             if (copy.comparison.reference == entry.id)
@@ -924,7 +969,7 @@ void ProjectWindow::editGroup(int operation) {
         break;
     }
     case Remove:
-        if (QMessageBox::question(this, "删除组", QStringLiteral("删除能区组 %1？").arg(active->name),
+        if (QMessageBox::question(this, tr("删除组"), tr("删除能区组 %1？").arg(active->name),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
             return;
         groups.removeAt(position);
@@ -949,8 +994,8 @@ QString ProjectWindow::insertSeries(EnergyGroup &target, SpectrumSeries entry, b
         target.series.append(std::move(entry));
         return target.series.last().id;
     }
-    if (QMessageBox::question(this, "替换系列",
-        QStringLiteral("替换同一路径与通道的 %1？").arg(seriesText(entry)),
+    if (QMessageBox::question(this, tr("替换系列"),
+        tr("替换同一路径与通道的 %1？").arg(seriesText(entry)),
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
         return {};
     if (reload) {
@@ -986,7 +1031,7 @@ void ProjectWindow::addFiles(const QStringList &paths) {
         auto channel = spectrum.defaultChannel;
         if (channel.isEmpty()) {
             bool accepted = false;
-            channel = QInputDialog::getItem(this, "选择通道", QStringLiteral("%1 缺少 Intensity，请选择通道。").arg(name),
+            channel = QInputDialog::getItem(this, tr("选择通道"), tr("%1 缺少 Intensity，请选择通道。").arg(name),
                                            spectrum.channels, 0, false, &accepted);
             if (!accepted)
                 continue;
@@ -1008,7 +1053,7 @@ void ProjectWindow::addFiles(const QStringList &paths) {
         refresh(selected);
     }
     if (!errors.isEmpty())
-        QMessageBox::warning(this, "部分谱无法添加", errors.join('\n'));
+        QMessageBox::warning(this, tr("部分谱无法添加"), errors.join('\n'));
 }
 
 void ProjectWindow::copySeries() {
@@ -1021,7 +1066,7 @@ void ProjectWindow::copySeries() {
         }
     }
     bool accepted = false;
-    const auto name = QInputDialog::getItem(this, "复制系列", "目标能区组", names, 0, false, &accepted);
+    const auto name = QInputDialog::getItem(this, tr("复制系列"), tr("目标能区组"), names, 0, false, &accepted);
     if (!accepted)
         return;
     auto &target = *destinations[names.indexOf(name)];
@@ -1060,7 +1105,7 @@ void ProjectWindow::dropEvent(QDropEvent *event) {
     }
     paths.removeDuplicates();
     if (paths.isEmpty()) {
-        QMessageBox::warning(this, "未找到谱线", "目录中没有带能量列表头的谱线文件。");
+        QMessageBox::warning(this, tr("未找到谱线"), tr("目录中没有带能量列表头的谱线文件。"));
         return;
     }
     if (!project_)

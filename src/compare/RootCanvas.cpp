@@ -2,6 +2,7 @@
 #include "RootStyle.h"
 #include "PlotStyle.h"
 
+#include <QCoreApplication>
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <QWheelEvent>
@@ -74,23 +75,23 @@ QVector<PreparedSeries> prepare(const EnergyGroup &group, const QHash<QString, S
         curve.effective = series.normalizationOverride.value_or(SeriesNormalization{group.window, group.normalization});
         const auto found = files.constFind(series.sourcePath);
         if (!series.available)
-            curve.error = QStringLiteral("源文件缺失。");
+            curve.error = QCoreApplication::translate("CompareCanvas", "源文件缺失。");
         else if (found == files.cend())
-            curve.error = QStringLiteral("源文件未读取。");
+            curve.error = QCoreApplication::translate("CompareCanvas", "源文件未读取。");
         else if (!found->error.isEmpty())
             curve.error = found->error;
         else {
             curve.warnings = found->warnings;
             const auto channel = found->channels.indexOf(series.channel);
             if (channel < 0) {
-                curve.error = QStringLiteral("找不到通道 %1。").arg(series.channel);
+                curve.error = QCoreApplication::translate("CompareCanvas", "找不到通道 %1。").arg(series.channel);
             } else {
                 curve.energy = found->energy;
                 curve.raw = found->values[channel];
                 curve.normalized = normalize(curve.energy, curve.raw, curve.effective.window, curve.effective.settings);
                 curve.error = curve.normalized.error;
                 if (curve.normalized.coverage > 0 && curve.normalized.coverage < .9)
-                    curve.warnings.append(QStringLiteral("能区覆盖率 %1%").arg(curve.normalized.coverage * 100, 0, 'f', 1));
+                    curve.warnings.append(QCoreApplication::translate("CompareCanvas", "能区覆盖率 %1%").arg(curve.normalized.coverage * 100, 0, 'f', 1));
             }
         }
         curves.append(std::move(curve));
@@ -111,7 +112,7 @@ QVector<PreparedSeries> prepare(const EnergyGroup &group, const QHash<QString, S
         if (!curve.style.visible || !curve.error.isEmpty())
             continue;
         if (group.comparison.mode == ComparisonMode::Ratio && !reference) {
-            curve.warnings.append(QStringLiteral("请选择有效的参考系列。"));
+            curve.warnings.append(QCoreApplication::translate("CompareCanvas", "请选择有效的参考系列。"));
             continue;
         }
         const double shift = group.comparison.mode == ComparisonMode::Waterfall
@@ -129,7 +130,7 @@ QVector<PreparedSeries> prepare(const EnergyGroup &group, const QHash<QString, S
         }
         if (reference && std::none_of(curve.plotted.begin(), curve.plotted.end(),
                                       [](double value) { return std::isfinite(value); }))
-            curve.warnings.append(QStringLiteral("参考谱在共同区间没有可用除数。"));
+            curve.warnings.append(QCoreApplication::translate("CompareCanvas", "参考谱在共同区间没有可用除数。"));
     }
     return curves;
 }

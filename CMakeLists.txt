@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(XRI VERSION 0.6.2 LANGUAGES C CXX)
+project(XRI VERSION 0.6.3 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -69,15 +69,16 @@ set(XRI_LUCIDE_ICONS
     assets/lucide/plus.svg assets/lucide/rotate-ccw.svg assets/lucide/save.svg assets/lucide/scan.svg
     assets/lucide/sliders-horizontal.svg assets/lucide/square.svg)
 qt_add_resources(XRI "app_icons" PREFIX "/" FILES assets/xri.png ${XRI_LUCIDE_ICONS})
-set(XRI_TRANSLATIONS)
-foreach(catalog xri_en xri_qt_zh_CN)
+foreach(catalog xri_en xri_qt_zh_CN xri_compare_en)
     set(translation_source "${CMAKE_CURRENT_SOURCE_DIR}/translations/${catalog}.ts")
     set(translation_binary "${CMAKE_CURRENT_BINARY_DIR}/${catalog}.qm")
     add_custom_command(OUTPUT "${translation_binary}"
         COMMAND "${XRI_LRELEASE}" "${translation_source}" -qm "${translation_binary}"
         DEPENDS "${translation_source}" VERBATIM)
-    list(APPEND XRI_TRANSLATIONS "${translation_binary}")
+    set(${catalog}_QM "${translation_binary}")
 endforeach()
+set(XRI_TRANSLATIONS "${xri_en_QM}" "${xri_qt_zh_CN_QM}")
+set(COMPARE_TRANSLATIONS "${xri_compare_en_QM}" "${xri_qt_zh_CN_QM}")
 qt_add_resources(XRI "ui_translations" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}"
     FILES ${XRI_TRANSLATIONS})
 set(WORKSPACE_PATH_SOURCES src/WorkspacePaths.cpp src/WorkspacePaths.h)
@@ -113,13 +114,12 @@ endif()
 set(COMPARE_CORE_SOURCES src/compare/SpectrumFile.cpp src/compare/Normalization.cpp src/compare/CompareProject.cpp)
 set(COMPARE_SOURCES ${COMPARE_CORE_SOURCES} src/compare/RootStyle.cpp src/compare/RootCanvas.cpp
     src/compare/ProjectWindow.cpp src/compare/ProjectWindowExport.cpp src/compare/Export.cpp)
-set(COMPARE_THEME_SOURCES ${XRI_THEME_SOURCES})
-# UiLanguage uses the main application's StateStore. Compare owns its own settings.
-list(REMOVE_ITEM COMPARE_THEME_SOURCES src/UiLanguage.cpp src/UiLanguage.h)
 qt_add_executable(XRICompare WIN32 src/compare/main.cpp ${COMPARE_SOURCES})
-target_sources(XRICompare PRIVATE ${COMPARE_THEME_SOURCES})
+target_sources(XRICompare PRIVATE ${XRI_THEME_SOURCES})
 qt_add_resources(XRICompare "compare_theme" BIG_RESOURCES PREFIX "/"
     FILES assets/xri-theme.qss ${XRI_THEME_FONTS})
+qt_add_resources(XRICompare "compare_translations" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}"
+    FILES ${COMPARE_TRANSLATIONS})
 target_include_directories(XRICompare PRIVATE src)
 target_link_libraries(XRICompare PRIVATE Qt6::Widgets Qt6::Svg Qt6::Pdf)
 target_compile_definitions(XRICompare PRIVATE XRI_VERSION="${PROJECT_VERSION}")
@@ -132,9 +132,11 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    qt_add_executable(xri_compare_tests tests/CompareTests.cpp ${COMPARE_SOURCES} ${COMPARE_THEME_SOURCES})
+    qt_add_executable(xri_compare_tests tests/CompareTests.cpp ${COMPARE_SOURCES} ${XRI_THEME_SOURCES})
     qt_add_resources(xri_compare_tests "compare_test_theme" BIG_RESOURCES PREFIX "/"
         FILES assets/xri-theme.qss ${XRI_THEME_FONTS})
+    qt_add_resources(xri_compare_tests "compare_test_translations" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}"
+        FILES ${COMPARE_TRANSLATIONS})
     target_include_directories(xri_compare_tests PRIVATE src)
     target_link_libraries(xri_compare_tests PRIVATE Qt6::Widgets Qt6::Svg Qt6::Pdf Qt6::Test)
     if(MSVC)
