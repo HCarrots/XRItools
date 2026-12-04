@@ -95,4 +95,4 @@ key    analyzer_kev    fwhm_px    row_slope    col_slope
 
 列间使用 Tab。`splat` 与 `store_crystals` 仍被接受以便旧方案载入，但只有三角权重与全晶体存储两种实现，其取值不再校验。各采用晶体的分析器能量可从表中读取，也可统一用 `direct.analyzer_kev`。参数表模式还要求每个采用晶体都有一对显式斜率。旧配置的 `direct.q_geometry` 仍可导入，旧表的角度与 q 列会被忽略，其余参数继续读取。解析模式需要采用晶体所在模组的角度，读回值缺失时可填 `direct.module_angles_deg`，例如 `{"VU": 80}`。晶体间隔对应 `direct.module_pitch_degrees`。参考和参数表模式缺少模组角度时仍可分箱。
 
-v2 主数组为 `/entry/bond/direct/rate[A,E,X,Y,Z]`。同组保存坐标轴、曝光与剂量、通道覆盖、几何来源和逐晶体参数。相邻的 `<文件名>_inputs` 保存 `bond_inputs.h5`、`bond_validation.json`、`bond_summary.json` 和 `run.json`。参考模式另保存 `calibration.h5`。来源字段缺失的旧 v2 和 v1 结果在界面标为 `legacy`。详见[数据布局](data-layout.md)。
+v2 主数组为 `/entry/bond/direct/rate[A,E,X,Y,Z]`。同组保存坐标轴、曝光与剂量、通道覆盖、几何来源和逐晶体参数。四维结果、辅助目录及参考模式的标定产物见[产物目录表](data-layout.md#产物目录表)。来源字段缺失的旧 v2 和 v1 结果在界面标为 `legacy`。

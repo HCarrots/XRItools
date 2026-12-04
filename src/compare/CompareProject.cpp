@@ -1,4 +1,5 @@
 #include "CompareProject.h"
+#include "save/ConfigType.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -13,7 +14,7 @@
 
 namespace compare {
 namespace {
-const auto schema = QStringLiteral("xri.compare.project");
+const auto schema = QString::fromLatin1(ConfigDoc::info(ConfigDoc::Type::CompareProject).name);
 
 QJsonArray encodeRange(Range range) {
     return {range.low, range.high};
@@ -173,7 +174,7 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
         return false;
     }
     const JsonObject root{document.object()};
-    if (root.data.value("schema") != schema || root.data.value("version") != 1) {
+    if (root.data.value("schema") != schema || root.data.value("version") != ConfigDoc::info(ConfigDoc::Type::CompareProject).version) {
         error = QCoreApplication::translate("CompareProject", "仅支持 xri.compare.project 版本 1。");
         return false;
     }
@@ -278,7 +279,7 @@ bool CompareProject::save(const QString &path, QString &error) const {
                 {"logY", group.plot.logY}, {"grid", group.plot.grid}, {"invertX", group.plot.invertX}}},
             {"series", seriesJson}});
     }
-    const QJsonDocument document(QJsonObject{{"schema", schema}, {"version", 1}, {"name", name},
+    const QJsonDocument document(QJsonObject{{"schema", schema}, {"version", ConfigDoc::info(ConfigDoc::Type::CompareProject).version}, {"name", name},
         {"defaults", QJsonObject{{"normalization", modeKey(defaults.normalization)},
             {"window", encodeRange(defaults.window)}, {"widthMm", defaults.widthMm}}},
         {"activeGroup", activeGroup}, {"groups", groupsJson}});

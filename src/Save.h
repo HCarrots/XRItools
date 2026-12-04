@@ -1,5 +1,7 @@
 #pragma once
 
+#include "save/ConfigType.h"
+
 #include <QJsonObject>
 #include <QString>
 #include <QVariant>
@@ -71,12 +73,6 @@ void removeInvalidDirectory(const QString &path);
 } // namespace FileCommit
 
 namespace ConfigDoc {
-enum class Type {
-    ImagingConfig, ImagingResolved, IxsConfig, SpectroscopyConfig, Workspace, Run, RoiPlan, RoiDetection,
-    Hdf5, ImagingCalibration, ImagingInputs, ImagingResult, ImagingDiagnostics, FoilPsf,
-    BondV1, BondV2, BondInputs, BondCalibration, SpectrumHdf,
-    SpatialVerification, FoilCache, PsfComparison, FoilLoo, BoundaryStability, PreparedFoil
-};
 struct Document {
     Type type;
     QJsonObject payload;
@@ -94,7 +90,7 @@ QJsonObject resultPaths(const QJsonObject &, const QString &baseDirectory);
 namespace RunDirectory {
 enum class Status { Completed, Failed, Cancelled };
 QString manifestName();
-QJsonObject artifact(const QString &file, const QString &relative, const std::atomic_bool *stop = nullptr);
+void appendArtifacts(const QString &directory, const QStringList &relativePaths, const std::atomic_bool *stop = nullptr);
 QJsonObject manifest(const QString &directory, const QString &workflow, const QString &started,
                      Status, const QString &error = {}, const std::atomic_bool *stop = nullptr);
 QString startedUtc();

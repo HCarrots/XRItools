@@ -42,7 +42,7 @@ if ($PSBoundParameters.ContainsKey('SigningCertificateThumbprint')) {
 & "$PSScriptRoot\build.ps1" -QtRoot $QtRoot -Hdf5Root $Hdf5Root -BuildDirectory $BuildDirectory -Test
 if (![IO.Path]::IsPathRooted($BuildDirectory)) { $BuildDirectory = Join-Path $projectRoot $BuildDirectory }
 if (![IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory = Join-Path $projectRoot $OutputDirectory }
-$executables = @('XRI.exe', 'XRICompare.exe')
+$executables = @('XRI.exe', 'XRICompare.exe', 'xri_artifacts.exe')
 $deploySources = @{}
 $signingCopies = @()
 try {
@@ -108,7 +108,8 @@ if ($LASTEXITCODE) { throw 'XRICompare runtime dependency deployment failed.' }
 Copy-Item -LiteralPath "$projectRoot\README.md", "$projectRoot\LICENSE", "$projectRoot\THIRD_PARTY.md" -Destination $OutputDirectory -Force
 $docsDirectory = Join-Path $OutputDirectory 'docs'
 New-Item -ItemType Directory -Path $docsDirectory -Force | Out-Null
-Copy-Item -LiteralPath "$projectRoot\docs\data-layout.md", "$projectRoot\docs\spectrum-comparison.md" -Destination $docsDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\docs\data-layout.md", "$projectRoot\docs\artifacts.json",
+    "$projectRoot\docs\spectrum-comparison.md" -Destination $docsDirectory -Force
 # Conda packages retain their upstream notices in the package cache.
 $binaryNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter '*.dll' | ForEach-Object { [void]$binaryNames.Add($_.Name) }
@@ -165,3 +166,4 @@ foreach ($example in @('DT_Be_ROI.txt', 'imaging.15469.json')) {
 }
 Write-Host "Ready: $OutputDirectory\XRI.exe"
 Write-Host "Ready: $OutputDirectory\XRICompare.exe"
+Write-Host "Ready: $OutputDirectory\xri_artifacts.exe"

@@ -1,4 +1,5 @@
 #include "Save.h"
+#include "save/ArtifactCatalogQt.h"
 #include "ImagingIO.h"
 #include "UiLanguage.h"
 #include <QCoreApplication>
@@ -9,6 +10,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMessageBox>
+#include <QLockFile>
+#include <QMap>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
@@ -162,44 +165,20 @@ void migrateSpectroscopy(QJsonObject &payload, int inputVersion) {
     }
     payload["groups"] = groups;
 }
-struct Schema {
-    const char *name;
-    int version;
-    void (*migrate)(QJsonObject &, int);
-};
-constexpr Schema schemas[]{
-    {"xri.imaging.config", 1, nullptr},
-    {"xri.imaging.resolved", 1, nullptr},
-    {"xri.ixs.config", 1, nullptr},
-    {"xri.spectroscopy.config", 4, migrateSpectroscopy},
-    {"xri.workspace.session", 1, nullptr},
-    {"xri.run", 1, nullptr},
-    {"xri-crystal-roi", 2, migrateRectangularRois},
-    {"xri.roi.maskrcnn.result.v1", 1, nullptr},
-    {"xri.hdf5", 1, nullptr},
-    {"XRI.calibration.v1", 1, nullptr},
-    {"XRI.inputs.v1", 1, nullptr},
-    {"XRI.result.v1", 1, nullptr},
-    {"xri.imaging.diagnostics", 1, nullptr},
-    {"xri.imaging.foil-psf", 1, nullptr},
-    {"XRI.bond.v1", 1, nullptr},
-    {"XRI.bond.v2", 2, nullptr},
-    {"xri.ixs.inputs", 1, nullptr},
-    {"xri.ixs.calibration", 1, nullptr},
-    {"xri-spectrum-1", 1, nullptr},
-    {"XRI.spatial-response-verification.v1", 1, nullptr},
-    {"XRI.foil-cache.v1", 1, nullptr},
-    {"XRI.psf-comparison.v1", 1, nullptr},
-    {"XRI.foil-loo.v1", 1, nullptr},
-    {"XRI.boundary-stability.v1", 1, nullptr},
-    {"XRI.prepared-foil.v1", 1, nullptr},
-};
+using Migration = void (*)(QJsonObject &, int);
+constexpr Migration migration(Type type) {
+    switch (type) {
+    case Type::SpectroscopyConfig: return migrateSpectroscopy;
+    case Type::RoiPlan: return migrateRectangularRois;
+    default: return nullptr;
+    }
+}
 constexpr auto legacySpectrum = "xri-spectroscopy-config";
 constexpr auto legacyWorkspace = "xri-workspace";
 void readLegacy() { qInfo("XRI: reading legacy save format (read-only)."); }
 
-QString artifactSchema(const QString &path) {
-    if (path.endsWith(".h5", Qt::CaseInsensitive)) {
+QString artifactSchema(const QString &path, ArtifactCatalog::Format format) {
+    if (format == ArtifactCatalog::Format::Hdf5) {
         ImagingH5 file(path);
         for (const auto &group : {QStringLiteral("/"), QStringLiteral("/entry/bond/direct"),
                                   QStringLiteral("/entry/spectrum")}) {
@@ -211,7 +190,7 @@ QString artifactSchema(const QString &path) {
         }
         return {};
     }
-    if (!path.endsWith(".json", Qt::CaseInsensitive))
+    if (format != ArtifactCatalog::Format::Json)
         return {};
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
@@ -433,8 +412,8 @@ void FileCommit::removeInvalidDirectory(const QString &path) {
         fail("Cannot remove invalid cached output: " + path);
 }
 
-QString ConfigDoc::schema(Type type) { return QString::fromLatin1(schemas[int(type)].name); }
-int ConfigDoc::version(Type type) { return schemas[int(type)].version; }
+QString ConfigDoc::schema(Type type) { return QString::fromLatin1(info(type).name); }
+int ConfigDoc::version(Type type) { return info(type).version; }
 QJsonObject ConfigDoc::envelope(Type type, QJsonObject payload) {
     if (type == Type::ImagingConfig || type == Type::ImagingResolved || type == Type::IxsConfig) {
         auto runtime = payload["runtime"].toObject();
@@ -466,8 +445,8 @@ ConfigDoc::Document ConfigDoc::decode(QJsonObject payload) {
     int inputVersion = payload.take("version").toInt();
     Type type = Type::ImagingConfig;
     bool legacy = false, found = false;
-    for (int index = 0; index < int(std::size(schemas)); ++index) {
-        if (identifier == QLatin1String(schemas[index].name)) {
+    for (int index = 0; index < int(Type::Count); ++index) {
+        if (identifier == QLatin1String(info(Type(index)).name)) {
             type = Type(index);
             found = true;
             break;
@@ -488,11 +467,12 @@ ConfigDoc::Document ConfigDoc::decode(QJsonObject payload) {
             fail("Unrecognized XRI configuration schema.");
         }
     }
-    const auto &rule = schemas[int(type)];
-    if (inputVersion < 1 || inputVersion > rule.version || (inputVersion != rule.version && !rule.migrate))
+    const auto rule = info(type);
+    const auto migrate = migration(type);
+    if (inputVersion < 1 || inputVersion > rule.version || (inputVersion != rule.version && !migrate))
         fail("Unsupported version for " + schema(type));
     if (inputVersion != rule.version)
-        rule.migrate(payload, inputVersion);
+        migrate(payload, inputVersion);
     if (legacy || inputVersion != rule.version)
         readLegacy();
     return {type, payload, legacy || inputVersion != rule.version};
@@ -514,29 +494,102 @@ QJsonObject ConfigDoc::resultPaths(const QJsonObject &payload, const QString &ba
 
 QString RunDirectory::manifestName() { return QStringLiteral("run.json"); }
 QString RunDirectory::startedUtc() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs); }
-QJsonObject RunDirectory::artifact(const QString &file, const QString &relative, const std::atomic_bool *stop) {
-    const QFileInfo info(file);
-    return {{"role", QFileInfo(relative).completeBaseName()}, {"path", relative},
-            {"schema", artifactSchema(file)}, {"bytes", info.size()}, {"sha256", hashFile(file, stop)}};
+namespace {
+const ArtifactCatalog::Artifact &runArtifact(const QString &workflow, const QString &relative,
+                                             bool explicitBundleOutput = false) {
+    if (const auto *entry = ArtifactCatalog::matchResultPath(workflow, relative, explicitBundleOutput))
+        return *entry;
+    fail(QCoreApplication::translate("RunDirectory", "未登记的产物 %1，请在 ArtifactCatalog 登记。").arg(relative));
 }
-QJsonObject RunDirectory::manifest(const QString &directory, const QString &workflow, const QString &started,
-                                    Status status, const QString &error, const std::atomic_bool *stop) {
+
+QJsonObject artifactRecord(const QString &file, const QString &relative, const ArtifactCatalog::Artifact &entry,
+                           const std::atomic_bool *stop) {
+    const QFileInfo info(file);
+    return {{"role", QString::fromLatin1(entry.role)}, {"path", relative},
+            {"schema", artifactSchema(file, entry.format)}, {"bytes", info.size()}, {"sha256", hashFile(file, stop)}};
+}
+
+QJsonArray manifestFiles(const QString &directory, const QString &workflow, const QString &prefix,
+                         const std::atomic_bool *stop) {
     const QDir root(directory);
+    QStringList paths;
+    QDirIterator files(directory, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    while (files.hasNext())
+        paths.append(root.relativeFilePath(files.next()));
+    paths.sort();
     QJsonArray artifacts;
-    if (status == Status::Completed) {
-        QStringList paths;
-        QDirIterator files(directory, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
-        while (files.hasNext())
-            paths.append(root.relativeFilePath(files.next()));
-        paths.sort();
-        for (const auto &path : paths)
-            artifacts.append(artifact(root.filePath(path), path, stop));
+    for (const auto &path : paths) {
+        const auto relative = prefix + path;
+        const auto &entry = runArtifact(workflow, relative);
+        if (entry.manifest != ArtifactCatalog::Manifest::Excluded)
+            artifacts.append(artifactRecord(root.filePath(path), relative, entry, stop));
     }
+    return artifacts;
+}
+
+QJsonObject runRecord(const QString &workflow, const QString &started, RunDirectory::Status status,
+                      const QString &error, const QJsonArray &artifacts) {
     constexpr const char *states[]{"completed", "failed", "cancelled"};
     return ConfigDoc::envelope(Type::Run, {{"workflow", workflow}, {"status", states[int(status)]},
-                                           {"started_utc", started}, {"finished_utc", startedUtc()},
+                                           {"started_utc", started}, {"finished_utc", RunDirectory::startedUtc()},
                                            {"error", error}, {"artifacts", artifacts}});
 }
+} // namespace
+
+QJsonObject RunDirectory::manifest(const QString &directory, const QString &workflow, const QString &started,
+                                    Status status, const QString &error, const std::atomic_bool *stop) {
+    const auto artifacts = status == Status::Completed ? manifestFiles(directory, workflow, {}, stop) : QJsonArray{};
+    return runRecord(workflow, started, status, error, artifacts);
+}
+
+void RunDirectory::appendArtifacts(const QString &directory, const QStringList &relativePaths, const std::atomic_bool *stop) {
+    if (relativePaths.isEmpty())
+        return;
+    const QDir root(directory);
+    const auto manifestPath = root.filePath(manifestName());
+    QLockFile lock(manifestPath + ".lock");
+    if (!lock.tryLock(5000))
+        fail("Could not lock run manifest: " + manifestPath);
+    if (stop)
+        ImageUtil::cancel(*stop);
+
+    const auto doc = ConfigDoc::load(manifestPath);
+    auto payload = doc.payload;
+    if (doc.type != Type::Run || payload["status"] != "completed" || !payload["artifacts"].isArray())
+        fail("Cannot append artifacts to an incomplete or invalid run: " + manifestPath);
+    const auto workflow = payload["workflow"].toString();
+    const auto previous = payload["artifacts"].toArray();
+    QMap<QString, QJsonObject> records;
+    for (const auto &value : previous) {
+        const auto record = value.toObject();
+        const auto relative = record["path"].toString();
+        if (!ArtifactCatalog::validRelativePath(relative) || records.contains(relative))
+            fail("Invalid result artifact path: " + relative);
+        records.insert(relative, record);
+    }
+    auto prefix = root.canonicalPath();
+    if (!prefix.endsWith('/'))
+        prefix += '/';
+    for (const auto &relative : relativePaths) {
+        const auto &entry = runArtifact(workflow, relative);
+        if (entry.manifest == ArtifactCatalog::Manifest::Excluded)
+            fail("Cannot append excluded artifact: " + relative);
+        const QFileInfo info(root.filePath(relative));
+        if (!info.isFile() || info.isSymLink() || !info.canonicalFilePath().startsWith(prefix))
+            fail("Missing or invalid result artifact: " + relative);
+        records.insert(relative, artifactRecord(info.filePath(), relative, entry, stop));
+    }
+    QJsonArray updated;
+    for (const auto &record : records)
+        updated.append(record);
+    if (stop)
+        ImageUtil::cancel(*stop);
+    if (updated != previous) {
+        payload["artifacts"] = updated;
+        ConfigDoc::save(manifestPath, Type::Run, payload);
+    }
+}
+
 void RunDirectory::commit(const QString &destination, const QString &workflow, const FileCommit::Writer &writer,
                           const std::atomic_bool *stop) {
     const auto started = startedUtc();
@@ -579,15 +632,13 @@ void RunDirectory::commitBundle(const QString &file, const QString &directory, c
             writer(stagedFile, stagedDirectory);
             if (stop)
                 ImageUtil::cancel(*stop);
-            auto record = manifest(stagedDirectory, workflow, started, Status::Completed, {}, stop);
-            const auto entries = record["artifacts"].toArray();
-            QJsonArray artifacts{artifact(stagedFile, QFileInfo(file).fileName(), stop)};
-            for (const auto &value : entries) {
-                auto entry = value.toObject();
-                entry["path"] = finalFolder + '/' + entry["path"].toString();
-                artifacts.append(entry);
-            }
-            record["artifacts"] = artifacts;
+            const auto relative = QFileInfo(file).fileName();
+            const auto &entry = runArtifact(workflow, relative, true);
+            QJsonArray artifacts{artifactRecord(stagedFile, relative, entry, stop)};
+            const auto companions = manifestFiles(stagedDirectory, workflow, finalFolder + '/', stop);
+            for (const auto &companion : companions)
+                artifacts.append(companion);
+            const auto record = runRecord(workflow, started, Status::Completed, {}, artifacts);
             FileCommit::writeBytes(QDir(stagedDirectory).filePath(manifestName()), QJsonDocument(record).toJson());
         });
     } catch (const std::exception &error) {
