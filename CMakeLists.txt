@@ -41,6 +41,11 @@ target_link_libraries(xri_artifact_catalog PUBLIC Qt6::Core)
 if(MSVC)
     target_compile_options(xri_artifact_catalog PRIVATE /utf-8 /W4)
 endif()
+add_executable(xri_artifacts tools/xri_artifacts.cpp)
+target_link_libraries(xri_artifacts PRIVATE xri_artifact_catalog)
+if(MSVC)
+    target_compile_options(xri_artifacts PRIVATE /utf-8)
+endif()
 add_library(xri_imaging STATIC src/Save.cpp src/Save.h src/Imaging.h src/ImagingIO.h src/ImagingIO.cpp src/BondVolume.cpp src/BondVolume.h
     src/BondDirect.cpp src/BondDirect.h src/BondDirectIO.cpp
     src/Absorption.h src/Absorption.cpp src/AnalyzerGeometry.h src/AnalyzerGeometry.cpp
@@ -225,6 +230,7 @@ if(BUILD_TESTING)
     add_test(NAME artifacts_catalog COMMAND xri_save_golden --catalog)
     add_test(NAME artifacts_cover_golden COMMAND xri_save_golden "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/save-layout.json" --catalog-cover)
     add_test(NAME artifacts_declared_produced COMMAND xri_save_golden "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/save-layout.json" --catalog-declared)
+    add_test(NAME artifacts_docs_fresh COMMAND xri_artifacts --check "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME artifacts_append_manifest COMMAND xri_save_golden --append-manifest)
     add_test(NAME artifacts_legacy_manifest COMMAND xri_save_golden --legacy-manifest)
     add_test(NAME save_boundaries COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"

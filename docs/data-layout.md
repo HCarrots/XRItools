@@ -16,18 +16,96 @@
 
 ## 结果和清单
 
-| 流程 | 文件 | 职责 |
-| --- | --- | --- |
-| 成像 | `reconstruction.h5`、`reconstruction_nnls.h5`、可选 `reconstruction_tv.h5` | XYZ 重建体、灵敏度与坐标轴 |
-| 成像 | `calibration.h5`、`tomography_inputs.h5`、`solver_diagnostics.h5` | 标定数据、正演输入、求解诊断 |
-| 成像 | `config.resolved.json`、`summary.json`、`input_validation.json`、`provenance.json` | 解析后的方案、结果摘要、输入校验和数据来源 |
-| 成像 | `psf_models.json`、`spatial_response_verification.json`、`run.log` | 光斑模型、空间响应对照、进度日志 |
-| IXS | `<名称>.h5` | 直接分箱后的 `[A,E,X,Y,Z]` 体素率、坐标轴、停留时间、剂量和晶体几何 |
-| IXS | `<名称>_inputs/bond_inputs.h5`、`bond_summary.json`、`bond_validation.json` | 分箱的停留时间与剂量、几何摘要和输入校验 |
-| IXS | `<名称>_inputs/calibration.h5` | 采用薄箔参考时记录的标定停留时间 |
-| 谱学叠加 | `spectra.h5`、`spectrum_data.txt`、`spectrum_all_data.txt` | HDF5 谱、总谱及模组谱、完整逐晶体文本矩阵 |
-| 谱学叠加 | `spectrum_info.json`、`spectrum_rois.txt`、ROI 方案与掩膜 | 输入和处理参数、晶体拟合、动量转移及像素选择 |
-| 近边 | 独立 HDF5 或 TSV 文本 | 能损轴、信号、背底分量和扣除结果 |
+### 产物目录表
+
+<!-- BEGIN ARTIFACTS -->
+
+| 作用域 | 流程 | 路径 | 格式 | schema | 清单 | 覆盖 | 产生者 | 读取者 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Result | spectroscopy | `spectrum_data.txt` | Tabular | — | Required | Never | Spectroscopy::saveResult | compare::SpectrumFile::read |
+| Result | spectroscopy | `spectrum_all_data.txt` | Tabular | — | Required | Never | Spectroscopy::saveResult | SpectrumProcessingPage::loadWide |
+| Result | spectroscopy | `<label>_data.txt` | Tabular | — | Optional | Never | Spectroscopy::saveResult | SpectrumProcessingPage::loadWide |
+| Result | spectroscopy | `spectra.h5` | Hdf5 | `xri-spectrum-1` v1 | Required | Never | Spectroscopy::saveResult | SpectrumProcessing::load |
+| Result | spectroscopy | `spectrum_info.json`<br>旧 `spectrum_info.txt` | Json | — | Required | Never | Spectroscopy::saveResult | compare::SpectrumFile::read |
+| Result | spectroscopy | `spectrum_rois.txt` | Tabular | — | Required | Never | Spectroscopy::saveResult | SpectrumProcessing::load |
+| Result | spectroscopy | `original_roi.roi.json` | Json | `xri-crystal-roi` v2 | Required | Never | Spectroscopy::saveResult | CrystalRois::restore |
+| Result | spectroscopy | `adjusted_roi.roi.json` | Json | `xri-crystal-roi` v2 | Required | Never | Spectroscopy::saveResult | CrystalRois::restore |
+| Result | spectroscopy | `spectrum_masks.json` | Json | — | Required | Never | Spectroscopy::saveResult | SpectroscopyDialog::importConfiguration |
+| Result | spectroscopy | `run.json` | Json | `xri.run` v1 | Excluded | AtomicReplace | RunDirectory::commit | RunDirectory::open |
+| Export | spectroscopy | `<stem>_near_edge.h5`<br>`<name>.h5` | Hdf5 | `xri-spectrum-1` v1 | Excluded | Never | SpectrumProcessing::save | SpectrumProcessing::load |
+| Export | spectroscopy | `<stem>_near_edge.txt`<br>`<name>.txt` | Tabular | — | Excluded | Never | SpectrumProcessing::saveText | SpectrumProcessingPage::loadWide |
+| Config | spectroscopy | `<stem>_spectroscopy_groups.config.json`<br>`<name>.config.json` | Json | `xri.spectroscopy.config` v4 | Excluded | Confirm | SpectroscopyDialog::saveConfiguration | SpectroscopyDialog::importConfiguration |
+| Config | spectroscopy | `adjusted.roi.json`<br>`<stem>_adjusted_<ts>.roi.json` | Json | `xri-crystal-roi` v2 | Excluded | Confirm | SpectroscopyDialog::buildUi | CrystalRois::restore |
+| Result | imaging | `reconstruction.h5` | Hdf5 | `XRI.result.v1` v1 | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `reconstruction_nnls.h5` | Hdf5 | `XRI.result.v1` v1 | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `reconstruction_tv.h5` | Hdf5 | `XRI.result.v1` v1 | Optional | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `tomography_inputs.h5` | Hdf5 | `XRI.inputs.v1` v1<br>`xri.hdf5` | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `calibration.h5` | Hdf5 | `XRI.calibration.v1` v1 | Optional | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `solver_diagnostics.h5` | Hdf5 | `xri.imaging.diagnostics` v1 | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `psf_models.json` | Json | — | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `config.resolved.json` | Json | `xri.imaging.resolved` v1 | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `summary.json` | Json | — | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `input_validation.json` | Json | — | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `provenance.json` | Json | — | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `spatial_response_verification.json` | Json | `XRI.spatial-response-verification.v1` v1 | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `run.log` | Text | — | Required | Never | Imaging::run | ImagingDialog::loadResult |
+| Result | imaging | `run.json`<br>旧 `run_status.json` | Json | `xri.run` v1 | Excluded | AtomicReplace | RunDirectory::commit | RunDirectory::open |
+| Result | imaging | `diagnostics.png` | Png | — | Optional | Never | Imaging::run | 外部图像查看器 |
+| Result | imaging | `reconstruction.am` | Amira | — | Optional | Never | Imaging::run | Avizo |
+| Result | imaging | `depth_validation.json` | Json | `XRI.foil-loo.v1` v1 | Appended | AtomicReplace | ImagingDialog::ImagingDialog | ImagingDialog::loadResult |
+| Result | imaging | `boundary_stability.json` | Json | `XRI.boundary-stability.v1` v1 | Appended | AtomicReplace | ImagingDialog::ImagingDialog | ImagingDialog::loadResult |
+| Result | imaging | `psf_model_comparison.json` | Json | `XRI.psf-comparison.v1` v1 | Appended | AtomicReplace | ImagingDialog::ImagingDialog | ImagingDialog::loadResult |
+| Config | imaging | `imaging.config.json`<br>`<stem>_imaging_<ts>.config.json` | Json | `xri.imaging.config` v1 | Excluded | Confirm | ImagingDialog::buildUi | Imaging::loadConfig |
+| Export | imaging | `model-rotation.gif`<br>`<name>.gif` | Gif | — | Excluded | Never | ImagingDialog::saveModelGif | 外部图像查看器 |
+| Result | ixs | `<stem>_bond.h5`<br>`<name>.h5`<br>手动 `<name>.<ext>` | Hdf5 | `XRI.bond.v2` v2<br>`XRI.bond.v1` | Required | Never | BondImaging::saveV2 | BondImaging::tryLoadV2 |
+| Result | ixs | `<stem>_bond_inputs/bond_inputs.h5`<br>`<name>_inputs/bond_inputs.h5`<br>旧 `<name>_inputs/tomography_inputs.h5` | Hdf5 | `xri.ixs.inputs` v1 | Required | Never | BondImaging::saveV2 | BondImaging::tryLoadV2 |
+| Result | ixs | `<stem>_bond_inputs/bond_summary.json`<br>`<name>_inputs/bond_summary.json`<br>旧 `<name>_inputs/summary.json` | Json | — | Required | Never | BondImaging::saveV2 | BondImaging::tryLoadV2 |
+| Result | ixs | `<stem>_bond_inputs/bond_validation.json`<br>`<name>_inputs/bond_validation.json`<br>旧 `<name>_inputs/input_validation.json` | Json | — | Required | Never | BondImaging::saveV2 | BondImaging::tryLoadV2 |
+| Result | ixs | `<stem>_bond_inputs/calibration.h5`<br>`<name>_inputs/calibration.h5` | Hdf5 | `xri.ixs.calibration` v1 | Optional | Never | BondImaging::saveV2 | BondImaging::tryLoadV2 |
+| Result | ixs | `<stem>_bond_inputs/run.json`<br>`<name>_inputs/run.json` | Json | `xri.run` v1 | Excluded | AtomicReplace | RunDirectory::commitBundle | RunDirectory::openAt |
+| Config | ixs | `ixs.config.json`<br>`<stem>_ixs_<ts>.config.json` | Json | `xri.ixs.config` v1 | Excluded | Confirm | BondWorkspace::saveConfiguration | BondWorkspace::importConfiguration |
+| Config | roi | `manual.roi.json`<br>`<stem>_manual_<ts>.roi.json` | Json | `xri-crystal-roi` v2 | Excluded | Confirm | RoiDialog::saveTo | CrystalRois::restore |
+| Config | roi | `matched-spots.roi.json`<br>`<stem>_matched-spots_<ts>.roi.json` | Json | `xri-crystal-roi` v2 | Excluded | Confirm | RoiDetectionDialog::matchAndSave | CrystalRois::restore |
+| Config | roi | `converted.roi.json`<br>`<stem>_converted_<ts>.roi.json` | Json | `xri-crystal-roi` v2 | Excluded | Confirm | MainWindow::convertTextRois | CrystalRois::restore |
+| Result | roi | `spot-rois.json`<br>`<stem>_spot-rois_<ts>.json` | Json | `xri.roi.maskrcnn.result.v1` v1 | Optional | Never | RoiDetectionDialog::exportResult | RoiDetectionDialog::loadResultForMatching |
+| Export | roi | `roi_lambda.txt` | Tabular | — | Excluded | Never | MainWindow::exportTextRois | MainWindow::convertTextRois |
+| Export | roi | `roi_minipix.txt` | Tabular | — | Excluded | Never | MainWindow::exportTextRois | MainWindow::convertTextRois |
+| Cache | roi | `roi-drafts/<sha256>.json` | Json | `xri-crystal-roi` v2 | Excluded | AtomicReplace | RoiDialog::saveTo | SpectroscopyDialog::loadDraft |
+| Config | browser | `<name>.workspace.json` | Json | `xri.workspace.session` v1 | Excluded | Confirm | MainWindow::saveWorkspace | MainWindow::readWorkspace |
+| Export | browser | `<name>_copy.<ext>`<br>`<name>.<ext>` | BinaryCopy | — | Excluded | Confirm | MainWindow::buildUi | HdfFile::inspect |
+| Config | compare | `<name>.compare.json` | Json | `xri.compare.project` v1 | Excluded | AtomicReplace | compare::CompareProject::save | compare::CompareProject::load |
+| Export | compare | `<name>.png` | Png | — | Excluded | Confirm | compare::exportGroup | 外部图像查看器 |
+| Export | compare | `<name>.svg` | Svg | — | Excluded | Confirm | compare::exportGroup | 外部图像查看器 |
+| Export | compare | `<name>.pdf` | Pdf | — | Excluded | Confirm | compare::exportGroup | PDF 查看器 |
+| Export | compare | `<name>.tsv` | Tabular | `xri.compare.spectra` v1 | Excluded | Confirm | compare::exportGroup | 外部表格工具 |
+| State | compare | `XRICompare.language.ini` | Ini | — | Excluded | AtomicReplace | writeLanguage | readLanguage |
+| State | compare | `compare/recentProjects` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::remember | compare::ProjectWindow::recent |
+| State | compare | `compare/lastDirectory` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::addFiles | compare::ProjectWindow::setupMenus |
+| Cache | imaging | `calibration-cache/<sha256>/calibration.h5` | Hdf5 | `XRI.calibration.v1` v1<br>`XRI.foil-cache.v1` | Excluded | Reuse | Imaging::run | Imaging::run |
+| Cache | imaging | `calibration-cache/<sha256>/psf.h5` | Hdf5 | `xri.imaging.foil-psf` v1 | Excluded | Reuse | Imaging::run | Imaging::run |
+| Cache | imaging | `calibration-cache/<sha256>.lock` | Text | — | Excluded | Reuse | Imaging::run | Imaging::run |
+| Cache | ixs | `geometry-cache/<sha256>.json` | Json | — | Excluded | AtomicReplace | BondImaging::run | BondImaging::run |
+| State | browser | `geometry` | SettingKey | — | Excluded | AtomicReplace | StateStore::set | StateStore::value |
+| State | browser | `browser/splitterState` | SettingKey | — | Excluded | AtomicReplace | StateStore::set | StateStore::value |
+| State | browser | `workspace/root` | SettingKey | — | Excluded | AtomicReplace | SavePaths::setRoot | SavePaths::root |
+| State | browser | `paths/last/data`<br>旧 `lastDirectory` | SettingKey | — | Excluded | AtomicReplace | StateStore::setLastDirectory | StateStore::lastDirectory |
+| State | browser | `paths/last/database`<br>旧 `databaseDirectory` | SettingKey | — | Excluded | AtomicReplace | StateStore::setLastDirectory | StateStore::lastDirectory |
+| State | roi | `paths/last/roi-input`<br>旧 `roi/textImportDirectory` | SettingKey | — | Excluded | AtomicReplace | StateStore::setLastDirectory | StateStore::lastDirectory |
+| State | roi | `paths/last/roi-schema`<br>旧 `roi/jsonExportSourceDirectory` | SettingKey | — | Excluded | AtomicReplace | StateStore::setLastDirectory | StateStore::lastDirectory |
+| State | roi | `paths/last/roi-output`<br>旧 `roi/textExportDirectory` | SettingKey | — | Excluded | AtomicReplace | StateStore::setLastDirectory | StateStore::lastDirectory |
+| State | roi | `roiDetection/python` | SettingKey | — | Excluded | AtomicReplace | StateStore::set | StateStore::value |
+| State | roi | `roiDetection/weights` | SettingKey | — | Excluded | AtomicReplace | StateStore::set | StateStore::value |
+| State | spectroscopy | `spectroscopy/hfTable` | SettingKey | — | Excluded | AtomicReplace | StateStore::set | StateStore::value |
+| State | spectroscopy | `spectroscopy/hfComposition` | SettingKey | — | Excluded | AtomicReplace | StateStore::set | StateStore::value |
+| State | any | `ui/language`<br>旧 `language` | SettingKey | — | Excluded | AtomicReplace | StateStore::saveLanguage | StateStore::language |
+| State | any | `XRI.language.ini` | Ini | — | Excluded | AtomicReplace | StateStore::saveLanguage | StateStore::language |
+| Test | any | `window.png` | Png | — | Excluded | AtomicReplace | main | 自动启动测试 |
+| Test | ixs | `voxel.png` | Png | — | Excluded | AtomicReplace | main | 自动启动测试 |
+| Test | ixs | `sections.png` | Png | — | Excluded | AtomicReplace | main | 自动启动测试 |
+| Config | imaging | `<name>.calibration.h5` | Hdf5 | `XRI.prepared-foil.v1` v1 | Excluded | Never | scripts/export-foil-preset.py | Imaging::validate |
+
+<!-- END ARTIFACTS -->
+
 
 成像和谱学叠加目录中的 `run.json` 记录起止时间、状态与产物。IXS 的清单位于 `<名称>_inputs/run.json`，其中的路径以体素 HDF5 所在目录为基准。每项产物记录相对路径、职责、schema（文件声明时）、字节数和 SHA-256。完成态结果原子发布。已开始的运行失败或取消时，只发布对应的清单。独立近边谱导出以单文件事务发布。
 
@@ -37,16 +115,7 @@
 
 ## 格式版本
 
-| JSON schema | 版本 | 职责 |
-| --- | --- | --- |
-| `xri.workspace.session` | 1 | 工作区会话 |
-| `xri.imaging.config` | 1 | 成像方案 |
-| `xri.imaging.resolved` | 1 | 成像运行解析配置 |
-| `xri.ixs.config` | 1 | IXS 方案 |
-| `xri.spectroscopy.config` | 4 | 谱学扫描分组与最近结果 |
-| `xri-crystal-roi` | 1 / 2 | 矩形 ROI 和像素掩膜 |
-| `xri.run` | 1 | 运行清单 |
+各产物的 schema 与版本见[产物目录表](#产物目录表)。新写入的 HDF5 根组包含 `schema` 和 `version`。
 
-新写入的 HDF5 根组包含 `schema` 和 `version`。成像的标定、输入和体数据分别保留 `XRI.calibration.v1`、`XRI.inputs.v1`、`XRI.result.v1`。IXS 体素文件保留 `XRI.bond.v2`，辅助文件使用 `xri.ixs.inputs` 和 `xri.ixs.calibration`。谱使用 `xri-spectrum-1`。
 
 无 schema 的成像和 IXS 方案、旧工作区会话、谱学 v1–v3 配置、无清单结果和旧 IXS 辅助文件提供只读兼容。旧成像结果由结果读取入口标识其解析配置。旧 IXS 体素仍可打开，旧辅助文件保留在原位置。计划在 v0.7 完成迁移验证后移除兼容分支。
