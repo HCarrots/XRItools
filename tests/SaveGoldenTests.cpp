@@ -103,7 +103,7 @@ QJsonObject fingerprint(const QDir &directory, const QString &scratch) {
             continue;
         }
         QJsonObject item{{"bytes", info.size()}};
-        if (relative.endsWith(".h5")) {
+        if (relative.endsWith(".h5", Qt::CaseInsensitive) || relative.endsWith(".hdf5", Qt::CaseInsensitive)) {
             QJsonObject objects;
             hdfStructure(path, "/", objects);
             item.insert("hdf5", objects);
@@ -148,17 +148,26 @@ QJsonObject comparable(QJsonObject fingerprints) {
 }
 
 void checkManifestsAndStrip(QJsonObject &actual) {
-    const QMap<QString, QString> manifests{{"imaging", "run.json"}, {"ixs", "volume_inputs/run.json"},
-                                          {"spectroscopy", "run.json"}};
-    for (auto entry = manifests.cbegin(); entry != manifests.cend(); ++entry) {
-        auto files = actual[entry.key()].toObject();
-        const auto manifest = files.take(entry.value()).toObject();
+    using namespace ArtifactCatalog;
+    for (const auto *entry : byScope(Scope::Result)) {
+        if (entry->schema != Type::Run)
+            continue;
+        const auto phase = QString::fromLatin1(entry->phase);
+        auto files = actual[phase].toObject();
+        QString path;
+        for (const auto &candidate : files.keys())
+            if (matchResultPath(phase, candidate) == entry) {
+                require(path.isEmpty(), "More than one result manifest for " + phase);
+                path = candidate;
+            }
+        const auto manifest = files.take(path).toObject();
         const auto keys = manifest["keys"].toArray();
         require(manifest["schemas"].toArray().contains("/schema=" + ConfigDoc::schema(ConfigDoc::Type::Run)) &&
                     keys.contains("/status") && keys.contains("/artifacts/[]/sha256") &&
-                    keys.contains("/artifacts/[]/bytes") && keys.contains("/artifacts/[]/path"),
-                "Missing or incomplete result manifest for " + entry.key());
-        actual[entry.key()] = files;
+                    keys.contains("/artifacts/[]/bytes") && keys.contains("/artifacts/[]/path") &&
+                    keys.contains("/artifacts/[]/role"),
+                "Missing or incomplete result manifest for " + phase);
+        actual[phase] = files;
     }
 }
 
@@ -293,10 +302,10 @@ void checkPrimitives(const QTemporaryDir &scratch) {
 
     const auto destination = root.filePath("run");
     RunDirectory::commit(destination, "imaging", [](const QString &path) {
-        FileCommit::writeBytes(QDir(path).filePath("evidence.txt"), "evidence");
+        FileCommit::writeBytes(QDir(path).filePath("run.log"), "evidence");
     });
     const auto layout = RunDirectory::open(destination, "imaging");
-    require(!layout.legacy && read(layout.path("evidence.txt")) == "evidence", "manifest_load: completed result");
+    require(!layout.legacy && read(layout.path("run.log")) == "evidence", "manifest_load: completed result");
     require(RunDirectory::open(root.filePath("source"), "imaging").legacy, "manifest_load: legacy fallback");
     const auto failed = root.filePath("failed");
     require(throws([&] {
@@ -355,12 +364,21 @@ QJsonObject capture(const QTemporaryDir &scratch) {
     const QDir reports(scratch.filePath("reports"));
     require(QDir().mkpath(reports.path()), reports.path());
     using ArtifactCatalog::findByRole;
-    ImageUtil::saveJson(reports.filePath(findByRole("imaging.depth_validation")->path),
-                        Imaging::validateDepth(diagnostic.directory, stop));
-    ImageUtil::saveJson(reports.filePath(findByRole("imaging.boundary_stability")->path),
-                        Imaging::validateBoundaries(diagnostic.directory, stop));
-    ImageUtil::saveJson(reports.filePath(findByRole("imaging.psf_model_comparison")->path),
-                        Imaging::comparePsfModels(diagnostic.directory, stop));
+    const std::pair<const char *, QJsonObject> savedReports[]{
+        {"imaging.depth_validation", Imaging::validateDepth(diagnostic.directory, stop)},
+        {"imaging.boundary_stability", Imaging::validateBoundaries(diagnostic.directory, stop)},
+        {"imaging.psf_model_comparison", Imaging::comparePsfModels(diagnostic.directory, stop)},
+    };
+    QStringList reportPaths;
+    for (const auto &[role, report] : savedReports) {
+        const auto path = QString::fromLatin1(findByRole(role)->path);
+        reportPaths.append(path);
+        ImageUtil::saveJson(QDir(diagnostic.directory).filePath(path), report);
+    }
+    RunDirectory::appendArtifacts(diagnostic.directory, reportPaths, &stop);
+    const auto reportResult = RunDirectory::open(diagnostic.directory, "imaging");
+    for (const auto &path : reportPaths)
+        require(QFile::copy(reportResult.path(path), reports.filePath(path)), "Missing report in run manifest: " + path);
 
     const QDir ixs(scratch.filePath("ixs-output"));
     require(QDir().mkpath(ixs.path()), ixs.path());
@@ -419,6 +437,14 @@ int main(int argc, char **argv) {
         }
         const QTemporaryDir scratch;
         require(scratch.isValid(), scratch.errorString());
+        if (args.at(1) == "--append-manifest") {
+            ArtifactTests::appendManifest(scratch.path());
+            return 0;
+        }
+        if (args.at(1) == "--legacy-manifest") {
+            ArtifactTests::legacyManifest(scratch.path());
+            return 0;
+        }
         if (args.at(1) == "--primitives") {
             checkPrimitives(scratch);
             return 0;

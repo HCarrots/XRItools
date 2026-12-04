@@ -3,6 +3,12 @@
 #include "ImagingIO.h"
 #include "save/ArtifactCatalogQt.h"
 #include <QSet>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QStringList>
 #include <cstdint>
 #include <iterator>
@@ -43,7 +49,10 @@ QSet<const Artifact *> covered(const QJsonObject &golden, QStringList &unknown) 
         for (auto file = files.constBegin(); file != files.constEnd(); ++file) {
             if (file.value().toObject().value("directory").toBool())
                 continue;
-            if (const auto *artifact = matchPath(workflow, file.key()))
+            auto *artifact = matchPath(workflow, file.key());
+            if (!artifact && file.value().toObject().value("hdf5").isObject())
+                artifact = matchResultPath(workflow, file.key(), true);
+            if (artifact)
                 findings.insert(artifact);
             else
                 unknown.append(run.key() + ": " + file.key());
@@ -86,7 +95,7 @@ void ArtifactTests::catalog() {
         require(entry.scope != Scope::Result || (entry.producer && *entry.producer), "Result has no producer: " + id);
         require(entry.manifest == Manifest::Excluded || entry.scope == Scope::Result,
                 "Only result artifacts may appear in a manifest: " + id);
-        for (const auto *pattern : {entry.path, entry.alternate, entry.legacy[0], entry.legacy[1]})
+        for (const auto *pattern : {entry.path, entry.alternate, entry.legacy[0], entry.legacy[1], entry.explicitPath})
             require(!pattern || validPattern(pattern), "Invalid artifact path pattern: " + id);
         for (const auto type : {entry.schema, entry.relatedSchema}) {
             if (type != Type::None) {
@@ -105,6 +114,8 @@ void ArtifactTests::catalog() {
     require(matchPath(u"ixs", u"sample_bond_inputs/bond_summary.json") == findByRole("ixs.bond_summary") &&
             matchPath(u"ixs", u"volume_inputs/summary.json") == findByRole("ixs.bond_summary") &&
             !matchResultPath(u"ixs", u"volume_inputs/summary.json") &&
+            matchResultPath(u"ixs", u"chosen.hdf5", true) == findByRole("ixs.bond") &&
+            !matchResultPath(u"ixs", u"unregistered.json") &&
             matchPath(u"ixs", u"volume_inputs/bond_summary.json") == findByRole("ixs.bond_summary"),
             "IXS path patterns and read-only compatibility");
     require(matchPath(u"spectroscopy", u"VU-B2_data.txt") == findByRole("spectroscopy.crystal_data") &&
@@ -147,4 +158,77 @@ void ArtifactTests::declared(const QJsonObject &golden) {
         if (entry->manifest != Manifest::Excluded && !used.contains(entry) && !exempt.contains(entry))
             absent.append(QStringLiteral("%1 (%2)").arg(entry->role, entry->path));
     require(absent.isEmpty(), "Result catalog entries absent from save-layout.json:\n" + absent.join('\n'));
+}
+
+namespace {
+QByteArray readFile(const QString &path) {
+    QFile file(path);
+    require(file.open(QIODevice::ReadOnly), file.errorString());
+    return file.readAll();
+}
+
+QString sha256(const QByteArray &bytes) {
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+} // namespace
+
+void ArtifactTests::appendManifest(const QString &directory) {
+    const auto destination = QDir(directory).filePath("result");
+    const auto initial = QString::fromLatin1(findByRole("imaging.run_log")->path);
+    RunDirectory::commit(destination, "imaging", [&initial](const QString &stage) {
+        FileCommit::writeBytes(QDir(stage).filePath(initial), "log\n");
+    });
+    const QDir result(destination);
+    const auto manifest = result.filePath(RunDirectory::manifestName());
+    const auto *report = findByRole("imaging.depth_validation");
+    const auto reportPath = QString::fromLatin1(report->path);
+    const auto before = readFile(manifest);
+    require(RunDirectory::open(destination, "imaging").artifacts[initial].toObject()["role"] ==
+                QStringLiteral("imaging.run_log"), "Completed runs use stable roles.");
+    // Verify inserting, updating, and replaying the same path uses the content on disk.
+    for (const int size : {3, 12}) {
+        const auto bytes = QJsonDocument(QJsonObject{{"schema", ConfigDoc::schema(report->schema)},
+                                                   {"note", QString(size, 'x')}}).toJson();
+        FileCommit::writeBytes(result.filePath(reportPath), bytes);
+        RunDirectory::appendArtifacts(destination, {reportPath});
+        const auto snapshot = readFile(manifest);
+        const auto open = RunDirectory::open(destination, "imaging");
+        const auto row = open.artifacts[reportPath].toObject();
+        require(!row.isEmpty() && row["role"] == QString::fromLatin1(report->role) &&
+                    row["path"].toString() == reportPath && row["sha256"].toString() == sha256(bytes) &&
+                    row["bytes"].toInteger() == bytes.size() && row["schema"].toString() == ConfigDoc::schema(report->schema),
+                "Appended artifact must include path, role, schema and the current SHA256 and size.");
+        require(open.artifacts.size() == 2 && snapshot != before, "Append must add exactly one record.");
+        RunDirectory::appendArtifacts(destination, {reportPath, reportPath});
+        require(readFile(manifest) == snapshot, "Appending identical data must be byte-idempotent.");
+    }
+
+    const auto snapshot = readFile(manifest);
+    auto rejected = [&](const QString &path, const std::atomic_bool *stop = nullptr) {
+        try {
+            RunDirectory::appendArtifacts(destination, {path}, stop);
+            return false;
+        } catch (const std::exception &) {
+            return true;
+        }
+    };
+    const std::atomic_bool stopped{true};
+    require(rejected("../escape.json") && rejected("unregistered.json") && rejected(reportPath, &stopped) &&
+                readFile(manifest) == snapshot, "Invalid or cancelled append must leave the manifest unchanged.");
+}
+
+void ArtifactTests::legacyManifest(const QString &directory) {
+    const auto path = QString::fromLatin1(findByRole("imaging.config_resolved")->path);
+    const QDir result(directory);
+    const QByteArray payload = "{}";
+    FileCommit::writeBytes(result.filePath(path), payload);
+    const auto basename = QFileInfo(path).completeBaseName();
+    const QJsonArray entries{QJsonObject{{"role", basename}, {"path", path}, {"schema", ""},
+                                       {"sha256", sha256(payload)}, {"bytes", payload.size()}}};
+    ConfigDoc::save(result.filePath(RunDirectory::manifestName()), Type::Run,
+                    {{"workflow", "imaging"}, {"status", "completed"}, {"artifacts", entries}});
+    const auto open = RunDirectory::open(result.path(), "imaging");
+    require(!open.legacy && open.path(path) == result.filePath(path) &&
+                open.artifacts[path].toObject()["role"].toString() == basename,
+            "Existing manifest roles are display data. The recorded path identifies the file.");
 }

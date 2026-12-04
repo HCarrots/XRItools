@@ -6861,4 +6861,11 @@ Incomplete output directory: </translation>
         <message><source>自动 = 默认并发数 − 1</source><translation>Automatic = default concurrency minus 1</translation></message>
         <message><source>请求 %1 个计算线程，已限制为 %2。</source><translation>Requested %1 compute threads. Limited to %2.</translation></message>
     </context>
+    <context>
+        <name>RunDirectory</name>
+        <message>
+            <source>未登记的产物 %1，请在 ArtifactCatalog 登记。</source>
+            <translation>Unregistered artifact %1. Add it to ArtifactCatalog.</translation>
+        </message>
+    </context>
 </TS>

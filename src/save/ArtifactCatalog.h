@@ -27,6 +27,7 @@ struct Artifact {
     const char *docZh;
     const char *alternate = nullptr; // A current manually selected name or workspace-generated variant.
     Type relatedSchema = Type::None; // An embedded or older schema, separate from the primary schema.
+    const char *explicitPath = nullptr; // A user-selected bundle entry, never a scanned result member.
 };
 
 inline constexpr Artifact catalog[]{
@@ -137,7 +138,7 @@ inline constexpr Artifact catalog[]{
      "三维模型旋转动图", "<name>.gif"},
     {Scope::Result, "ixs", "ixs.bond", "<stem>_bond.h5", Format::Hdf5, Type::BondV2,
      Manifest::Required, Overwrite::Never, "BondImaging::saveV2", "BondImaging::tryLoadV2", "v0.1.0", {nullptr, nullptr},
-     "直接分箱后的四维体素与逐晶体几何", "<name>.h5", Type::BondV1},
+     "直接分箱后的四维体素与逐晶体几何", "<name>.h5", Type::BondV1, "<name>.<ext>"},
     {Scope::Result, "ixs", "ixs.bond_inputs", "<stem>_bond_inputs/bond_inputs.h5", Format::Hdf5, Type::BondInputs,
      Manifest::Required, Overwrite::Never, "BondImaging::saveV2", "BondImaging::tryLoadV2", "v0.5.1", {"<name>_inputs/tomography_inputs.h5", nullptr},
      "停留时间、剂量及正演输入", "<name>_inputs/bond_inputs.h5"},

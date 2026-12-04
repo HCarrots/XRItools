@@ -91,7 +91,7 @@ int match(std::string_view pattern, QStringView actual) {
     return score;
 }
 
-const Artifact *find(QStringView phase, QStringView path, bool resultOnly) {
+const Artifact *find(QStringView phase, QStringView path, bool resultOnly, bool explicitBundleOutput = false) {
     if (!validRelativePath(path))
         return nullptr;
     const Artifact *best = nullptr;
@@ -102,7 +102,8 @@ const Artifact *find(QStringView phase, QStringView path, bool resultOnly) {
         if (phase != QLatin1StringView(entry.phase) && phase != u"any" && QLatin1StringView(entry.phase) != "any")
             continue;
         for (const auto *pattern : {entry.path, entry.alternate,
-                resultOnly ? nullptr : entry.legacy[0], resultOnly ? nullptr : entry.legacy[1]}) {
+                resultOnly ? nullptr : entry.legacy[0], resultOnly ? nullptr : entry.legacy[1],
+                explicitBundleOutput ? entry.explicitPath : nullptr}) {
             if (!pattern || (resultOnly && entry.manifest == Manifest::Excluded &&
                              entry.schema != Type::Run))
                 continue;
@@ -154,7 +155,9 @@ bool validRelativePath(QStringView path) {
 }
 
 const Artifact *matchPath(QStringView phase, QStringView relativePath) { return find(phase, relativePath, false); }
-const Artifact *matchResultPath(QStringView phase, QStringView relativePath) { return find(phase, relativePath, true); }
+const Artifact *matchResultPath(QStringView phase, QStringView relativePath, bool explicitBundleOutput) {
+    return find(phase, relativePath, true, explicitBundleOutput);
+}
 
 QVector<const Artifact *> byScope(Scope scope) {
     QVector<const Artifact *> matches;

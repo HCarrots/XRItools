@@ -90,7 +90,7 @@ QJsonObject resultPaths(const QJsonObject &, const QString &baseDirectory);
 namespace RunDirectory {
 enum class Status { Completed, Failed, Cancelled };
 QString manifestName();
-QJsonObject artifact(const QString &file, const QString &relative, const std::atomic_bool *stop = nullptr);
+void appendArtifacts(const QString &directory, const QStringList &relativePaths, const std::atomic_bool *stop = nullptr);
 QJsonObject manifest(const QString &directory, const QString &workflow, const QString &started,
                      Status, const QString &error = {}, const std::atomic_bool *stop = nullptr);
 QString startedUtc();

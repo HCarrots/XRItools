@@ -2,6 +2,7 @@
 #include "AnimatedGif.h"
 #include "BondFigures.h"
 #include "ImagingIO.h"
+#include "save/ArtifactCatalog.h"
 #include "ImagingInputUi.h"
 #include "RoiDialog.h"
 #include "ScientificPlot.h"
@@ -77,10 +78,36 @@ ImagingDialog::ImagingDialog(const QString &sample, QWidget *parent)
                 refreshTrajectory();
             }
             try {
-                ImageUtil::saveJson(m_result.directory + (depth        ? "/depth_validation.json"
-                                                          : boundaries ? "/boundary_stability.json"
-                                                                       : "/psf_model_comparison.json"),
-                                    work.diagnosticReport);
+                using ArtifactCatalog::findByRole;
+                const QString relative = QString::fromLatin1(depth ? findByRole("imaging.depth_validation")->path
+                    : boundaries ? findByRole("imaging.boundary_stability")->path
+                                 : findByRole("imaging.psf_model_comparison")->path);
+                const QDir directory(m_result.directory);
+                const auto path = directory.filePath(relative);
+                const bool manifestExists = QFileInfo::exists(directory.filePath(RunDirectory::manifestName()));
+                QFile previous(path);
+                std::optional<QByteArray> backup;
+                if (manifestExists && previous.exists()) {
+                    if (!previous.open(QIODevice::ReadOnly))
+                        ImageUtil::fail(previous.errorString());
+                    backup = previous.readAll();
+                    if (previous.error() != QFileDevice::NoError)
+                        ImageUtil::fail(previous.errorString());
+                    previous.close();
+                }
+                ImageUtil::saveJson(path, work.diagnosticReport);
+                if (manifestExists) {
+                    try {
+                        RunDirectory::appendArtifacts(m_result.directory, {relative}, &m_cancel);
+                    } catch (...) {
+                        // The last completed run must remain readable if its manifest update fails.
+                        if (backup)
+                            FileCommit::writeBytes(path, *backup);
+                        else if (!QFile::remove(path))
+                            qWarning("Could not remove an unlisted diagnostic report");
+                        throw;
+                    }
+                }
                 status(depth        ? tr("薄箔留出验证完成，报告已保存。")
                        : boundaries ? tr("边界复算完成，点击「查看边界对照」检查收敛状态和形貌。")
                                     : tr("光斑模型比较完成，已保存逐晶体报告。"));

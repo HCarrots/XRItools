@@ -225,6 +225,8 @@ if(BUILD_TESTING)
     add_test(NAME artifacts_catalog COMMAND xri_save_golden --catalog)
     add_test(NAME artifacts_cover_golden COMMAND xri_save_golden "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/save-layout.json" --catalog-cover)
     add_test(NAME artifacts_declared_produced COMMAND xri_save_golden "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/save-layout.json" --catalog-declared)
+    add_test(NAME artifacts_append_manifest COMMAND xri_save_golden --append-manifest)
+    add_test(NAME artifacts_legacy_manifest COMMAND xri_save_golden --legacy-manifest)
     add_test(NAME save_boundaries COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSaveBoundaries.cmake")
     set_tests_properties(save_golden PROPERTIES TIMEOUT 120)
