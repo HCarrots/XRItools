@@ -1,5 +1,7 @@
 #pragma once
 
+#include "save/ConfigType.h"
+
 #include <QJsonObject>
 #include <QString>
 #include <QVariant>
@@ -71,12 +73,6 @@ void removeInvalidDirectory(const QString &path);
 } // namespace FileCommit
 
 namespace ConfigDoc {
-enum class Type {
-    ImagingConfig, ImagingResolved, IxsConfig, SpectroscopyConfig, Workspace, Run, RoiPlan, RoiDetection,
-    Hdf5, ImagingCalibration, ImagingInputs, ImagingResult, ImagingDiagnostics, FoilPsf,
-    BondV1, BondV2, BondInputs, BondCalibration, SpectrumHdf,
-    SpatialVerification, FoilCache, PsfComparison, FoilLoo, BoundaryStability, PreparedFoil
-};
 struct Document {
     Type type;
     QJsonObject payload;

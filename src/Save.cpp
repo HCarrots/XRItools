@@ -162,38 +162,14 @@ void migrateSpectroscopy(QJsonObject &payload, int inputVersion) {
     }
     payload["groups"] = groups;
 }
-struct Schema {
-    const char *name;
-    int version;
-    void (*migrate)(QJsonObject &, int);
-};
-constexpr Schema schemas[]{
-    {"xri.imaging.config", 1, nullptr},
-    {"xri.imaging.resolved", 1, nullptr},
-    {"xri.ixs.config", 1, nullptr},
-    {"xri.spectroscopy.config", 4, migrateSpectroscopy},
-    {"xri.workspace.session", 1, nullptr},
-    {"xri.run", 1, nullptr},
-    {"xri-crystal-roi", 2, migrateRectangularRois},
-    {"xri.roi.maskrcnn.result.v1", 1, nullptr},
-    {"xri.hdf5", 1, nullptr},
-    {"XRI.calibration.v1", 1, nullptr},
-    {"XRI.inputs.v1", 1, nullptr},
-    {"XRI.result.v1", 1, nullptr},
-    {"xri.imaging.diagnostics", 1, nullptr},
-    {"xri.imaging.foil-psf", 1, nullptr},
-    {"XRI.bond.v1", 1, nullptr},
-    {"XRI.bond.v2", 2, nullptr},
-    {"xri.ixs.inputs", 1, nullptr},
-    {"xri.ixs.calibration", 1, nullptr},
-    {"xri-spectrum-1", 1, nullptr},
-    {"XRI.spatial-response-verification.v1", 1, nullptr},
-    {"XRI.foil-cache.v1", 1, nullptr},
-    {"XRI.psf-comparison.v1", 1, nullptr},
-    {"XRI.foil-loo.v1", 1, nullptr},
-    {"XRI.boundary-stability.v1", 1, nullptr},
-    {"XRI.prepared-foil.v1", 1, nullptr},
-};
+using Migration = void (*)(QJsonObject &, int);
+constexpr Migration migration(Type type) {
+    switch (type) {
+    case Type::SpectroscopyConfig: return migrateSpectroscopy;
+    case Type::RoiPlan: return migrateRectangularRois;
+    default: return nullptr;
+    }
+}
 constexpr auto legacySpectrum = "xri-spectroscopy-config";
 constexpr auto legacyWorkspace = "xri-workspace";
 void readLegacy() { qInfo("XRI: reading legacy save format (read-only)."); }
@@ -433,8 +409,8 @@ void FileCommit::removeInvalidDirectory(const QString &path) {
         fail("Cannot remove invalid cached output: " + path);
 }
 
-QString ConfigDoc::schema(Type type) { return QString::fromLatin1(schemas[int(type)].name); }
-int ConfigDoc::version(Type type) { return schemas[int(type)].version; }
+QString ConfigDoc::schema(Type type) { return QString::fromLatin1(info(type).name); }
+int ConfigDoc::version(Type type) { return info(type).version; }
 QJsonObject ConfigDoc::envelope(Type type, QJsonObject payload) {
     if (type == Type::ImagingConfig || type == Type::ImagingResolved || type == Type::IxsConfig) {
         auto runtime = payload["runtime"].toObject();
@@ -466,8 +442,8 @@ ConfigDoc::Document ConfigDoc::decode(QJsonObject payload) {
     int inputVersion = payload.take("version").toInt();
     Type type = Type::ImagingConfig;
     bool legacy = false, found = false;
-    for (int index = 0; index < int(std::size(schemas)); ++index) {
-        if (identifier == QLatin1String(schemas[index].name)) {
+    for (int index = 0; index < int(Type::Count); ++index) {
+        if (identifier == QLatin1String(info(Type(index)).name)) {
             type = Type(index);
             found = true;
             break;
@@ -488,11 +464,12 @@ ConfigDoc::Document ConfigDoc::decode(QJsonObject payload) {
             fail("Unrecognized XRI configuration schema.");
         }
     }
-    const auto &rule = schemas[int(type)];
-    if (inputVersion < 1 || inputVersion > rule.version || (inputVersion != rule.version && !rule.migrate))
+    const auto rule = info(type);
+    const auto migrate = migration(type);
+    if (inputVersion < 1 || inputVersion > rule.version || (inputVersion != rule.version && !migrate))
         fail("Unsupported version for " + schema(type));
     if (inputVersion != rule.version)
-        rule.migrate(payload, inputVersion);
+        migrate(payload, inputVersion);
     if (legacy || inputVersion != rule.version)
         readLegacy();
     return {type, payload, legacy || inputVersion != rule.version};

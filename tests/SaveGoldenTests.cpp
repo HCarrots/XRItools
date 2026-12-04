@@ -1,4 +1,6 @@
+#include "ArtifactCatalogTests.h"
 #include "BondVolume.h"
+#include "save/ArtifactCatalogQt.h"
 #include "ImagingFixture.h"
 #include "Save.h"
 #include "SpectrumFixture.h"
@@ -136,7 +138,7 @@ QJsonObject comparable(QJsonObject fingerprints) {
                 file.remove("bytes");
             // These two summaries contain non-deterministic elapsed times.
             if ((workflow == "imaging" && path == "summary.json") ||
-                (workflow == "ixs" && path == "volume_inputs/bond_summary.json"))
+                (workflow == "ixs" && path == "volume_inputs/bond_summary.json") || workflow == "imaging-reports")
                 file.remove("normalized_bytes");
             files[path] = file;
         }
@@ -346,6 +348,20 @@ QJsonObject capture(const QTemporaryDir &scratch) {
     const auto imagingSource = scratch.filePath("imaging");
     const auto result = Imaging::run(ImagingFixture::create(imagingSource), stop);
 
+    // Keep the baseline single-crystal reconstruction fingerprint. Use a separate
+    // two-crystal run to exercise all three post-run diagnostic writers.
+    const auto diagnostic = Imaging::run(
+        ImagingFixture::create(scratch.filePath("report-source"), false, false, false, false, false, true), stop);
+    const QDir reports(scratch.filePath("reports"));
+    require(QDir().mkpath(reports.path()), reports.path());
+    using ArtifactCatalog::findByRole;
+    ImageUtil::saveJson(reports.filePath(findByRole("imaging.depth_validation")->path),
+                        Imaging::validateDepth(diagnostic.directory, stop));
+    ImageUtil::saveJson(reports.filePath(findByRole("imaging.boundary_stability")->path),
+                        Imaging::validateBoundaries(diagnostic.directory, stop));
+    ImageUtil::saveJson(reports.filePath(findByRole("imaging.psf_model_comparison")->path),
+                        Imaging::comparePsfModels(diagnostic.directory, stop));
+
     const QDir ixs(scratch.filePath("ixs-output"));
     require(QDir().mkpath(ixs.path()), ixs.path());
     auto directConfig = ImagingFixture::create(scratch.filePath("ixs-source"), false, false, false, false, false,
@@ -381,6 +397,7 @@ QJsonObject capture(const QTemporaryDir &scratch) {
     SpectrumProcessing::saveText(edge.filePath("edge.txt"), nearEdge, fits, components);
 
     return {{"imaging", fingerprint(QDir(result.directory), scratch.path())},
+            {"imaging-reports", fingerprint(reports, scratch.path())},
             {"ixs", fingerprint(ixs, scratch.path())},
             {"spectroscopy", fingerprint(QDir(spectra), scratch.path())},
             {"near-edge", fingerprint(edge, scratch.path())}};
@@ -393,22 +410,37 @@ int main(int argc, char **argv) {
     app.setApplicationName("xri_save_golden");
     try {
         const auto args = app.arguments();
-        require(args.size() == 2 || (args.size() == 3 && args.at(2) == "--capture"),
-                "Usage: xri_save_golden golden.json [--capture]");
+        require(args.size() == 2 || (args.size() == 3 && (args.at(2) == "--capture" ||
+                    args.at(2) == "--catalog-cover" || args.at(2) == "--catalog-declared")),
+                "Usage: xri_save_golden golden.json [--capture|--catalog-cover|--catalog-declared]");
+        if (args.at(1) == "--catalog") {
+            ArtifactTests::catalog();
+            return 0;
+        }
         const QTemporaryDir scratch;
         require(scratch.isValid(), scratch.errorString());
         if (args.at(1) == "--primitives") {
             checkPrimitives(scratch);
             return 0;
         }
-        const auto actual = capture(scratch);
         const auto goldenPath = args.at(1);
-        if (args.size() == 3) {
+        const auto mode = args.value(2);
+        if (mode == "--catalog-declared") {
+            ArtifactTests::declared(QJsonDocument::fromJson(read(goldenPath)).object());
+            return 0;
+        }
+        const auto actual = capture(scratch);
+        if (mode == "--capture") {
             write(goldenPath, QJsonDocument(actual).toJson());
             return 0;
         }
         const auto expected = QJsonDocument::fromJson(read(goldenPath)).object();
         require(!expected.isEmpty(), "Golden is empty");
+        if (mode == "--catalog-cover") {
+            ArtifactTests::cover(expected);
+            ArtifactTests::cover(actual);
+            return 0;
+        }
         auto verified = actual;
         checkManifestsAndStrip(verified);
         if (comparable(verified) != comparable(permittedChanges(expected))) {

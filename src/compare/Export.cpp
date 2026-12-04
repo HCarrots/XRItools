@@ -1,4 +1,5 @@
 #include "Export.h"
+#include "save/ConfigType.h"
 
 #include <QCoreApplication>
 #include <QImage>
@@ -28,7 +29,8 @@ QString numeric(double value) {
 
 bool writeData(QIODevice &device, const EnergyGroup &group, const QVector<PreparedSeries> &curves) {
     QTextStream stream(&device);
-    stream << "# schema\txri.compare.spectra\t1\n"
+    const auto format = ConfigDoc::info(ConfigDoc::Type::CompareSpectra);
+    stream << "# schema\t" << format.name << '\t' << format.version << '\n'
            << "# group\t" << field(group.name) << '\n'
            << "# normalization\t" << modeKey(group.normalization.mode) << '\n'
            << "# window_eV\t" << numeric(group.window.low) << '\t' << numeric(group.window.high) << '\n'
