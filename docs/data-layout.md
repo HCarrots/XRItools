@@ -74,13 +74,13 @@
 | Config | browser | `<name>.workspace.json` | Json | `xri.workspace.session` v1 | Excluded | Confirm | MainWindow::saveWorkspace | MainWindow::readWorkspace |
 | Export | browser | `<name>_copy.<ext>`<br>`<name>.<ext>` | BinaryCopy | — | Excluded | Confirm | MainWindow::buildUi | HdfFile::inspect |
 | Config | compare | `<name>.compare.json` | Json | `xri.compare.project` v1 | Excluded | AtomicReplace | compare::CompareProject::save | compare::CompareProject::load |
-| Export | compare | `<name>.png` | Png | — | Excluded | Confirm | compare::exportGroup | 外部图像查看器 |
-| Export | compare | `<name>.svg` | Svg | — | Excluded | Confirm | compare::exportGroup | 外部图像查看器 |
-| Export | compare | `<name>.pdf` | Pdf | — | Excluded | Confirm | compare::exportGroup | PDF 查看器 |
+| Export | compare | `<name>.png` | Png | — | Excluded | Confirm | compare::exportGroup / compare::exportOverview | 外部图像查看器 |
+| Export | compare | `<name>.svg` | Svg | — | Excluded | Confirm | compare::exportGroup / compare::exportOverview | 外部图像查看器 |
+| Export | compare | `<name>.pdf` | Pdf | — | Excluded | Confirm | compare::exportGroup / compare::exportOverview | PDF 查看器 |
 | Export | compare | `<name>.tsv` | Tabular | `xri.compare.spectra` v1 | Excluded | Confirm | compare::exportGroup | 外部表格工具 |
 | State | compare | `XRICompare.language.ini` | Ini | — | Excluded | AtomicReplace | writeLanguage | readLanguage |
-| State | compare | `compare/recentProjects` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::remember | compare::ProjectWindow::recent |
-| State | compare | `compare/lastDirectory` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::addFiles | compare::ProjectWindow::setupMenus |
+| State | compare | `compare/recentProjects` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::remember | compare::ProjectWindow::updateRecent |
+| State | compare | `compare/lastDirectory` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::addFiles | compare::ProjectWindow::chooseFiles |
 | Cache | imaging | `calibration-cache/<sha256>/calibration.h5` | Hdf5 | `XRI.calibration.v1` v1<br>`XRI.foil-cache.v1` | Excluded | Reuse | Imaging::run | Imaging::run |
 | Cache | imaging | `calibration-cache/<sha256>/psf.h5` | Hdf5 | `xri.imaging.foil-psf` v1 | Excluded | Reuse | Imaging::run | Imaging::run |
 | Cache | imaging | `calibration-cache/<sha256>.lock` | Text | — | Excluded | Reuse | Imaging::run | Imaging::run |
@@ -105,6 +105,13 @@
 | Config | imaging | `<name>.calibration.h5` | Hdf5 | `XRI.prepared-foil.v1` v1 | Excluded | Never | scripts/export-foil-preset.py | Imaging::validate |
 | Export | prediction | `<name>.tsv` | Tabular | — | Excluded | Confirm | prediction::writeSpectrum | compare::SpectrumFile::read |
 | State | prediction | `XRIPrediction.language.ini` | Ini | — | Excluded | AtomicReplace | StateStore::saveLanguage | StateStore::language |
+| State | compare | `compare-drafts/<name>.compare.json` | Json | `xri.compare.project` v1 | Excluded | AtomicReplace | compare::ProjectWindow::save | compare::CompareProject::load |
+| State | compare | `compare/layout/geometry` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::storeLayout | compare::ProjectWindow |
+| State | compare | `compare/layout/leftWidth` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::storeLayout | compare::ProjectWindow |
+| State | compare | `compare/layout/rightWidth` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::storeLayout | compare::ProjectWindow |
+| State | compare | `compare/layout/leftCollapsed` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::storeLayout | compare::ProjectWindow |
+| State | compare | `compare/layout/rightCollapsed` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::storeLayout | compare::ProjectWindow |
+| State | compare | `compare/layout/view` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::storeLayout | compare::ProjectWindow |
 
 <!-- END ARTIFACTS -->
 

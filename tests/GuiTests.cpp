@@ -2280,9 +2280,29 @@ class GuiTests : public QObject {
         QElapsedTimer deadline;
         deadline.start();
         bool pickedFolder = false, testedSelection = false;
-        bool progressStarted = false;
         int found = 0, afterShift = 0, afterCtrl = 0;
-        QVector<int> progressSteps;
+        struct ProgressProbe final : QObject {
+            int expected = 0;
+            bool started = false;
+            QVector<int> steps;
+
+            bool eventFilter(QObject *object, QEvent *event) override {
+                if (event->type() != QEvent::Show || object->objectName() != "DataImportProgress")
+                    return false;
+                auto *bar = qobject_cast<QProgressBar *>(object);
+                if (bar && !started) {
+                    started = bar->value() == 0 && bar->maximum() == expected;
+                    connect(bar, &QProgressBar::valueChanged, this, [this](int value) {
+                        if (value > 0)
+                            steps.append(value);
+                    });
+                }
+                return false;
+            }
+        } progress;
+        // Observe the initial value at Show, before its asynchronous file checks can finish.
+        qApp->installEventFilter(&progress);
+        const auto removeProbe = qScopeGuard([&] { qApp->removeEventFilter(&progress); });
         QString nestedDirectory;
         connect(&respond, &QTimer::timeout, &window, [&] {
             auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -2292,16 +2312,8 @@ class GuiTests : public QObject {
                 dialog->reject();
                 return;
             }
-            if (auto *progress = dialog->findChild<QProgressBar *>("DataImportProgress")) {
-                if (!progressStarted) {
-                    progressStarted = progress->isVisible() && progress->value() == 0 && progress->maximum() == afterCtrl;
-                    connect(progress, &QProgressBar::valueChanged, &window, [&](int value) {
-                        if (value > 0)
-                            progressSteps.append(value);
-                    });
-                }
+            if (dialog->findChild<QProgressBar *>("DataImportProgress"))
                 return;
-            }
             if (auto *picker = qobject_cast<QFileDialog *>(dialog)) {
                 if (pickedFolder) {
                     QMetaObject::invokeMethod(picker, "accept");
@@ -2337,6 +2349,7 @@ class GuiTests : public QObject {
             click(1, Qt::ControlModifier);
             click(4, Qt::ControlModifier);
             afterCtrl = list->selectionModel()->selectedRows().size();
+            progress.expected = afterCtrl;
             testedSelection = import->isEnabled();
             if (testedSelection)
                 import->click();
@@ -2350,8 +2363,8 @@ class GuiTests : public QObject {
         QCOMPARE(found, 5);
         QCOMPARE(afterShift, 3);
         QCOMPARE(afterCtrl, 3);
-        QVERIFY(progressStarted);
-        QCOMPARE(progressSteps, (QVector<int>{1, 2, 3}));
+        QVERIFY(progress.started);
+        QCOMPARE(progress.steps, (QVector<int>{1, 2, 3}));
         QCOMPARE(nestedDirectory, QDir::toNativeSeparators("nested/level2"));
         QTRY_VERIFY_WITH_TIMEOUT(!window.isReading(), 10000);
         QCOMPARE(window.openedFiles(),
