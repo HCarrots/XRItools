@@ -6861,4 +6861,995 @@ Incomplete output directory: </translation>
         <message><source>自动 = 默认并发数 − 1</source><translation>Automatic = default concurrency minus 1</translation></message>
         <message><source>请求 %1 个计算线程，已限制为 %2。</source><translation>Requested %1 compute threads. Limited to %2.</translation></message>
     </context>
+    <context>
+        <name>CompareCanvas</name>
+        <message>
+            <source>强度比</source>
+            <translation>Intensity ratio</translation>
+        </message>
+        <message>
+            <source>强度</source>
+            <translation>Intensity</translation>
+        </message>
+        <message>
+            <source>强度 (%/eV)</source>
+            <translation>Intensity (%/eV)</translation>
+        </message>
+        <message>
+            <source>强度 (eV⁻¹)</source>
+            <translation>Intensity (eV⁻¹)</translation>
+        </message>
+        <message>
+            <source>相对强度</source>
+            <translation>Relative intensity</translation>
+        </message>
+        <message>
+            <source>相对前边强度</source>
+            <translation>Relative to pre-edge</translation>
+        </message>
+        <message>
+            <source>强度（按系列）</source>
+            <translation>Intensity (per series)</translation>
+        </message>
+        <message>
+            <source>未归一化</source>
+            <translation>No normalisation</translation>
+        </message>
+        <message>
+            <source>面积归一化</source>
+            <translation>Area normalised</translation>
+        </message>
+        <message>
+            <source>峰值归一化</source>
+            <translation>Peak normalised</translation>
+        </message>
+        <message>
+            <source>前边区归一化</source>
+            <translation>Pre-edge normalised</translation>
+        </message>
+        <message>
+            <source>源文件缺失。</source>
+            <translation>The source file is missing.</translation>
+        </message>
+        <message>
+            <source>源文件未读取。</source>
+            <translation>The source file has not been read.</translation>
+        </message>
+        <message>
+            <source>找不到通道 %1。</source>
+            <translation>Channel %1 was not found.</translation>
+        </message>
+        <message>
+            <source>能区覆盖率 %1%</source>
+            <translation>Energy window coverage: %1%</translation>
+        </message>
+        <message>
+            <source>请选择有效的参考系列。</source>
+            <translation>Select a valid reference series.</translation>
+        </message>
+        <message>
+            <source>参考谱在共同区间没有可用除数。</source>
+            <translation>The reference spectrum has no usable divisor in the overlap.</translation>
+        </message>
+    </context>
+    <context>
+        <name>CompareExport</name>
+        <message>
+            <source>无法生成导出文件。</source>
+            <translation>Could not create the export file.</translation>
+        </message>
+        <message>
+            <source>图幅宽度必须在 30 至 400 mm 之间。</source>
+            <translation>Figure width must be between 30 and 400 mm.</translation>
+        </message>
+        <message>
+            <source>%1 · %2 条 · %3–%4 eV</source>
+            <translation>%1 · %2 spectra · %3–%4 eV</translation>
+        </message>
+        <message>
+            <source>能区组概览</source>
+            <translation>Energy group overview</translation>
+        </message>
+    </context>
+    <context>
+        <name>CompareNormalization</name>
+        <message>
+            <source>归一化窗口或数据无效。</source>
+            <translation>The normalization window or data is invalid.</translation>
+        </message>
+        <message>
+            <source>谱线与能区窗口无重叠（覆盖率 0%）。</source>
+            <translation>The spectrum does not overlap the energy window (0% coverage).</translation>
+        </message>
+        <message>
+            <source>基线区间至少需要两个可拟合的能量点。</source>
+            <translation>The baseline range needs at least two energy points for a fit.</translation>
+        </message>
+        <message>
+            <source>前边区内没有可用能量点。</source>
+            <translation>There are no usable energy points in the pre-edge range.</translation>
+        </message>
+        <message>
+            <source>归一化除数为零或非有限值。</source>
+            <translation>The normalization divisor is zero or non-finite.</translation>
+        </message>
+        <message>
+            <source>归一化产生非有限值。</source>
+            <translation>Normalization produced a non-finite value.</translation>
+        </message>
+    </context>
+    <context>
+        <name>CompareProject</name>
+        <message>
+            <source>项目字段无效：%1</source>
+            <translation>Invalid project field: %1</translation>
+        </message>
+        <message>
+            <source>能区组 %1</source>
+            <translation>Energy Group %1</translation>
+        </message>
+        <message>
+            <source>项目 JSON 无效：%1</source>
+            <translation>Invalid project JSON: %1</translation>
+        </message>
+        <message>
+            <source>仅支持 xri.compare.project 版本 1。</source>
+            <translation>Only version 1 of xri.compare.project is supported.</translation>
+        </message>
+    </context>
+    <context>
+        <name>SpectrumFile</name>
+        <message>
+            <source>能量列表头重复。</source>
+            <translation>The energy column header appears more than once.</translation>
+        </message>
+        <message>
+            <source>缺少 Energy Transfer (eV) 或 Energy(eV) 列。</source>
+            <translation>Missing the Energy Transfer (eV) or Energy(eV) column.</translation>
+        </message>
+        <message>
+            <source>通道表头重复：%1</source>
+            <translation>Duplicate channel header: %1</translation>
+        </message>
+        <message>
+            <source>文件中没有数值强度通道。</source>
+            <translation>The file has no numeric intensity channels.</translation>
+        </message>
+        <message>
+            <source>缺少 Intensity，请选择数值通道。</source>
+            <translation>The Intensity column is missing. Select a numeric channel.</translation>
+        </message>
+        <message>
+            <source>跳过 %1/%2 行，非数值或非有限数据超过 1%。</source>
+            <translation>Skipped %1 of %2 rows. More than 1% contain non-numeric or non-finite values.</translation>
+        </message>
+        <message>
+            <source>已跳过 %1 行无效数据。</source>
+            <translation>Invalid rows skipped: %1.</translation>
+        </message>
+        <message>
+            <source>能量已按升序排序。</source>
+            <translation>Energy values were sorted in ascending order.</translation>
+        </message>
+        <message>
+            <source>重复能量点保留首行。</source>
+            <translation>Only the first row for each duplicate energy was kept.</translation>
+        </message>
+        <message>
+            <source>至少需要两个不同的有效能量点。</source>
+            <translation>At least two distinct valid energy points are required.</translation>
+        </message>
+        <message>
+            <source>能量列必须严格递增。</source>
+            <translation>The energy column must be strictly increasing.</translation>
+        </message>
+    </context>
+    <context>
+        <name>compare::ProjectWindow</name>
+        <message>
+            <source>%1 – %2 eV</source>
+            <translation>%1 – %2 eV</translation>
+        </message>
+        <message>
+            <source>%1 · %2 条 · %3</source>
+            <translation>%1 · %2 spectra · %3</translation>
+        </message>
+        <message>
+            <source>没有最近项目</source>
+            <translation>No recent projects</translation>
+        </message>
+        <message>
+            <source>未命名项目</source>
+            <translation>Untitled project</translation>
+        </message>
+        <message>
+            <source>打开项目</source>
+            <translation>Open Project</translation>
+        </message>
+        <message>
+            <source>XRICompare 项目 (*.compare.json)</source>
+            <translation>XRICompare Projects (*.compare.json)</translation>
+        </message>
+        <message>
+            <source>打开项目失败：%1</source>
+            <translation>Could not open project: %1</translation>
+        </message>
+        <message>
+            <source>操作仍在进行。</source>
+            <translation>The operation is still running.</translation>
+        </message>
+        <message>
+            <source>另存为</source>
+            <translation>Save As</translation>
+        </message>
+        <message>
+            <source>保存失败：%1</source>
+            <translation>Save failed: %1</translation>
+        </message>
+        <message>
+            <source>%1[*] — XRICompare</source>
+            <translation>%1[*] — XRICompare</translation>
+        </message>
+        <message>
+            <source>未保存</source>
+            <translation>Unsaved</translation>
+        </message>
+        <message>
+            <source>已保存</source>
+            <translation>Saved</translation>
+        </message>
+        <message>
+            <source>无法重新启动 XRICompare。</source>
+            <translation>Could not restart XRICompare.</translation>
+        </message>
+        <message>
+            <source>项目名称</source>
+            <translation>Project Name</translation>
+        </message>
+        <message>
+            <source>删除能区组</source>
+            <translation>Delete groups</translation>
+        </message>
+        <message>
+            <source>删除选中的 %1 个能区组？</source>
+            <translation>Delete the %1 selected groups?</translation>
+        </message>
+        <message>
+            <source>移除系列</source>
+            <translation>Remove Series</translation>
+        </message>
+        <message>
+            <source>移除选中的 %1 条谱？</source>
+            <translation>Remove the %1 selected spectra?</translation>
+        </message>
+        <message>
+            <source>先添加另一个能区组。</source>
+            <translation>Add another energy group first.</translation>
+        </message>
+        <message>
+            <source>已跳过 %1 条重复谱。</source>
+            <translation>Skipped %1 duplicate spectra.</translation>
+        </message>
+        <message>
+            <source>重命名</source>
+            <translation>Rename</translation>
+        </message>
+        <message>
+            <source>移除</source>
+            <translation>Remove</translation>
+        </message>
+        <message>
+            <source>复制到其他能区组</source>
+            <translation>Copy to another group</translation>
+        </message>
+        <message>
+            <source>量程需输入有效的下限和上限；对数 Y 下限须大于零。</source>
+            <translation>Enter valid range limits. The lower Y limit must be positive for a log scale.</translation>
+        </message>
+        <message>
+            <source>下限 (eV)</source>
+            <translation>Lower (eV)</translation>
+        </message>
+        <message>
+            <source>上限 (eV)</source>
+            <translation>Upper (eV)</translation>
+        </message>
+        <message>
+            <source>从文件夹添加谱</source>
+            <translation>Add spectra from a folder</translation>
+        </message>
+        <message>
+            <source>添加谱</source>
+            <translation>Add Spectra</translation>
+        </message>
+        <message>
+            <source>所有文件 (*)</source>
+            <translation>All Files (*)</translation>
+        </message>
+        <message>
+            <source>正在读取谱线…</source>
+            <translation>Reading spectra…</translation>
+        </message>
+        <message>
+            <source>已读取 %1</source>
+            <translation>Read %1</translation>
+        </message>
+        <message>
+            <source>读取失败：%1</source>
+            <translation>Could not read %1</translation>
+        </message>
+        <message>
+            <source>%1：%2</source>
+            <translation>%1: %2</translation>
+        </message>
+        <message>
+            <source>%1：已在组中</source>
+            <translation>%1: already in group</translation>
+        </message>
+        <message>
+            <source>%1：已添加</source>
+            <translation>%1: added</translation>
+        </message>
+        <message>
+            <source>%1 个源文件无法读取。</source>
+            <translation>Could not read %1 source files.</translation>
+        </message>
+        <message>
+            <source>已添加 %1 · 失败 %2 · 重复 %3</source>
+            <translation>Added %1 · Failed %2 · Duplicates %3</translation>
+        </message>
+        <message>
+            <source>源文件缺失。</source>
+            <translation>The source file is missing.</translation>
+        </message>
+        <message>
+            <source>未找到 spectrum_data.txt。</source>
+            <translation>No spectrum_data.txt files found.</translation>
+        </message>
+        <message>
+            <source>%1  ·  %2  ·  ⚠ %3</source>
+            <translation>%1  ·  %2  ·  ⚠ %3</translation>
+        </message>
+        <message>
+            <source>%1  ·  %2</source>
+            <translation>%1  ·  %2</translation>
+        </message>
+        <message>
+            <source>，有问题</source>
+            <translation>, has issues</translation>
+        </message>
+        <message>
+            <source>问题 (%1)</source>
+            <translation>Issues (%1)</translation>
+        </message>
+        <message>
+            <source>A = —</source>
+            <translation>A = —</translation>
+        </message>
+        <message>
+            <source>%1 条谱保留旧项目中的归一化覆盖。</source>
+            <translation>%1 spectra use normalization overrides from the saved project.</translation>
+        </message>
+        <message>
+            <source>参考谱</source>
+            <translation>Reference</translation>
+        </message>
+        <message>
+            <source>A = %1</source>
+            <translation>A = %1</translation>
+        </message>
+        <message>
+            <source>%1 条 · %2 缺失 · %3 未覆盖</source>
+            <translation>%1 spectra · %2 missing · %3 uncovered</translation>
+        </message>
+        <message>
+            <source>A(选中) = %1</source>
+            <translation>A (selected) = %1</translation>
+        </message>
+        <message>
+            <source>已选 %1 条</source>
+            <translation>%1 selected</translation>
+        </message>
+        <message>
+            <source>选择颜色</source>
+            <translation>Choose color</translation>
+        </message>
+        <message>
+            <source>覆盖率 %1%</source>
+            <translation>Coverage %1%</translation>
+        </message>
+        <message>
+            <source>选择导出目录</source>
+            <translation>Select Export Folder</translation>
+        </message>
+        <message>
+            <source>保存导出</source>
+            <translation>Save Export</translation>
+        </message>
+        <message>
+            <source>正在导出…</source>
+            <translation>Exporting…</translation>
+        </message>
+        <message>
+            <source>导出完成</source>
+            <translation>Export complete</translation>
+        </message>
+        <message>
+            <source>导出失败：%1</source>
+            <translation>Export failed: %1</translation>
+        </message>
+        <message>
+            <source>项目</source>
+            <translation>Project</translation>
+        </message>
+        <message>
+            <source>新建</source>
+            <translation>New</translation>
+        </message>
+        <message>
+            <source>打开…</source>
+            <translation>Open…</translation>
+        </message>
+        <message>
+            <source>最近项目</source>
+            <translation>Recent Projects</translation>
+        </message>
+        <message>
+            <source>另存为…</source>
+            <translation>Save As…</translation>
+        </message>
+        <message>
+            <source>项目设置…</source>
+            <translation>Project Settings…</translation>
+        </message>
+        <message>
+            <source>侧栏</source>
+            <translation>Panels</translation>
+        </message>
+        <message>
+            <source>能区组导航</source>
+            <translation>Energy groups</translation>
+        </message>
+        <message>
+            <source>检查器</source>
+            <translation>Inspector</translation>
+        </message>
+        <message>
+            <source>语言</source>
+            <translation>Language</translation>
+        </message>
+        <message>
+            <source>能区组</source>
+            <translation>Energy Groups</translation>
+        </message>
+        <message>
+            <source>从文件…</source>
+            <translation>From Files…</translation>
+        </message>
+        <message>
+            <source>从文件夹…</source>
+            <translation>From Folder…</translation>
+        </message>
+        <message>
+            <source>导出</source>
+            <translation>Export</translation>
+        </message>
+        <message>
+            <source>当前组图像…</source>
+            <translation>Current Group Image…</translation>
+        </message>
+        <message>
+            <source>当前组数据…</source>
+            <translation>Current Group Data…</translation>
+        </message>
+        <message>
+            <source>全部能区组…</source>
+            <translation>All Energy Groups…</translation>
+        </message>
+        <message>
+            <source>概览图…</source>
+            <translation>Overview Image…</translation>
+        </message>
+        <message>
+            <source>新建项目</source>
+            <translation>New Project</translation>
+        </message>
+        <message>
+            <source>叠加</source>
+            <translation>Overlay</translation>
+        </message>
+        <message>
+            <source>瀑布</source>
+            <translation>Waterfall</translation>
+        </message>
+        <message>
+            <source>比值</source>
+            <translation>Ratio</translation>
+        </message>
+        <message>
+            <source>概览</source>
+            <translation>Overview</translation>
+        </message>
+        <message>
+            <source>视图</source>
+            <translation>View</translation>
+        </message>
+        <message>
+            <source>瀑布间距</source>
+            <translation>Waterfall offset</translation>
+        </message>
+        <message>
+            <source>自动量程</source>
+            <translation>Auto Scale</translation>
+        </message>
+        <message>
+            <source>复位视图</source>
+            <translation>Reset View</translation>
+        </message>
+        <message>
+            <source>对数</source>
+            <translation>Log Y</translation>
+        </message>
+        <message>
+            <source>网格</source>
+            <translation>Grid</translation>
+        </message>
+        <message>
+            <source>对数 Y 的下限须大于零。</source>
+            <translation>The lower Y limit must be positive for a log scale.</translation>
+        </message>
+        <message>
+            <source>系列</source>
+            <translation>Series</translation>
+        </message>
+        <message>
+            <source>拖入 spectrum_data.txt 或点击「添加谱」</source>
+            <translation>Drop spectrum_data.txt or click Add Spectra.</translation>
+        </message>
+        <message>
+            <source>双击折叠能区组导航</source>
+            <translation>Double-click to collapse energy groups.</translation>
+        </message>
+        <message>
+            <source>双击折叠检查器</source>
+            <translation>Double-click to collapse the inspector.</translation>
+        </message>
+        <message>
+            <source>名称</source>
+            <translation>Name</translation>
+        </message>
+        <message>
+            <source>双击色带精确输入。按 ↑ / ↓ 微调。</source>
+            <translation>Double-click the band for exact limits. Press ↑ or ↓ to adjust.</translation>
+        </message>
+        <message>
+            <source>窗口</source>
+            <translation>Window</translation>
+        </message>
+        <message>
+            <source>无</source>
+            <translation>None</translation>
+        </message>
+        <message>
+            <source>面积</source>
+            <translation>Area</translation>
+        </message>
+        <message>
+            <source>峰值</source>
+            <translation>Peak</translation>
+        </message>
+        <message>
+            <source>边跃</source>
+            <translation>Edge Step</translation>
+        </message>
+        <message>
+            <source>归一化</source>
+            <translation>Normalization</translation>
+        </message>
+        <message>
+            <source>百分比显示</source>
+            <translation>Show as percent</translation>
+        </message>
+        <message>
+            <source>高级</source>
+            <translation>Advanced</translation>
+        </message>
+        <message>
+            <source>随谱线确定窗口</source>
+            <translation>Fit window to spectra</translation>
+        </message>
+        <message>
+            <source>前边区</source>
+            <translation>Pre-edge</translation>
+        </message>
+        <message>
+            <source>扣除基线</source>
+            <translation>Subtract baseline</translation>
+        </message>
+        <message>
+            <source>基线窗口</source>
+            <translation>Baseline window</translation>
+        </message>
+        <message>
+            <source>轴</source>
+            <translation>Axes</translation>
+        </message>
+        <message>
+            <source>自动 · 下限, 上限</source>
+            <translation>Auto · lower, upper</translation>
+        </message>
+        <message>
+            <source>X 量程</source>
+            <translation>X range</translation>
+        </message>
+        <message>
+            <source>Y 量程</source>
+            <translation>Y range</translation>
+        </message>
+        <message>
+            <source>反转 X</source>
+            <translation>Reverse X</translation>
+        </message>
+        <message>
+            <source>自定义</source>
+            <translation>Custom</translation>
+        </message>
+        <message>
+            <source>图宽</source>
+            <translation>Figure Width</translation>
+        </message>
+        <message>
+            <source>黑</source>
+            <translation>Black</translation>
+        </message>
+        <message>
+            <source>红</source>
+            <translation>Red</translation>
+        </message>
+        <message>
+            <source>蓝</source>
+            <translation>Blue</translation>
+        </message>
+        <message>
+            <source>绿</source>
+            <translation>Green</translation>
+        </message>
+        <message>
+            <source>品红</source>
+            <translation>Magenta</translation>
+        </message>
+        <message>
+            <source>橙</source>
+            <translation>Orange</translation>
+        </message>
+        <message>
+            <source>青</source>
+            <translation>Cyan</translation>
+        </message>
+        <message>
+            <source>通道</source>
+            <translation>Channel</translation>
+        </message>
+        <message>
+            <source>颜色</source>
+            <translation>Color</translation>
+        </message>
+        <message>
+            <source>偏移</source>
+            <translation>Offset</translation>
+        </message>
+        <message>
+            <source>显示系列</source>
+            <translation>Show spectra</translation>
+        </message>
+        <message>
+            <source>线型</source>
+            <translation>Line style</translation>
+        </message>
+        <message>
+            <source>圆</source>
+            <translation>Circle</translation>
+        </message>
+        <message>
+            <source>方</source>
+            <translation>Square</translation>
+        </message>
+        <message>
+            <source>三角</source>
+            <translation>Triangle</translation>
+        </message>
+        <message>
+            <source>菱形</source>
+            <translation>Diamond</translation>
+        </message>
+        <message>
+            <source>叉</source>
+            <translation>Cross</translation>
+        </message>
+        <message>
+            <source>十字</source>
+            <translation>Plus</translation>
+        </message>
+        <message>
+            <source>标记</source>
+            <translation>Marker</translation>
+        </message>
+        <message>
+            <source>线宽</source>
+            <translation>Line Width</translation>
+        </message>
+        <message>
+            <source>倍率</source>
+            <translation>Scale</translation>
+        </message>
+        <message>
+            <source>该文件和通道已在组中。</source>
+            <translation>This file and channel are already in the group.</translation>
+        </message>
+        <message>
+            <source>Ctrl+Z 撤销</source>
+            <translation>Ctrl+Z to undo</translation>
+        </message>
+        <message>
+            <source>重试</source>
+            <translation>Retry</translation>
+        </message>
+        <message>
+            <source>问题</source>
+            <translation>Issues</translation>
+        </message>
+        <message>
+            <source>选择格式</source>
+            <translation>Select format</translation>
+        </message>
+        <message>
+            <source>格式</source>
+            <translation>Format</translation>
+        </message>
+        <message>
+            <source>组内交集 %1</source>
+            <translation>Group overlap %1</translation>
+        </message>
+        <message>
+            <source>组内能区不相交</source>
+            <translation>Spectra in this group do not overlap</translation>
+        </message>
+        <message>
+            <source>正在扫描导入产物…</source>
+            <translation>Scanning import files…</translation>
+        </message>
+        <message>
+            <source>没有可列出的产物。</source>
+            <translation>No files to review.</translation>
+        </message>
+        <message>
+            <source>正在计算附件指纹…</source>
+            <translation>Hashing attachments…</translation>
+        </message>
+        <message>
+            <source>无法读取附件。</source>
+            <translation>The attachment could not be read.</translation>
+        </message>
+        <message>
+            <source>未归类</source>
+            <translation>Unclassified</translation>
+        </message>
+        <message>
+            <source>已导入 %1 条谱 · %2 个附件</source>
+            <translation>Imported %1 spectra · %2 attachments</translation>
+        </message>
+        <message>
+            <source>正在检查来源文件…</source>
+            <translation>Checking the source file…</translation>
+        </message>
+        <message>
+            <source>新文件中没有原来的通道。</source>
+            <translation>The original channel is absent from the new file.</translation>
+        </message>
+        <message>
+            <source>来源内容一致。</source>
+            <translation>The source content is unchanged.</translation>
+        </message>
+        <message>
+            <source>来源文件的 SHA256 已变化</source>
+            <translation>The source file's SHA256 has changed</translation>
+        </message>
+        <message>
+            <source>刷新数据</source>
+            <translation>Refresh data</translation>
+        </message>
+        <message>
+            <source>保留旧数据</source>
+            <translation>Keep saved data</translation>
+        </message>
+        <message>
+            <source>已保留旧数据。</source>
+            <translation>The saved data was kept.</translation>
+        </message>
+        <message>
+            <source>来源数据已刷新。</source>
+            <translation>The source data was refreshed.</translation>
+        </message>
+        <message>
+            <source>重新加载</source>
+            <translation>Reload</translation>
+        </message>
+        <message>
+            <source>请在导入清单中确认混用不同的列语义。</source>
+            <translation>Confirm the mixed column quantities in the import review.</translation>
+        </message>
+    </context>
+    <context>
+        <name>compare::RootCanvas</name>
+        <message>
+            <source>归一化窗口</source>
+            <translation>Normalization window</translation>
+        </message>
+        <message>
+            <source>前边区窗口</source>
+            <translation>Pre-edge window</translation>
+        </message>
+        <message>
+            <source>基线窗口</source>
+            <translation>Baseline window</translation>
+        </message>
+        <message>
+            <source>能量损失 (eV)</source>
+            <translation>Energy transfer (eV)</translation>
+        </message>
+        <message>
+            <source>%1 – %2 eV</source>
+            <translation>%1 – %2 eV</translation>
+        </message>
+        <message>
+            <source>%1：%2</source>
+            <translation>%1: %2</translation>
+        </message>
+        <message>
+            <source>x = %1 eV, y = %2%3</source>
+            <translation>x = %1 eV, y = %2%3</translation>
+        </message>
+    </context>
+    <context>
+        <name>CompareImport</name>
+        <message>
+            <source>谱叠</source>
+            <translation>Spectrum stack</translation>
+        </message>
+        <message>
+            <source>近边表</source>
+            <translation>Near-edge table</translation>
+        </message>
+        <message>
+            <source>附件</source>
+            <translation>Attachment</translation>
+        </message>
+        <message>
+            <source>未识别</source>
+            <translation>Unrecognized</translation>
+        </message>
+        <message>
+            <source>导入清单</source>
+            <translation>Import review</translation>
+        </message>
+        <message>
+            <source>名称</source>
+            <translation>Name</translation>
+        </message>
+        <message>
+            <source>类型</source>
+            <translation>Type</translation>
+        </message>
+        <message>
+            <source>能区 / 来源</source>
+            <translation>Edge / source</translation>
+        </message>
+        <message>
+            <source>点数</source>
+            <translation>Points</translation>
+        </message>
+        <message>
+            <source>能量范围</source>
+            <translation>Energy range</translation>
+        </message>
+        <message>
+            <source>列 / 量</source>
+            <translation>Column / quantity</translation>
+        </message>
+        <message>
+            <source>目标组</source>
+            <translation>Target group</translation>
+        </message>
+        <message>
+            <source>状态</source>
+            <translation>Status</translation>
+        </message>
+        <message>
+            <source>确认混用不同的列语义</source>
+            <translation>Allow mixed quantities</translation>
+        </message>
+        <message>
+            <source>导入所选</source>
+            <translation>Import selected</translation>
+        </message>
+        <message>
+            <source>由文件名和能量范围推断</source>
+            <translation>Inferred from filename and energy range</translation>
+        </message>
+        <message>
+            <source>组名</source>
+            <translation>Group name</translation>
+        </message>
+        <message>
+            <source>未归类</source>
+            <translation>Unclassified</translation>
+        </message>
+        <message>
+            <source>确认 %1</source>
+            <translation>Confirm %1</translation>
+        </message>
+        <message>
+            <source>新建组…</source>
+            <translation>New group…</translation>
+        </message>
+        <message>
+            <source>重复</source>
+            <translation>Duplicate</translation>
+        </message>
+        <message>
+            <source>缺 run.json · legacy</source>
+            <translation>Missing run.json · legacy</translation>
+        </message>
+        <message>
+            <source>范围不相交</source>
+            <translation>Energy ranges do not overlap</translation>
+        </message>
+        <message>
+            <source>列语义混用</source>
+            <translation>Mixed column quantities</translation>
+        </message>
+    </context>
+    <context>
+        <name>SpectrumImport</name>
+        <message>
+            <source>源文件缺失。</source>
+            <translation>The source file is missing.</translation>
+        </message>
+        <message>
+            <source>无法计算来源文件的 SHA256。</source>
+            <translation>The source file's SHA256 could not be calculated.</translation>
+        </message>
+        <message>
+            <source>读取期间来源文件已变化，请重新导入。</source>
+            <translation>The source file changed while being read. Import it again.</translation>
+        </message>
+        <message>
+            <source>有模组列但缺少 Intensity。</source>
+            <translation>Module columns are present but Intensity is missing.</translation>
+        </message>
+        <message>
+            <source>模组强度之和与 Intensity 不一致（%1 eV）。</source>
+            <translation>The module sum differs from Intensity at %1 eV.</translation>
+        </message>
+        <message>
+            <source>缺少 corrected 和 input 列。</source>
+            <translation>Both corrected and input columns are missing.</translation>
+        </message>
+        <message>
+            <source>完整</source>
+            <translation>Complete</translation>
+        </message>
+        <message>
+            <source>部分</source>
+            <translation>Partial</translation>
+        </message>
+        <message>
+            <source>推断</source>
+            <translation>Inferred</translation>
+        </message>
+        <message>
+            <source>组内序列的 I0 归一化设置不同，面积归一化不能消除其形状差异</source>
+            <translation>I0 normalization settings differ within the group. Area normalization cannot remove differences in spectral shape.</translation>
+        </message>
+    </context>
 </TS>

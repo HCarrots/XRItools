@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace compare {
 namespace {
@@ -17,14 +18,17 @@ QString columnKey(QString name) {
 }
 
 bool isEnergyKey(const QString &key) {
-    return key == QStringLiteral("energytransfer(ev)") || key == QStringLiteral("energy(ev)");
+    return key == QStringLiteral("energytransfer(ev)") || key == QStringLiteral("energy(ev)") ||
+        key == QStringLiteral("energytransfer") || key == QStringLiteral("energy") ||
+        key == QStringLiteral("能量") || key == QStringLiteral("能量(ev)") || key == QStringLiteral("能量损失(ev)");
 }
 
 QStringList readHeader(QFile &file) {
-    const auto prefix = file.peek(4096);
+    constexpr qint64 maximumHeader = 65536;
+    const auto prefix = file.peek(maximumHeader);
     const auto newline = prefix.indexOf('\n');
     const auto nul = prefix.indexOf('\0');
-    if (nul >= 0 && (newline < 0 || nul < newline))
+    if ((nul >= 0 && (newline < 0 || nul < newline)) || (newline < 0 && prefix.size() == maximumHeader))
         return {};
     auto header = QString::fromUtf8(file.readLine()).split(QLatin1Char('\t'));
     if (header.first().startsWith(QChar::ByteOrderMark))
@@ -34,15 +38,25 @@ QStringList readHeader(QFile &file) {
 }
 
 bool SpectrumFile::hasHeader(const QString &path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return false;
-    const auto header = readHeader(file);
-    return std::any_of(header.cbegin(), header.cend(),
-        [](const QString &column) { return isEnergyKey(columnKey(column)); });
+    const auto fields = header(path);
+    return std::any_of(fields.cbegin(), fields.cend(), isEnergyColumn);
 }
 
-SpectrumFile SpectrumFile::read(const QString &path) {
+QStringList SpectrumFile::header(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return {};
+    auto fields = readHeader(file);
+    for (auto &field : fields)
+        field = field.trimmed();
+    return fields;
+}
+
+bool SpectrumFile::isEnergyColumn(const QString &name) {
+    return isEnergyKey(columnKey(name));
+}
+
+SpectrumFile SpectrumFile::read(const QString &path, bool strict) {
     SpectrumFile data;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -101,7 +115,7 @@ SpectrumFile SpectrumFile::read(const QString &path) {
     }
     QList<qsizetype> selected;
     for (qsizetype i = 0; i < numeric.size(); ++i) {
-        if (!numeric[i])
+        if (!strict && !numeric[i])
             continue;
         const auto name = header[candidates[i]].trimmed();
         if (data.channels.contains(name, Qt::CaseInsensitive)) {
@@ -121,6 +135,18 @@ SpectrumFile SpectrumFile::read(const QString &path) {
         data.warnings.append(QCoreApplication::translate("SpectrumFile", "缺少 Intensity，请选择数值通道。"));
 
     const qsizetype total = rows.size();
+    if (strict) {
+        std::optional<double> previous;
+        for (const auto &row : rows) {
+            if (!std::isfinite(row.energy))
+                continue;
+            if (previous && row.energy <= *previous) {
+                data.error = QCoreApplication::translate("SpectrumFile", "能量列必须严格递增。");
+                return data;
+            }
+            previous = row.energy;
+        }
+    }
     rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const Row &row) {
         return !std::isfinite(row.energy) || std::any_of(selected.begin(), selected.end(),
             [&](qsizetype i) { return !std::isfinite(row.values[i]); });

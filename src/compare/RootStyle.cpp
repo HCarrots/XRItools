@@ -23,5 +23,18 @@ void drawMarker(QPainter &painter, QPointF point, const QString &marker) {
     else if (marker == QStringLiteral("triangle"))
         painter.drawPolygon(QPolygonF{point + QPointF(0, -radius), point + QPointF(radius, radius),
                                      point + QPointF(-radius, radius)});
+    else if (marker == QStringLiteral("diamond"))
+        painter.drawPolygon(QPolygonF{point + QPointF(0, -radius), point + QPointF(radius, 0),
+                                     point + QPointF(0, radius), point + QPointF(-radius, 0)});
+    else if (marker == QStringLiteral("cross") || marker == QStringLiteral("plus")) {
+        painter.save();
+        painter.setPen(QPen(painter.brush().color(), 1.1));
+        const bool cross = marker == QStringLiteral("cross");
+        const QPointF first = cross ? QPointF(radius, radius) : QPointF(radius, 0);
+        const QPointF second = cross ? QPointF(radius, -radius) : QPointF(0, radius);
+        painter.drawLine(point - first, point + first);
+        painter.drawLine(point - second, point + second);
+        painter.restore();
+    }
 }
 } // namespace compare::RootStyle

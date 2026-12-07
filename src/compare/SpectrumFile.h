@@ -14,7 +14,9 @@ struct SpectrumFile {
     double step = 0;
     qsizetype skipped = 0;
 
-    static SpectrumFile read(const QString &path);
+    static SpectrumFile read(const QString &path, bool strict = false);
+    static QStringList header(const QString &path);
+    static bool isEnergyColumn(const QString &name);
     static bool hasHeader(const QString &path);
     static QString displayName(const QString &path);
 };

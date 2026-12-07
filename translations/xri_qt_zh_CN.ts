@@ -10,6 +10,8 @@
         <message><source>Close</source><translation>关闭</translation></message>
         <message><source>&amp;Yes</source><translation>是(&amp;Y)</translation></message>
         <message><source>&amp;No</source><translation>否(&amp;N)</translation></message>
+        <message><source>Yes</source><translation>是</translation></message>
+        <message><source>No</source><translation>否</translation></message>
         <message><source>Apply</source><translation>应用</translation></message>
         <message><source>Retry</source><translation>重试</translation></message>
         <message><source>Discard</source><translation>放弃更改</translation></message>
@@ -18,12 +20,14 @@
         <name>QFileDialog</name>
         <message><source>Look in:</source><translation>当前位置</translation></message>
         <message><source>File &amp;name:</source><translation>文件名(&amp;N)</translation></message>
+        <message><source>File name:</source><translation>文件名</translation></message>
         <message><source>Files of type:</source><translation>文件类型</translation></message>
         <message><source>All Files (*)</source><translation>所有文件 (*)</translation></message>
         <message><source>All files (*)</source><translation>所有文件 (*)</translation></message>
         <message><source>Open</source><translation>打开文件</translation></message>
         <message><source>Save As</source><translation>另存为</translation></message>
         <message><source>Find Directory</source><translation>选择目录</translation></message>
+        <message><source>Select a Directory</source><translation>选择目录</translation></message>
         <message><source>Directory:</source><translation>目录</translation></message>
         <message><source>&amp;Open</source><translation>打开(&amp;O)</translation></message>
         <message><source>&amp;Choose</source><translation>选择(&amp;C)</translation></message>

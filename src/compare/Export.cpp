@@ -11,6 +11,9 @@
 #include <QTextStream>
 #include <algorithm>
 #include <cmath>
+#include <vector>
+#include <memory>
+#include <functional>
 
 namespace compare {
 namespace {
@@ -75,45 +78,36 @@ bool writeData(QIODevice &device, const EnergyGroup &group, const QVector<Prepar
     return stream.status() == QTextStream::Ok;
 }
 
-bool paint(QPaintDevice &device, const RootCanvas &canvas, QSizeF natural, QSize pixels) {
+using Draw = std::function<void(QPainter &, QSizeF)>;
+bool paint(QPaintDevice &device, const Draw &draw, QSizeF natural, QSize pixels) {
     QPainter painter;
     if (!painter.begin(&device))
         return false;
     painter.scale(pixels.width() / natural.width(), pixels.height() / natural.height());
-    canvas.paintFigure(painter, natural);
+    draw(painter, natural);
     return painter.end();
 }
 } // namespace
 
-QString exportBaseName(QString name) {
-    static const QRegularExpression forbidden(QStringLiteral("[<>:\"/\\\\|?*\\x00-\\x1f]+"));
-    static const QRegularExpression dots(QStringLiteral("[ .]+$"));
-    name = name.trimmed().replace(forbidden, "_").left(90).remove(dots);
-    return name.isEmpty() ? QStringLiteral("XRICompare") : name;
-}
-
-bool exportGroup(const QString &path, ExportFormat format, double widthMm, const EnergyGroup &group,
-                 const RootCanvas &canvas, QString &error) {
-    if (format != ExportFormat::Tsv && (!std::isfinite(widthMm) || widthMm < 30 || widthMm > 400)) {
-        error = QCoreApplication::translate("CompareExport", "图幅宽度必须在 30 至 400 mm 之间。");
-        return false;
-    }
+static bool writeFigure(const QString &path, ExportFormat format, const QString &title,
+                        QSizeF millimeters, QSizeF logicalSize, const Draw &draw,
+                        const std::function<bool(QIODevice &)> &data, QString &error) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         error = file.errorString();
         return false;
     }
-    const double heightMm = widthMm * aspect;
-    const double logicalWidth = std::max(430., widthMm / inchesToMm * 96.);
-    const QSizeF logicalSize(logicalWidth, logicalWidth * aspect);
-    const QSize pixels(qRound(widthMm / inchesToMm * dpi), qRound(heightMm / inchesToMm * dpi));
+    const QSize pixels(qRound(millimeters.width() / inchesToMm * dpi),
+                       qRound(millimeters.height() / inchesToMm * dpi));
     bool ok = false;
     switch (format) {
     case ExportFormat::Png: {
         QImage image(pixels, QImage::Format_RGB32);
+        if (image.isNull())
+            break;
         image.setDotsPerMeterX(qRound(dpi / .0254));
         image.setDotsPerMeterY(qRound(dpi / .0254));
-        ok = paint(image, canvas, logicalSize, pixels) && image.save(&file, "PNG");
+        ok = paint(image, draw, logicalSize, pixels) && image.save(&file, "PNG");
         break;
     }
     case ExportFormat::Svg: {
@@ -122,21 +116,21 @@ bool exportGroup(const QString &path, ExportFormat format, double widthMm, const
         generator.setResolution(int(dpi));
         generator.setSize(pixels);
         generator.setViewBox(QRect(QPoint{}, pixels));
-        generator.setTitle(group.name);
-        ok = paint(generator, canvas, logicalSize, pixels);
+        generator.setTitle(title);
+        ok = paint(generator, draw, logicalSize, pixels);
         break;
     }
     case ExportFormat::Pdf: {
         QPdfWriter pdf(&file);
         pdf.setResolution(int(dpi));
-        pdf.setTitle(group.name);
-        const QPageSize page(QSizeF(widthMm, heightMm), QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
+        pdf.setTitle(title);
+        const QPageSize page(millimeters, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
         pdf.setPageLayout(QPageLayout(page, QPageLayout::Portrait, QMarginsF{}, QPageLayout::Millimeter));
-        ok = paint(pdf, canvas, logicalSize, pdf.pageLayout().paintRectPixels(int(dpi)).size());
+        ok = paint(pdf, draw, logicalSize, pdf.pageLayout().paintRectPixels(int(dpi)).size());
         break;
     }
     case ExportFormat::Tsv:
-        ok = writeData(file, group, canvas.curves());
+        ok = data && data(file);
         break;
     }
     if (!ok) {
@@ -149,5 +143,57 @@ bool exportGroup(const QString &path, ExportFormat format, double widthMm, const
     }
     error.clear();
     return true;
+}
+
+QString exportBaseName(QString name) {
+    static const QRegularExpression forbidden(QStringLiteral("[<>:\"/\\|?*\x00-\x1f]+"));
+    static const QRegularExpression dots(QStringLiteral("[ .]+$"));
+    name = name.trimmed().replace(forbidden, "_").left(90).remove(dots);
+    return name.isEmpty() ? QStringLiteral("XRICompare") : name;
+}
+
+bool exportGroup(const QString &path, ExportFormat format, double widthMm, const EnergyGroup &group,
+                 const RootCanvas &canvas, QString &error) {
+    if (format != ExportFormat::Tsv && (!std::isfinite(widthMm) || widthMm < 30 || widthMm > 400)) {
+        error = QCoreApplication::translate("CompareExport", "图幅宽度必须在 30 至 400 mm 之间。");
+        return false;
+    }
+    const double logicalWidth = std::max(430., widthMm / inchesToMm * 96.);
+    return writeFigure(path, format, group.name, {widthMm, widthMm * aspect}, {logicalWidth, logicalWidth * aspect},
+        [&canvas](QPainter &p, QSizeF size) { canvas.paintFigure(p, size); },
+        [&group, &canvas](QIODevice &file) { return writeData(file, group, canvas.curves()); }, error);
+}
+
+bool exportOverview(const QString &path, ExportFormat format, const QList<EnergyGroup> &groups,
+                    const QHash<QString, SpectrumFile> &files, QString &error) {
+    if (groups.isEmpty() || format == ExportFormat::Tsv)
+        return false;
+    std::vector<std::unique_ptr<RootCanvas>> charts;
+    for (const auto &group : groups) {
+        auto chart = std::make_unique<RootCanvas>();
+        chart->setData(group, prepare(group, files));
+        charts.push_back(std::move(chart));
+    }
+    constexpr double width = 480, chartHeight = 336, rowHeight = 365;
+    const double logicalHeight = rowHeight * std::ceil(groups.size() / 2.);
+    // Retain the two-column grid while capping the output dimensions for large projects.
+    const auto ratio = logicalHeight / (2 * width);
+    const double mm = std::min(177.8, 520. / ratio);
+    const auto paint = [&](QPainter &p, QSizeF logical) {
+        p.fillRect(QRectF(QPointF{}, logical), Qt::white);
+        for (qsizetype i = 0; i < groups.size(); ++i) {
+            const double x = i % 2 * width, y = i / 2 * rowHeight;
+            const auto &group = groups[i];
+            p.drawText(QRectF(x + 8, y, width - 16, rowHeight - chartHeight), Qt::AlignVCenter,
+                QCoreApplication::translate("CompareExport", "%1 · %2 条 · %3–%4 eV")
+                    .arg(group.name).arg(group.series.size()).arg(group.window.low).arg(group.window.high));
+            p.save();
+            p.translate(x, y + rowHeight - chartHeight);
+            charts[size_t(i)]->paintFigure(p, {width, chartHeight});
+            p.restore();
+        }
+    };
+    return writeFigure(path, format, QCoreApplication::translate("CompareExport", "能区组概览"),
+                       {mm, mm * ratio}, {2 * width, logicalHeight}, paint, {}, error);
 }
 } // namespace compare

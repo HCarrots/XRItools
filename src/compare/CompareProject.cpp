@@ -9,6 +9,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QUuid>
+#include <QRegularExpression>
 #include <cmath>
 
 namespace compare {
@@ -123,6 +124,114 @@ double width(const JsonObject &object, double fallback) {
         JsonObject::fail(QStringLiteral("widthMm"));
     return result;
 }
+
+QJsonObject encodeSource(const SourceSnapshot &source) {
+    const auto level = source.level == MetadataLevel::Complete ? "complete" :
+                       source.level == MetadataLevel::Partial ? "partial" : "inferred";
+    QJsonObject fields{{"absolute_path", source.path}, {"mtime", source.modified.toUTC().toString(Qt::ISODateWithMs)},
+        {"size", source.size}, {"sha256", QString::fromLatin1(source.sha256)}, {"metadata_level", level}};
+    if (!source.contentSha256.isEmpty())
+        fields.insert("content_sha256", QString::fromLatin1(source.contentSha256));
+    if (!source.edge.isEmpty())
+        fields.insert("edge_group", source.edge);
+    if (source.edgeConfirmed)
+        fields.insert("edge_group_confirmed", true);
+    if (!source.sample.isEmpty())
+        fields.insert("sample_name", source.sample);
+    if (source.step)
+        fields.insert("energy_step_eV", *source.step);
+    if (source.normalizeXrs)
+        fields.insert("normalize_xrs", *source.normalizeXrs);
+    if (source.normalizeElastic)
+        fields.insert("normalize_elastic", *source.normalizeElastic);
+    if (!source.modules.isEmpty())
+        fields.insert("modules", QJsonArray::fromStringList(source.modules));
+    if (!source.detectorGroup.isEmpty())
+        fields.insert("detector_group", source.detectorGroup);
+    if (!source.quantity.isEmpty())
+        fields.insert("quantity", source.quantity);
+    return fields;
+}
+
+SourceSnapshot decodeSource(const JsonObject &fields) {
+    SourceSnapshot source;
+    source.path = fields.string("absolute_path");
+    source.modified = QDateTime::fromString(fields.string("mtime"), Qt::ISODateWithMs);
+    source.size = fields.data.value("size").toInteger(-1);
+    source.sha256 = fields.string("sha256").toLatin1();
+    static const QRegularExpression digest(QStringLiteral("^[a-f0-9]{64}$"));
+    if (!QDir::isAbsolutePath(source.path) || source.size < 0 ||
+        !digest.match(QString::fromLatin1(source.sha256)).hasMatch())
+        JsonObject::fail(QStringLiteral("source"));
+    const auto level = fields.string("metadata_level");
+    if (level == "complete")
+        source.level = MetadataLevel::Complete;
+    else if (level == "partial")
+        source.level = MetadataLevel::Partial;
+    else if (level != "inferred")
+        JsonObject::fail(QStringLiteral("metadata_level"));
+    source.contentSha256 = fields.data.value("content_sha256").toString().toLatin1();
+    source.edge = fields.data.value("edge_group").toString();
+    source.edgeConfirmed = fields.boolean("edge_group_confirmed");
+    source.sample = fields.data.value("sample_name").toString();
+    source.detectorGroup = fields.data.value("detector_group").toString();
+    source.quantity = fields.data.value("quantity").toString();
+    if (fields.data.contains("energy_step_eV"))
+        source.step = fields.number("energy_step_eV", 0);
+    if (fields.data.contains("normalize_xrs"))
+        source.normalizeXrs = fields.boolean("normalize_xrs");
+    if (fields.data.contains("normalize_elastic"))
+        source.normalizeElastic = fields.boolean("normalize_elastic");
+    for (const auto &module : fields.data.value("modules").toArray())
+        source.modules.append(module.toString());
+    return source;
+}
+
+QJsonArray encodeValues(const QVector<double> &values) {
+    QJsonArray array;
+    for (auto value : values)
+        array.append(value);
+    return array;
+}
+
+QVector<double> decodeValues(const QJsonArray &array) {
+    QVector<double> values;
+    values.reserve(array.size());
+    for (const auto &value : array) {
+        if (!value.isDouble() || !std::isfinite(value.toDouble()))
+            JsonObject::fail(QStringLiteral("source_cache"));
+        values.append(value.toDouble());
+    }
+    return values;
+}
+
+QJsonObject encodeFile(const SpectrumFile &file) {
+    QJsonArray columns;
+    for (const auto &values : file.values)
+        columns.append(encodeValues(values));
+    return {{"energy", encodeValues(file.energy)}, {"channels", QJsonArray::fromStringList(file.channels)},
+        {"values", columns}, {"default_channel", file.defaultChannel}, {"step", file.step}, {"skipped", file.skipped}};
+}
+
+SpectrumFile decodeFile(const JsonObject &fields) {
+    SpectrumFile file;
+    file.energy = decodeValues(fields.value("energy", QJsonValue::Array).toArray());
+    for (const auto &column : fields.value("channels", QJsonValue::Array).toArray())
+        file.channels.append(column.toString());
+    for (const auto &column : fields.value("values", QJsonValue::Array).toArray()) {
+        auto values = decodeValues(column.toArray());
+        if (values.size() != file.energy.size())
+            JsonObject::fail(QStringLiteral("source_cache"));
+        file.values.append(std::move(values));
+    }
+    if (file.energy.size() < 2 || file.channels.isEmpty() || file.channels.size() != file.values.size() ||
+        std::adjacent_find(file.energy.cbegin(), file.energy.cend(), std::greater_equal<double>()) != file.energy.cend())
+        JsonObject::fail(QStringLiteral("source_cache"));
+    file.step = fields.number("step", 0);
+    file.skipped = fields.data.value("skipped").toInteger();
+    file.defaultChannel = fields.data.value("default_channel").toString();
+    return file;
+}
 } // namespace
 
 QString newId() {
@@ -184,6 +293,9 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
         loaded.defaults = {decodeMode(defaults.string("normalization")), defaults.range("window"),
                            width(defaults, loaded.defaults.widthMm)};
         loaded.activeGroup = root.string("activeGroup");
+        for (const auto &entry : root.data.value("attachments").toArray())
+            loaded.attachments.append(decodeSource(JsonObject{entry.toObject()}));
+        const auto cache = root.data.value("source_cache").toObject();
         QSet<QString> groupIds;
         const QDir directory = QFileInfo(path).absoluteDir();
         for (const auto entry : root.value("groups", QJsonValue::Array).toArray()) {
@@ -193,6 +305,7 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
             group.name = object.string("name");
             group.window = object.range("window");
             group.autoWindow = object.boolean("autoWindow");
+            group.unclassified = object.boolean("unclassified");
             group.normalization = decodeNormalization(object.object("normalization"), group.window);
             group.widthMm = width(object, loaded.defaults.widthMm);
             const auto comparison = object.object("comparison");
@@ -215,6 +328,16 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
                 series.sourcePath = QDir::cleanPath(directory.absoluteFilePath(source));
                 series.available = QFileInfo(series.sourcePath).isFile();
                 series.channel = fields.string("channel");
+                if (fields.data.contains("source")) {
+                    series.source = decodeSource(fields.object("source"));
+                    // Prefer the project-relative path when a project and its data were moved together.
+                    if (!series.available && QFileInfo(series.source->path).isFile())
+                        series.sourcePath = series.source->path;
+                    const auto key = series.dataKey();
+                    if (!loaded.sourceCache.contains(key) && cache.contains(key))
+                        loaded.sourceCache.insert(key, decodeFile(JsonObject{cache.value(key).toObject()}));
+                    series.available = QFileInfo(series.sourcePath).isFile() || loaded.sourceCache.contains(key);
+                }
                 series.displayName = fields.string("label");
                 series.colorKey = fields.string("color");
                 series.marker = fields.string("marker");
@@ -236,7 +359,7 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
                 JsonObject::fail(QStringLiteral("comparison.reference"));
             loaded.groups.append(std::move(group));
         }
-        if (!groupIds.contains(loaded.activeGroup))
+        if (!groupIds.contains(loaded.activeGroup) && !(groupIds.isEmpty() && loaded.activeGroup.isEmpty()))
             JsonObject::fail(QStringLiteral("activeGroup"));
         project = std::move(loaded);
         error.clear();
@@ -250,6 +373,7 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
 bool CompareProject::save(const QString &path, QString &error) const {
     const QDir directory = QFileInfo(path).absoluteDir();
     QJsonArray groupsJson;
+    QJsonObject cache;
     for (const auto &group : groups) {
         QJsonArray seriesJson;
         for (const auto &series : group.series) {
@@ -263,13 +387,21 @@ bool CompareProject::save(const QString &path, QString &error) const {
             if (!series.available && !series.originalPath.isEmpty() &&
                 QDir::cleanPath(directory.absoluteFilePath(series.originalPath)) == series.sourcePath)
                 storedPath = series.originalPath;
-            seriesJson.append(QJsonObject{{"id", series.id}, {"path", storedPath},
+            QJsonObject record{{"id", series.id}, {"path", storedPath},
                 {"channel", series.channel}, {"label", series.displayName}, {"color", series.colorKey},
                 {"marker", series.marker}, {"lineWidth", series.lineWidth}, {"offset", series.offset},
-                {"scale", series.scale}, {"visible", series.visible}, {"normalizationOverride", over}});
+                {"scale", series.scale}, {"visible", series.visible}, {"normalizationOverride", over}};
+            if (series.source) {
+                record.insert("source", encodeSource(*series.source));
+                const auto key = series.dataKey();
+                const auto saved = sourceCache.constFind(key);
+                if (saved != sourceCache.cend() && !cache.contains(key))
+                    cache.insert(key, encodeFile(*saved));
+            }
+            seriesJson.append(record);
         }
         groupsJson.append(QJsonObject{{"id", group.id}, {"name", group.name}, {"window", encodeRange(group.window)},
-            {"autoWindow", group.autoWindow}, {"widthMm", group.widthMm},
+            {"autoWindow", group.autoWindow}, {"unclassified", group.unclassified}, {"widthMm", group.widthMm},
             {"normalization", encodeNormalization(group.normalization)},
             {"comparison", QJsonObject{{"mode", comparisonKey(group.comparison.mode)},
                 {"offset", group.comparison.offset}, {"reference", group.comparison.reference},
@@ -278,10 +410,13 @@ bool CompareProject::save(const QString &path, QString &error) const {
                 {"logY", group.plot.logY}, {"grid", group.plot.grid}, {"invertX", group.plot.invertX}}},
             {"series", seriesJson}});
     }
+    QJsonArray attachmentJson;
+    for (const auto &source : attachments)
+        attachmentJson.append(encodeSource(source));
     const QJsonDocument document(QJsonObject{{"schema", schema}, {"version", 1}, {"name", name},
         {"defaults", QJsonObject{{"normalization", modeKey(defaults.normalization)},
             {"window", encodeRange(defaults.window)}, {"widthMm", defaults.widthMm}}},
-        {"activeGroup", activeGroup}, {"groups", groupsJson}});
+        {"activeGroup", activeGroup}, {"groups", groupsJson}, {"attachments", attachmentJson}, {"source_cache", cache}});
     QSaveFile file(path);
     const QByteArray bytes = document.toJson();
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {

@@ -4,24 +4,35 @@
 
 #include <QCoreApplication>
 #include <QMouseEvent>
+#include <QApplication>
+#include <QKeyEvent>
+#include <QFrame>
 #include <QPainterPath>
 #include <QWheelEvent>
 #include <limits>
+#include <algorithm>
 
 namespace compare {
 namespace {
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 
-QString axisLabel(const EnergyGroup &group, const QVector<PreparedSeries> &curves) {
+QString axisLabel(const EnergyGroup &group, const QVector<PreparedSeries> &curves, bool display) {
+    const auto text = [display](const char *source, const char *figure) {
+        return display ? QCoreApplication::translate("CompareCanvas", source) : QString::fromUtf8(figure);
+    };
     if (group.comparison.mode == ComparisonMode::Ratio)
-        return QStringLiteral("Intensity ratio");
-    const auto unit = [](const Normalization &settings) {
+        return text(QT_TRANSLATE_NOOP("CompareCanvas", "强度比"), "Intensity ratio");
+    const auto unit = [&text](const Normalization &settings) {
         switch (settings.mode) {
-        case NormalizationMode::None: return QStringLiteral("Intensity");
+        case NormalizationMode::None:
+            return text(QT_TRANSLATE_NOOP("CompareCanvas", "强度"), "Intensity");
         case NormalizationMode::Area:
-            return settings.percent ? QStringLiteral("Intensity (%/eV)") : QStringLiteral("Intensity (eV⁻¹)");
-        case NormalizationMode::Peak: return QStringLiteral("Relative intensity");
-        case NormalizationMode::EdgeStep: return QStringLiteral("Relative to pre-edge");
+            return settings.percent ? text(QT_TRANSLATE_NOOP("CompareCanvas", "强度 (%/eV)"), "Intensity (%/eV)")
+                : text(QT_TRANSLATE_NOOP("CompareCanvas", "强度 (eV⁻¹)"), u8"Intensity (eV⁻¹)");
+        case NormalizationMode::Peak:
+            return text(QT_TRANSLATE_NOOP("CompareCanvas", "相对强度"), "Relative intensity");
+        case NormalizationMode::EdgeStep:
+            return text(QT_TRANSLATE_NOOP("CompareCanvas", "相对前边强度"), "Relative to pre-edge");
         }
         return QString{};
     };
@@ -31,19 +42,27 @@ QString axisLabel(const EnergyGroup &group, const QVector<PreparedSeries> &curve
             continue;
         const auto current = unit(curve.effective.settings);
         if (!label.isEmpty() && current != label)
-            return QStringLiteral("Intensity (per series)");
+            return text(QT_TRANSLATE_NOOP("CompareCanvas", "强度（按系列）"), "Intensity (per series)");
         label = current;
     }
     return label.isEmpty() ? unit(group.normalization) : label;
 }
 
-QString annotation(const EnergyGroup &group) {
+QString annotation(const EnergyGroup &group, bool display) {
     QString mode;
     switch (group.normalization.mode) {
-    case NormalizationMode::None: mode = QStringLiteral("No normalisation"); break;
-    case NormalizationMode::Area: mode = QStringLiteral("Area normalised"); break;
-    case NormalizationMode::Peak: mode = QStringLiteral("Peak normalised"); break;
-    case NormalizationMode::EdgeStep: mode = QStringLiteral("Pre-edge normalised"); break;
+    case NormalizationMode::None:
+        mode = display ? QCoreApplication::translate("CompareCanvas", "未归一化") : QStringLiteral("No normalisation");
+        break;
+    case NormalizationMode::Area:
+        mode = display ? QCoreApplication::translate("CompareCanvas", "面积归一化") : QStringLiteral("Area normalised");
+        break;
+    case NormalizationMode::Peak:
+        mode = display ? QCoreApplication::translate("CompareCanvas", "峰值归一化") : QStringLiteral("Peak normalised");
+        break;
+    case NormalizationMode::EdgeStep:
+        mode = display ? QCoreApplication::translate("CompareCanvas", "前边区归一化") : QStringLiteral("Pre-edge normalised");
+        break;
     }
     return QStringLiteral("%1, %2–%3 eV").arg(mode).arg(group.window.low).arg(group.window.high);
 }
@@ -73,7 +92,7 @@ QVector<PreparedSeries> prepare(const EnergyGroup &group, const QHash<QString, S
         PreparedSeries curve;
         curve.style = series;
         curve.effective = series.normalizationOverride.value_or(SeriesNormalization{group.window, group.normalization});
-        const auto found = files.constFind(series.sourcePath);
+        const auto found = files.constFind(series.dataKey());
         if (!series.available)
             curve.error = QCoreApplication::translate("CompareCanvas", "源文件缺失。");
         else if (found == files.cend())
@@ -136,17 +155,51 @@ QVector<PreparedSeries> prepare(const EnergyGroup &group, const QHash<QString, S
 }
 
 RootCanvas::RootCanvas(QWidget *parent) : QWidget(parent) {
-    setMinimumSize(410, 260);
+    setMinimumSize(370, 240);
     setMouseTracking(true);
-    setObjectName(QStringLiteral("compareCanvas"));
+    setFocusPolicy(Qt::StrongFocus);
+    setObjectName("PlotCanvas");
+    const QStringList names{"NormalizationBand", "PreEdgeBand", "BaselineBand"};
+    const QStringList descriptions{tr("归一化窗口"), tr("前边区窗口"), tr("基线窗口")};
+    for (int i = 0; i < 3; ++i) {
+        auto *band = new QWidget(this);
+        bands_[i] = band;
+        band->setObjectName(names[i]);
+        band->setAccessibleName(descriptions[i]);
+        band->setToolTip(descriptions[i]);
+        band->setAttribute(Qt::WA_TransparentForMouseEvents);
+        band->setFocusPolicy(Qt::StrongFocus);
+        band->installEventFilter(this);
+        band->hide();
+    }
 }
 
 void RootCanvas::setData(const EnergyGroup &group, QVector<PreparedSeries> curves) {
     group_ = group;
     curves_ = std::move(curves);
     home_ = automaticView();
-    zoom_.reset();
-    cursor_.reset();
+    positionBands();
+    update();
+}
+
+void RootCanvas::setView(std::optional<View> view) {
+    zoom_ = view;
+    positionBands();
+    update();
+}
+
+void RootCanvas::lockView() {
+    setView(zoom_.value_or(home_));
+}
+
+void RootCanvas::setEditing(bool enabled) {
+    editing_ = enabled;
+    positionBands();
+    update();
+}
+
+void RootCanvas::setSelection(const QStringList &ids) {
+    selected_ = ids;
     update();
 }
 
@@ -185,6 +238,16 @@ QRectF RootCanvas::plotRect(QSizeF size) const {
 }
 
 void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
+    paintPlot(p, size, false);
+}
+
+void RootCanvas::paintDisplay(QPainter &p, QSizeF size) const {
+    paintPlot(p, size, true);
+}
+
+void RootCanvas::paintPlot(QPainter &p, QSizeF size, bool interactive) const {
+    if (interactive)
+        legendHits_.clear();
     p.save();
     p.fillRect(QRectF(QPointF{}, size), Qt::white);
     const auto box = plotRect(size);
@@ -232,7 +295,7 @@ void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
         QColor color(curve.style.colorKey);
         if (!color.isValid())
             color = Qt::black;
-        p.setPen(QPen(color, curve.style.lineWidth));
+        p.setPen(QPen(color, curve.style.lineWidth + (interactive && selected_.contains(curve.style.id) ? 1 : 0)));
         QPainterPath path;
         QVector<QPointF> markers;
         bool connected = false;
@@ -288,11 +351,11 @@ void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
     }
 
     p.setFont(RootStyle::font(16));
-    p.drawText(QRectF(box.left(), box.bottom() + 29, box.width(), 24), Qt::AlignCenter, QStringLiteral("Energy transfer (eV)"));
+    p.drawText(QRectF(box.left(), box.bottom() + 29, box.width(), 24), Qt::AlignCenter, interactive ? tr("能量损失 (eV)") : QStringLiteral("Energy transfer (eV)"));
     p.save();
     p.translate(13, box.center().y());
     p.rotate(-90);
-    p.drawText(QRectF(-box.height() / 2, -12, box.height(), 24), Qt::AlignCenter, axisLabel(group_, curves_));
+    p.drawText(QRectF(-box.height() / 2, -12, box.height(), 24), Qt::AlignCenter, axisLabel(group_, curves_, interactive));
     p.restore();
 
     p.setFont(RootStyle::font(14));
@@ -311,7 +374,7 @@ void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
     const auto legend = QRectF(box.right() - legendWidth - 48, box.top() + lineHeight + 11, legendWidth + 40,
                                names.size() * lineHeight + 8);
     p.drawText(QRectF(box.left() + 9, box.top() + 8, box.width() - 18, lineHeight), Qt::AlignVCenter,
-               metrics.elidedText(annotation(group_), Qt::ElideRight, box.width() - 18));
+               metrics.elidedText(annotation(group_, interactive), Qt::ElideRight, box.width() - 18));
     if (!names.isEmpty()) {
         p.save();
         p.setClipRect(box.adjusted(1, 1, -1, -1));
@@ -321,8 +384,11 @@ void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
             if (curve.plotted.isEmpty())
                 continue;
             const double y = legend.top() + 4 + (i + .5) * lineHeight;
+            if (interactive)
+                legendHits_.append({QRectF(legend.left(), y - lineHeight / 2, legend.width(), lineHeight)
+                    .intersected(box), curve.style.id});
             const QColor color(curve.style.colorKey);
-            p.setPen(QPen(color, curve.style.lineWidth));
+            p.setPen(QPen(color, curve.style.lineWidth + (interactive && selected_.contains(curve.style.id) ? 1 : 0)));
             p.drawLine(QPointF(legend.left() + 6, y), QPointF(legend.left() + 28, y));
             p.setBrush(color);
             p.setPen(Qt::NoPen);
@@ -338,67 +404,217 @@ void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
     p.restore();
 }
 
+namespace {
+const QColor bandColors[] = {QColor("#164d90"), QColor("#14552f"), QColor("#674800")};
+
+double segmentDistance(QPointF point, QPointF first, QPointF second) {
+    const auto delta = second - first;
+    const auto length = QPointF::dotProduct(delta, delta);
+    const auto t = length > 0 ? std::clamp(QPointF::dotProduct(point - first, delta) / length, 0., 1.) : 0.;
+    const auto offset = point - first - t * delta;
+    return QPointF::dotProduct(offset, offset);
+}
+}
+
 void RootCanvas::paintEvent(QPaintEvent *) {
     QPainter painter(this);
-    paintFigure(painter, size());
-    if (cursor_ && plotRect(size()).contains(*cursor_)) {
-        const auto position = toData(*cursor_);
-        painter.setFont(RootStyle::font(12));
-        painter.setPen(QColor("#515151"));
-        painter.drawText(QRectF(0, height() - 22, width() - 22, 18), Qt::AlignRight,
-                         QStringLiteral("%1 eV   %2").arg(position.x(), 0, 'g', 8)
-                             .arg(group_.plot.logY ? std::pow(10., position.y()) : position.y(), 0, 'g', 6));
+    paintPlot(painter, size(), true);
+    for (int i = 0; i < 3; ++i) {
+        auto *band = bands_[i];
+        if (band->isHidden())
+            continue;
+        const auto rect = band->geometry().adjusted(0, 0, -1, -1);
+        auto color = bandColors[i];
+        const bool active = i == Window || (i == PreEdge && group_.normalization.mode == NormalizationMode::EdgeStep)
+                            || (i == Baseline && group_.normalization.baselineEnabled);
+        color.setAlpha(active ? 65 : 30);
+        painter.fillRect(rect, color);
+        painter.setPen(QPen(bandColors[i], band->hasFocus() ? 2 : 1, active ? Qt::SolidLine : Qt::DashLine));
+        painter.drawRect(rect);
+        painter.drawLine(rect.left() + 3, rect.top() + 2, rect.left() + 3, rect.bottom() - 2);
+        painter.drawLine(rect.right() - 3, rect.top() + 2, rect.right() - 3, rect.bottom() - 2);
     }
+}
+
+Range RootCanvas::bandRange(int band) const {
+    return band == Window ? group_.window : band == PreEdge ? group_.normalization.edge : group_.normalization.baseline;
+}
+
+void RootCanvas::positionBands() {
+    const auto box = plotRect(size());
+    for (int i = 0; i < 3; ++i) {
+        auto *band = bands_[i];
+        band->setVisible(editing_);
+        if (!editing_)
+            continue;
+        const auto range = bandRange(i);
+        const double a = toScreen(range.low, 0).x();
+        const double b = toScreen(range.high, 0).x();
+        const int left = qRound(std::clamp(std::min(a, b), box.left(), box.right() - 12));
+        const int right = qRound(std::clamp(std::max(a, b), double(left + 12), box.right()));
+        band->setGeometry(left, qRound(box.bottom()) - 14 * (i + 1), right - left, 12);
+        band->setAccessibleDescription(tr("%1 – %2 eV").arg(range.low).arg(range.high));
+        band->setToolTip(tr("%1：%2").arg(band->accessibleName(), band->accessibleDescription()));
+    }
+}
+
+int RootCanvas::hitBand(QPointF point) const {
+    if (editing_)
+        for (int i = 0; i < 3; ++i)
+            if (bands_[i]->geometry().contains(point.toPoint()))
+                return i;
+    return -1;
+}
+
+double RootCanvas::screenEnergy(double x, const View &view) const {
+    const auto box = plotRect(size());
+    const double u = (x - box.left()) / box.width();
+    return view.x.low + (group_.plot.invertX ? 1 - u : u) * (view.x.high - view.x.low);
 }
 
 QPointF RootCanvas::toData(QPointF position) const {
     const auto box = plotRect(size());
     const auto view = zoom_.value_or(home_);
-    const double u = (position.x() - box.left()) / box.width();
-    const double v = (box.bottom() - position.y()) / box.height();
-    return {view.x.low + (group_.plot.invertX ? 1 - u : u) * (view.x.high - view.x.low),
-            view.y.low + v * (view.y.high - view.y.low)};
+    return {screenEnergy(position.x(), view),
+            view.y.low + (box.bottom() - position.y()) / box.height() * (view.y.high - view.y.low)};
+}
+
+QPointF RootCanvas::toScreen(double energy, double intensity) const {
+    const auto box = plotRect(size());
+    const auto view = zoom_.value_or(home_);
+    const double u = (energy - view.x.low) / (view.x.high - view.x.low);
+    return {box.left() + (group_.plot.invertX ? 1 - u : u) * box.width(),
+            box.bottom() - (axisValue(intensity, group_.plot.logY) - view.y.low) / (view.y.high - view.y.low) * box.height()};
+}
+
+QString RootCanvas::hitSeries(QPointF point) const {
+    for (const auto &[rect, id] : legendHits_)
+        if (rect.contains(point))
+            return id;
+    if (!plotRect(size()).contains(point))
+        return {};
+    double best = 36.;
+    QString hit;
+    for (auto curve = curves_.crbegin(); curve != curves_.crend(); ++curve) {
+        QPointF last(nan, nan);
+        for (qsizetype i = 0; i < curve->plotted.size(); ++i) {
+            const auto next = toScreen(curve->energy[i], curve->plotted[i]);
+            if (std::isfinite(next.y())) {
+                const auto distance = segmentDistance(point, std::isfinite(last.y()) ? last : next, next);
+                if (distance < best) {
+                    best = distance;
+                    hit = curve->style.id;
+                }
+            }
+            last = next;
+        }
+    }
+    return hit;
 }
 
 void RootCanvas::mouseMoveEvent(QMouseEvent *event) {
-    cursor_ = event->position();
-    if (dragStart_) {
-        const auto box = plotRect(size());
-        const auto delta = *cursor_ - *dragStart_;
-        const double dx = delta.x() / box.width() * (dragView_.x.high - dragView_.x.low)
-            * (group_.plot.invertX ? 1 : -1);
-        const double dy = delta.y() / box.height() * (dragView_.y.high - dragView_.y.low);
-        const View moved{{dragView_.x.low + dx, dragView_.x.high + dx},
-                         {dragView_.y.low + dy, dragView_.y.high + dy}};
-        if (moved.x.valid() && moved.y.valid())
-            zoom_ = moved;
+    const auto point = event->position();
+    if (plotRect(size()).contains(point)) {
+        const auto position = toData(point);
+        const auto value = group_.plot.logY ? std::pow(10., position.y()) : position.y();
+        QString unit;
+        if (group_.comparison.mode != ComparisonMode::Ratio && group_.normalization.mode == NormalizationMode::Area)
+            unit = group_.normalization.percent ? " %/eV" : QStringLiteral(" eV⁻¹");
+        emit cursorMoved(tr("x = %1 eV, y = %2%3").arg(position.x(), 0, 'f', 1).arg(value, 0, 'g', 5).arg(unit));
+    } else {
+        emit cursorMoved({});
     }
-    update();
+    if (!dragStart_) {
+        const int band = hitBand(point);
+        if (band >= 0) {
+            const auto rect = bands_[band]->geometry();
+            setCursor(point.x() - rect.left() <= 6 || rect.right() - point.x() <= 6
+                ? Qt::SizeHorCursor : Qt::OpenHandCursor);
+        } else {
+            unsetCursor();
+        }
+        return;
+    }
+    const auto delta = point - *dragStart_;
+    if (!moved_ && (std::abs(delta.x()) + std::abs(delta.y()) < QApplication::startDragDistance()))
+        return;
+    moved_ = true;
+    if (bandDrag_) {
+        auto &drag = *bandDrag_;
+        const double dx = screenEnergy(point.x(), dragView_) - screenEnergy(dragStart_->x(), dragView_);
+        const double minimum = std::min(.001, (drag.initial.high - drag.initial.low) / 2);
+        drag.current = drag.initial;
+        if (drag.edge <= 0)
+            drag.current.low = drag.edge < 0 ? std::min(drag.initial.low + dx, drag.initial.high - minimum)
+                                             : drag.initial.low + dx;
+        if (drag.edge >= 0)
+            drag.current.high = drag.edge > 0 ? std::max(drag.initial.high + dx, drag.initial.low + minimum)
+                                              : drag.initial.high + dx;
+        emit bandPreview(Band(drag.band), drag.current);
+        return;
+    }
+    const auto box = plotRect(size());
+    const double dx = screenEnergy(dragStart_->x(), dragView_) - screenEnergy(point.x(), dragView_);
+    const double dy = delta.y() / box.height() * (dragView_.y.high - dragView_.y.low);
+    const View moved{{dragView_.x.low + dx, dragView_.x.high + dx},
+                     {dragView_.y.low + dy, dragView_.y.high + dy}};
+    if (moved.x.valid() && moved.y.valid()) {
+        setView(moved);
+        emit viewChanged();
+    }
+    setCursor(Qt::ClosedHandCursor);
 }
 
 void RootCanvas::mousePressEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton && plotRect(size()).contains(event->position())) {
-        dragStart_ = event->position();
-        dragView_ = zoom_.value_or(home_);
-        setCursor(Qt::ClosedHandCursor);
+    if (event->button() != Qt::LeftButton)
+        return;
+    if (!plotRect(size()).contains(event->position())) {
+        emit seriesClicked({}, event->modifiers());
+        return;
+    }
+    dragStart_ = event->position();
+    moved_ = false;
+    dragView_ = zoom_.value_or(home_);
+    const int band = hitBand(*dragStart_);
+    if (band >= 0) {
+        emit seriesClicked({}, Qt::NoModifier);
+        bands_[band]->setFocus(Qt::MouseFocusReason);
+        const auto rect = bands_[band]->geometry();
+        const int edge = dragStart_->x() - rect.left() <= 6 ? -1 : rect.right() - dragStart_->x() <= 6 ? 1 : 0;
+        bandDrag_ = BandDrag{band, group_.plot.invertX ? -edge : edge, bandRange(band), bandRange(band)};
     }
 }
 
-void RootCanvas::mouseReleaseEvent(QMouseEvent *) {
+void RootCanvas::mouseReleaseEvent(QMouseEvent *event) {
+    if (event->button() != Qt::LeftButton)
+        return;
+    if (bandDrag_) {
+        const auto drag = *bandDrag_;
+        bandDrag_.reset();
+        if (moved_)
+            emit bandCommitted(Band(drag.band), drag.current);
+    } else if (dragStart_ && !moved_) {
+        emit seriesClicked(hitSeries(event->position()), event->modifiers());
+    }
     dragStart_.reset();
     unsetCursor();
 }
 
 void RootCanvas::mouseDoubleClickEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton) {
-        zoom_.reset();
-        dragStart_.reset();
-        update();
+    if (event->button() != Qt::LeftButton)
+        return;
+    const int band = hitBand(event->position());
+    bandDrag_.reset();
+    dragStart_.reset();
+    if (band >= 0) {
+        emit bandEditRequested(Band(band), event->globalPosition().toPoint());
+    } else if (plotRect(size()).contains(event->position())) {
+        emit resetRequested();
     }
 }
 
 void RootCanvas::wheelEvent(QWheelEvent *event) {
-    if (!plotRect(size()).contains(event->position()))
+    if (!plotRect(size()).contains(event->position()) || !event->angleDelta().y())
         return;
     const auto center = toData(event->position());
     const double factor = std::pow(.85, event->angleDelta().y() / 120.);
@@ -407,14 +623,40 @@ void RootCanvas::wheelEvent(QWheelEvent *event) {
         return Range{point + (range.low - point) * factor, point + (range.high - point) * factor};
     };
     const View next{around(view.x, center.x()), around(view.y, center.y())};
-    if (next.x.valid() && next.y.valid())
-        zoom_ = next;
+    if (next.x.valid() && next.y.valid()) {
+        setView(next);
+        emit viewChanged();
+    }
     event->accept();
-    update();
 }
 
 void RootCanvas::leaveEvent(QEvent *) {
-    cursor_.reset();
-    update();
+    emit cursorMoved({});
+}
+
+void RootCanvas::resizeEvent(QResizeEvent *) {
+    positionBands();
+}
+
+bool RootCanvas::eventFilter(QObject *watched, QEvent *event) {
+    for (int i = 0; i < 3; ++i) {
+        if (bands_[i] != watched)
+            continue;
+        if (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut)
+            update();
+        if (event->type() == QEvent::KeyPress) {
+            const auto *key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down) {
+                emit bandStepped(Band(i), (key->key() == Qt::Key_Up ? 1 : -1) *
+                    (key->modifiers().testFlag(Qt::ShiftModifier) ? 2. : .2));
+                return true;
+            }
+            if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+                emit bandEditRequested(Band(i), mapToGlobal(bands_[i]->geometry().center()));
+                return true;
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 } // namespace compare
