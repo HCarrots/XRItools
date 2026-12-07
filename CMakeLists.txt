@@ -81,7 +81,7 @@ set(XRI_LUCIDE_ICONS
     assets/lucide/plus.svg assets/lucide/rotate-ccw.svg assets/lucide/save.svg assets/lucide/scan.svg
     assets/lucide/sliders-horizontal.svg assets/lucide/square.svg)
 qt_add_resources(XRI "app_icons" PREFIX "/" FILES assets/xri.png ${XRI_LUCIDE_ICONS})
-foreach(catalog xri_en xri_qt_zh_CN xri_compare_en)
+foreach(catalog xri_en xri_qt_zh_CN xri_compare_en xri_prediction_en)
     set(translation_source "${CMAKE_CURRENT_SOURCE_DIR}/translations/${catalog}.ts")
     set(translation_binary "${CMAKE_CURRENT_BINARY_DIR}/${catalog}.qm")
     add_custom_command(OUTPUT "${translation_binary}"
@@ -103,7 +103,8 @@ if(WIN32)
     target_include_directories(XRI PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${CMAKE_CURRENT_SOURCE_DIR}/assets>")
     set_property(SOURCE assets/xri.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/xri.ico")
 endif()
-set(SPECTRUM_CORE_SOURCES src/ComptonProcessing.cpp src/ComptonProcessing.h)
+set(COMPTON_PROFILE_SOURCES src/ComptonProfileModel.cpp src/ComptonProfileModel.h)
+set(SPECTRUM_CORE_SOURCES src/ComptonProcessing.cpp src/ComptonProcessing.h ${COMPTON_PROFILE_SOURCES})
 set(SPECTROSCOPY_SOURCES ${SPECTRUM_CORE_SOURCES} src/SpectralMaskDialog.cpp src/SpectralMaskDialog.h
     src/SpectrumPlot.cpp src/SpectrumPlot.h src/SpectroscopyDialog.cpp src/SpectroscopyDialog.h
     src/SpectrumProcessingPage.cpp src/SpectrumProcessingPage.h)
@@ -141,9 +142,37 @@ if(MSVC)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(XRICompare PRIVATE -ffp-contract=off)
 endif()
+add_library(xri_prediction STATIC src/prediction/SpectrumPrediction.cpp src/prediction/PredictionWindow.cpp
+    src/prediction/DabaxPrediction.cpp ${COMPTON_PROFILE_SOURCES}
+    src/compare/RootCanvas.cpp src/compare/RootStyle.cpp src/compare/Normalization.cpp src/compare/SpectrumFile.cpp
+    src/HdfFile.cpp ${XRI_THEME_SOURCES})
+target_link_libraries(xri_prediction PUBLIC xri_imaging Qt6::Svg)
+if(MSVC)
+    target_compile_options(xri_prediction PRIVATE /W4 /utf-8 /fp:strict)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(xri_prediction PRIVATE -ffp-contract=off)
+endif()
+qt_add_executable(XRIPrediction WIN32 src/prediction/main.cpp)
+target_link_libraries(XRIPrediction PRIVATE xri_prediction)
+target_compile_definitions(XRIPrediction PRIVATE XRI_VERSION="${PROJECT_VERSION}")
+qt_add_resources(XRIPrediction "prediction_theme" BIG_RESOURCES PREFIX "/"
+    FILES assets/xri-theme.qss assets/xri.png ${XRI_LUCIDE_ICONS} ${XRI_THEME_FONTS})
+qt_add_resources(XRIPrediction "prediction_translations" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}"
+    FILES "${xri_prediction_en_QM}" "${xri_qt_zh_CN_QM}")
+qt_add_resources(XRIPrediction "prediction_dabax" PREFIX "/dabax" BASE "${XRI_DABAX_DIR}" FILES ${XRI_DABAX_FILES})
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    qt_add_executable(xri_prediction_tests tests/PredictionTests.cpp)
+    target_link_libraries(xri_prediction_tests PRIVATE xri_prediction Qt6::Test)
+    qt_add_resources(xri_prediction_tests "prediction_test_theme" BIG_RESOURCES PREFIX "/"
+        FILES assets/xri-theme.qss assets/xri.png ${XRI_LUCIDE_ICONS} ${XRI_THEME_FONTS})
+    qt_add_resources(xri_prediction_tests "prediction_test_translations" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}"
+        FILES "${xri_prediction_en_QM}")
+    qt_add_resources(xri_prediction_tests "prediction_test_dabax" PREFIX "/dabax" BASE "${XRI_DABAX_DIR}"
+        FILES ${XRI_DABAX_FILES})
+    add_test(NAME prediction_regression COMMAND xri_prediction_tests)
+    set_tests_properties(prediction_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(xri_compare_tests tests/CompareTests.cpp ${COMPARE_SOURCES} ${XRI_THEME_SOURCES})
     qt_add_resources(xri_compare_tests "compare_test_theme" BIG_RESOURCES PREFIX "/"
         FILES assets/xri-theme.qss ${XRI_THEME_FONTS})
@@ -241,14 +270,14 @@ if(BUILD_TESTING)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     include(GNUInstallDirs)
-    install(TARGETS XRI RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS XRI XRIPrediction RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES ${XRI_FOIL_PRESET_FILES} DESTINATION ${CMAKE_INSTALL_DATADIR}/xri-tools/calibration)
     install(FILES assets/io.github.HCarrots.XRItools.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES assets/xri.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/96x96/apps
         RENAME io.github.HCarrots.XRItools.png)
     install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools RENAME copyright)
     install(FILES README.md THIRD_PARTY.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools)
-    install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md docs/data-layout.md
+    install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md docs/data-layout.md docs/spectrum-prediction.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/docs)
     install(FILES assets/lucide/LICENSE assets/lucide/LICENSE.feather
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/lucide)
@@ -279,8 +308,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-wayland, fonts-noto-cjk, qt6-translations-l10n")
     include(CPack)
 else()
-    install(TARGETS XRI XRICompare RUNTIME DESTINATION .)
-    install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md docs/data-layout.md docs/spectrum-comparison.md DESTINATION docs)
+    install(TARGETS XRI XRICompare XRIPrediction RUNTIME DESTINATION .)
+    install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md docs/data-layout.md
+        docs/spectrum-comparison.md docs/spectrum-prediction.md DESTINATION docs)
     install(FILES ${XRI_FOIL_PRESET_FILES} DESTINATION calibration)
     install(FILES assets/lucide/LICENSE assets/lucide/LICENSE.feather DESTINATION licenses/lucide)
     install(FILES ${XRI_FONT_LICENSES} DESTINATION licenses/fonts)

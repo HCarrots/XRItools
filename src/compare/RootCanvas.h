@@ -24,6 +24,7 @@ class RootCanvas : public QWidget {
 public:
     explicit RootCanvas(QWidget *parent = nullptr);
     void setData(const EnergyGroup &group, QVector<PreparedSeries> curves);
+    void setAxisLabels(const QString &x, const QString &y);
     const QVector<PreparedSeries> &curves() const { return curves_; }
     void paintFigure(QPainter &painter, QSizeF size) const;
 
@@ -53,5 +54,7 @@ private:
     std::optional<QPointF> cursor_;
     std::optional<QPointF> dragStart_;
     View dragView_;
+    QString xLabel_;
+    QString yLabel_;
 };
 } // namespace compare

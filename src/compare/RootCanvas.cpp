@@ -150,6 +150,12 @@ void RootCanvas::setData(const EnergyGroup &group, QVector<PreparedSeries> curve
     update();
 }
 
+void RootCanvas::setAxisLabels(const QString &x, const QString &y) {
+    xLabel_ = x;
+    yLabel_ = y;
+    update();
+}
+
 RootCanvas::View RootCanvas::automaticView() const {
     double xMin = std::numeric_limits<double>::infinity();
     double xMax = -xMin;
@@ -288,11 +294,13 @@ void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
     }
 
     p.setFont(RootStyle::font(16));
-    p.drawText(QRectF(box.left(), box.bottom() + 29, box.width(), 24), Qt::AlignCenter, QStringLiteral("Energy transfer (eV)"));
+    p.drawText(QRectF(box.left(), box.bottom() + 29, box.width(), 24), Qt::AlignCenter,
+               xLabel_.isEmpty() ? QStringLiteral("Energy transfer (eV)") : xLabel_);
     p.save();
     p.translate(13, box.center().y());
     p.rotate(-90);
-    p.drawText(QRectF(-box.height() / 2, -12, box.height(), 24), Qt::AlignCenter, axisLabel(group_, curves_));
+    p.drawText(QRectF(-box.height() / 2, -12, box.height(), 24), Qt::AlignCenter,
+               yLabel_.isEmpty() ? axisLabel(group_, curves_) : yLabel_);
     p.restore();
 
     p.setFont(RootStyle::font(14));
@@ -310,8 +318,9 @@ void RootCanvas::paintFigure(QPainter &p, QSizeF size) const {
     const double lineHeight = metrics.height() + 2;
     const auto legend = QRectF(box.right() - legendWidth - 48, box.top() + lineHeight + 11, legendWidth + 40,
                                names.size() * lineHeight + 8);
-    p.drawText(QRectF(box.left() + 9, box.top() + 8, box.width() - 18, lineHeight), Qt::AlignVCenter,
-               metrics.elidedText(annotation(group_), Qt::ElideRight, box.width() - 18));
+    if (yLabel_.isEmpty())
+        p.drawText(QRectF(box.left() + 9, box.top() + 8, box.width() - 18, lineHeight), Qt::AlignVCenter,
+                   metrics.elidedText(annotation(group_), Qt::ElideRight, box.width() - 18));
     if (!names.isEmpty()) {
         p.save();
         p.setClipRect(box.adjusted(1, 1, -1, -1));

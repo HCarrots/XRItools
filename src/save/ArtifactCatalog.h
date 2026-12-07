@@ -274,6 +274,12 @@ inline constexpr Artifact catalog[]{
     {Scope::Config, "imaging", "imaging.prepared_foil", "<name>.calibration.h5", Format::Hdf5, Type::PreparedFoil,
      Manifest::Excluded, Overwrite::Never, "scripts/export-foil-preset.py", "Imaging::validate", "v0.4.5", {nullptr, nullptr},
      "薄箔预标定与内嵌的预处理元数据"},
+    {Scope::Export, "prediction", "prediction.spectrum_tsv", "<name>.tsv", Format::Tabular, Type::None,
+     Manifest::Excluded, Overwrite::Confirm, "prediction::writeSpectrum", "compare::SpectrumFile::read", "v0.7.0", {nullptr, nullptr},
+     "谱预测导出的计数率、总双微分截面或分壳层动态结构因子"},
+    {Scope::State, "prediction", "prediction.language_ini", "XRIPrediction.language.ini", Format::Ini, Type::None,
+     Manifest::Excluded, Overwrite::AtomicReplace, "StateStore::saveLanguage", "StateStore::language", "v0.7.0", {nullptr, nullptr},
+     "便携版谱预测程序的语言"},
 };
 
 constexpr const Artifact *findByRole(const char *role) {

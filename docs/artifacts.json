@@ -1537,5 +1537,43 @@
     "explicit_path": null,
     "related_schema": null,
     "doc_zh": "薄箔预标定与内嵌的预处理元数据"
+  },
+  {
+    "scope": "Export",
+    "phase": "prediction",
+    "role": "prediction.spectrum_tsv",
+    "path": "<name>.tsv",
+    "format": "Tabular",
+    "schema": null,
+    "schema_version": null,
+    "manifest": "Excluded",
+    "overwrite": "Confirm",
+    "producer": "prediction::writeSpectrum",
+    "consumer": "compare::SpectrumFile::read",
+    "since": "v0.7.0",
+    "legacy": [],
+    "alternate": null,
+    "explicit_path": null,
+    "related_schema": null,
+    "doc_zh": "谱预测导出的计数率、总双微分截面或分壳层动态结构因子"
+  },
+  {
+    "scope": "State",
+    "phase": "prediction",
+    "role": "prediction.language_ini",
+    "path": "XRIPrediction.language.ini",
+    "format": "Ini",
+    "schema": null,
+    "schema_version": null,
+    "manifest": "Excluded",
+    "overwrite": "AtomicReplace",
+    "producer": "StateStore::saveLanguage",
+    "consumer": "StateStore::language",
+    "since": "v0.7.0",
+    "legacy": [],
+    "alternate": null,
+    "explicit_path": null,
+    "related_schema": null,
+    "doc_zh": "便携版谱预测程序的语言"
   }
 ]

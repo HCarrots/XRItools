@@ -42,7 +42,7 @@ if ($PSBoundParameters.ContainsKey('SigningCertificateThumbprint')) {
 & "$PSScriptRoot\build.ps1" -QtRoot $QtRoot -Hdf5Root $Hdf5Root -BuildDirectory $BuildDirectory -Test
 if (![IO.Path]::IsPathRooted($BuildDirectory)) { $BuildDirectory = Join-Path $projectRoot $BuildDirectory }
 if (![IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory = Join-Path $projectRoot $OutputDirectory }
-$executables = @('XRI.exe', 'XRICompare.exe', 'xri_artifacts.exe')
+$executables = @('XRI.exe', 'XRICompare.exe', 'XRIPrediction.exe', 'xri_artifacts.exe')
 $deploySources = @{}
 $signingCopies = @()
 try {
@@ -90,6 +90,8 @@ $qtpaths = @("$QtRoot\bin\qtpaths6.exe", "$QtRoot\bin\qtpaths.exe", "$QtRoot\lib
 if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
 & $deployTool --qtpaths $qtpaths --release --no-translations --no-opengl-sw --compiler-runtime "$OutputDirectory\XRICompare.exe"
 if ($LASTEXITCODE) { throw 'XRICompare Qt deployment failed.' }
+& $deployTool --qtpaths $qtpaths --release --no-translations --no-opengl-sw --compiler-runtime "$OutputDirectory\XRIPrediction.exe"
+if ($LASTEXITCODE) { throw 'XRIPrediction Qt deployment failed.' }
 $qtTranslations = & $qtpaths --query QT_INSTALL_TRANSLATIONS
 if ($LASTEXITCODE -eq 0 -and $qtTranslations) {
     $qtChinese = Join-Path $qtTranslations 'qtbase_zh_CN.qm'
@@ -105,11 +107,13 @@ if (!$cmake) { $cmake = (Get-ChildItem -LiteralPath "$env:ProgramFiles\Microsoft
 if ($LASTEXITCODE) { throw 'Runtime dependency deployment failed.' }
 & $cmake "-DAPP=$OutputDirectory/XRICompare.exe" "-DOUTPUT=$OutputDirectory" "-DSEARCH_PATHS=$QtRoot/bin;$QtRoot/lib/qt6/bin" -P "$PSScriptRoot\copy-runtime.cmake"
 if ($LASTEXITCODE) { throw 'XRICompare runtime dependency deployment failed.' }
+& $cmake "-DAPP=$OutputDirectory/XRIPrediction.exe" "-DOUTPUT=$OutputDirectory" "-DSEARCH_PATHS=$QtRoot/bin;$Hdf5Root/bin;$QtRoot/lib/qt6/bin" -P "$PSScriptRoot\copy-runtime.cmake"
+if ($LASTEXITCODE) { throw 'XRIPrediction runtime dependency deployment failed.' }
 Copy-Item -LiteralPath "$projectRoot\README.md", "$projectRoot\LICENSE", "$projectRoot\THIRD_PARTY.md" -Destination $OutputDirectory -Force
 $docsDirectory = Join-Path $OutputDirectory 'docs'
 New-Item -ItemType Directory -Path $docsDirectory -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\docs\data-layout.md", "$projectRoot\docs\artifacts.json",
-    "$projectRoot\docs\spectrum-comparison.md" -Destination $docsDirectory -Force
+    "$projectRoot\docs\spectrum-comparison.md", "$projectRoot\docs\spectrum-prediction.md" -Destination $docsDirectory -Force
 # Conda packages retain their upstream notices in the package cache.
 $binaryNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter '*.dll' | ForEach-Object { [void]$binaryNames.Add($_.Name) }
@@ -166,4 +170,5 @@ foreach ($example in @('DT_Be_ROI.txt', 'imaging.15469.json')) {
 }
 Write-Host "Ready: $OutputDirectory\XRI.exe"
 Write-Host "Ready: $OutputDirectory\XRICompare.exe"
+Write-Host "Ready: $OutputDirectory\XRIPrediction.exe"
 Write-Host "Ready: $OutputDirectory\xri_artifacts.exe"

@@ -1,5 +1,5 @@
 #pragma once
-#include "SpectrumProcessing.h"
+#include "ComptonProfileModel.h"
 #include <array>
 
 using SpectrumWindows = QVector<QPair<double, double>>;
@@ -23,12 +23,7 @@ struct StagedBackgroundResult {
     QJsonObject parameters;
 };
 QString backgroundComponentKey(BackgroundComponent);
-QString effectiveHfTable(const QString &path);
 QStringList backgroundHfShellSelection(const QString &text);
-struct HfShellInfo {
-    double bindingEv;
-    QString edge;
-};
 struct HfShellSelection {
     QStringList identifiers, missing;
 };

@@ -103,6 +103,8 @@
 | Test | ixs | `voxel.png` | Png | — | Excluded | AtomicReplace | main | 自动启动测试 |
 | Test | ixs | `sections.png` | Png | — | Excluded | AtomicReplace | main | 自动启动测试 |
 | Config | imaging | `<name>.calibration.h5` | Hdf5 | `XRI.prepared-foil.v1` v1 | Excluded | Never | scripts/export-foil-preset.py | Imaging::validate |
+| Export | prediction | `<name>.tsv` | Tabular | — | Excluded | Confirm | prediction::writeSpectrum | compare::SpectrumFile::read |
+| State | prediction | `XRIPrediction.language.ini` | Ini | — | Excluded | AtomicReplace | StateStore::saveLanguage | StateStore::language |
 
 <!-- END ARTIFACTS -->
 
