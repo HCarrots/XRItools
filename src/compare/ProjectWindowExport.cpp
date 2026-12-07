@@ -1,106 +1,128 @@
 #include "ProjectWindow.h"
 #include "Export.h"
 
-#include <QComboBox>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
+#include <QApplication>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QToolButton>
+#include <algorithm>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
-#include <QMessageBox>
+#include <QPainter>
+#include <QProgressBar>
 #include <QSet>
+#include <QTimer>
 
 namespace compare {
-void ProjectWindow::exportCurrent(bool all) {
+void ProjectWindow::exportCurrent(ExportScope scope, std::optional<ExportFormat> batchFormat) {
     const auto *active = group();
-    if (!active)
+    if (!active || busy_)
         return;
-    QDialog dialog(this);
-    dialog.setWindowTitle(all ? tr("导出全部组") : tr("导出当前组"));
-    auto *layout = new QFormLayout(&dialog);
-    auto *format = new QComboBox(&dialog);
-    format->addItems({"PNG · 300 dpi", "SVG", "PDF", "TSV"});
-    layout->addRow(tr("格式"), format);
-    auto *width = new QComboBox(&dialog);
-    width->addItem(all ? tr("使用各组设置") : tr("组设置 · %1 mm").arg(active->widthMm), 0.0);
-    width->addItem(tr("单栏 · 3.4 in"), 86.36);
-    width->addItem(tr("双栏 · 7 in"), 177.8);
-    layout->addRow(tr("图宽"), width);
-    connect(format, &QComboBox::currentIndexChanged, width,
-            [width](int index) { width->setEnabled(index != int(ExportFormat::Tsv)); });
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    layout->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-
-    const auto outputFormat = ExportFormat(format->currentIndex());
-    const auto widthMm = width->currentData().toDouble();
-    static const QStringList extensions{"png", "svg", "pdf", "tsv"};
-    const auto extension = extensions[int(outputFormat)];
-    const auto prefix = exportBaseName(project_->name);
-    const auto stem = [&](const EnergyGroup &entry) { return prefix + '_' + exportBaseName(entry.name); };
-    const auto suggestion = path_.isEmpty() ? QDir::homePath() : QFileInfo(path_).absolutePath();
-
-    QStringList outputs;
-    if (all) {
-        const auto directory = QFileDialog::getExistingDirectory(this, tr("选择导出目录"), suggestion);
-        if (directory.isEmpty())
-            return;
-        QSet<QString> used;
-        int existing = 0;
-        for (const auto &entry : project_->groups) {
-            const auto base = stem(entry);
-            auto name = base;
-            for (int suffix = 2; used.contains(name.toCaseFolded()); ++suffix)
-                name = base + '_' + QString::number(suffix);
-            used.insert(name.toCaseFolded());
-            const auto path = QDir(directory).filePath(name + '.' + extension);
-            existing += QFileInfo::exists(path);
-            outputs.append(path);
-        }
-        if (existing && QMessageBox::question(this, tr("确认覆盖"),
-            tr("替换导出目录中已有的 %1 个文件？").arg(existing), QMessageBox::Yes | QMessageBox::Cancel,
-            QMessageBox::Cancel) != QMessageBox::Yes)
-            return;
-    } else {
-        auto path = QFileDialog::getSaveFileName(this, tr("保存导出"),
-            QDir(suggestion).filePath(stem(*active) + '.' + extension),
-            QStringLiteral("%1 (*.%2)").arg(extension.toUpper(), extension));
-        if (path.isEmpty())
-            return;
-        if (!path.endsWith('.' + extension, Qt::CaseInsensitive)) {
-            path += '.' + extension;
-            if (QFileInfo::exists(path) && QMessageBox::question(this, tr("确认覆盖"),
-                tr("替换 %1？").arg(QFileInfo(path).fileName()), QMessageBox::Yes | QMessageBox::Cancel,
-                QMessageBox::Cancel) != QMessageBox::Yes)
+    const bool all = scope == ExportScope::Groups;
+    const bool overview = scope == ExportScope::Overview;
+    const bool table = scope == ExportScope::Data;
+    if (all && !batchFormat) {
+        auto *popup = new QWidget(this, Qt::Popup);
+        popup->setAttribute(Qt::WA_DeleteOnClose);
+        auto *form = new QFormLayout(popup);
+        auto *formats = new QComboBox(popup);
+        formats->setObjectName("BatchExportFormat");
+        formats->addItems({tr("选择格式"), "PNG", "SVG", "PDF", "TSV"});
+        form->addRow(tr("格式"), formats);
+        connect(formats, &QComboBox::activated, popup, [this, popup](int index) {
+            if (index <= 0)
                 return;
-        }
-        outputs.append(path);
+            popup->close();
+            QTimer::singleShot(0, this, [this, index] {
+                exportCurrent(ExportScope::Groups, ExportFormat(index - 1));
+            });
+        });
+        popup->adjustSize();
+        popup->move(exportButton_->mapToGlobal(QPoint(exportButton_->width() - popup->width(), exportButton_->height())));
+        popup->show();
+        formats->setFocus();
+        return;
     }
+    const auto directory = path_.isEmpty() ? QDir::homePath() : QFileInfo(path_).absolutePath();
+    const auto base = exportBaseName(project_->name);
+    const auto stem = [&base](const EnergyGroup &entry) { return base + '_' + exportBaseName(entry.name); };
+    const QStringList filters{QStringLiteral("PNG (*.png)"), QStringLiteral("SVG (*.svg)"), QStringLiteral("PDF (*.pdf)"),
+                              QStringLiteral("TSV (*.tsv)")};
+    const QStringList extensions{"png", "svg", "pdf", "tsv"};
+    QString destination;
+    ExportFormat format = batchFormat.value_or(table ? ExportFormat::Tsv : ExportFormat::Png);
+    QList<EnergyGroup> groups;
+    if (all) {
+        const auto selected = selectedGroups();
+        for (const auto &entry : std::as_const(project_->groups))
+            if (selected.size() < 2 || selected.contains(entry.id))
+                groups.append(entry);
+        destination = QFileDialog::getExistingDirectory(this, tr("选择导出目录"), directory);
+    } else {
+        groups = overview ? project_->groups : QList<EnergyGroup>{*active};
+        QFileDialog dialog(this, tr("保存导出"), directory);
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setFileMode(QFileDialog::AnyFile);
+        dialog.setNameFilters(table ? QStringList{filters[3]} : filters.mid(0, 3));
+        dialog.setDefaultSuffix(table ? "tsv" : "png");
+        connect(&dialog, &QFileDialog::filterSelected, &dialog, [&dialog, &filters, &extensions](const QString &selected) {
+            const int index = int(filters.indexOf(selected));
+            if (index >= 0)
+                dialog.setDefaultSuffix(extensions[index]);
+        });
+        dialog.selectFile(overview ? base + "_overview" : stem(*active));
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        destination = dialog.selectedFiles().value(0);
+        const QFileInfo file(destination);
+        const int actual = int(extensions.indexOf(file.suffix().toLower()));
+        const int chosen = int(filters.indexOf(dialog.selectedNameFilter()));
+        format = table ? ExportFormat::Tsv : actual >= 0 && actual < 3 ? ExportFormat(actual)
+                                                                      : ExportFormat(std::clamp(chosen, 0, 2));
+        const QString expected = extensions[int(format)];
+        if (file.suffix().compare(expected, Qt::CaseInsensitive) != 0)
+            destination += '.' + expected;
+    }
+    if (destination.isEmpty())
+        return;
 
-    QStringList errors;
-    for (qsizetype i = 0; i < outputs.size(); ++i) {
-        const auto &entry = all ? project_->groups[i] : *active;
-        const auto save = [&](const EnergyGroup &group, const RootCanvas &canvas) {
+    working(true, tr("正在导出…"));
+    progress_->show();
+    progress_->repaint();
+    QTimer::singleShot(0, this, [this, all, overview, destination, groups, format, extensions, stemBase = base] {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        QStringList errors;
+        if (overview) {
             QString error;
-            if (!exportGroup(outputs[i], outputFormat, widthMm > 0 ? widthMm : group.widthMm, group, canvas, error))
-                errors.append(QStringLiteral("%1：%2").arg(QFileInfo(outputs[i]).fileName(), error));
-        };
-        if (!all) {
-            save(entry, *canvas_);
-            continue;
+            if (!exportOverview(destination, format, groups, files_, error))
+                errors.append(error);
+        } else {
+            QSet<QString> used;
+            for (const auto &entry : groups) {
+                auto output = destination;
+                if (all) {
+                    const auto prefix = stemBase + '_' + exportBaseName(entry.name);
+                    auto suggestion = prefix;
+                    int suffix = 2;
+                    while (used.contains(suggestion.toCaseFolded()) ||
+                           QFileInfo::exists(QDir(destination).filePath(suggestion + '.' + extensions[int(format)])))
+                        suggestion = prefix + '_' + QString::number(suffix++);
+                    used.insert(suggestion.toCaseFolded());
+                    output = QDir(destination).filePath(suggestion + '.' + extensions[int(format)]);
+                }
+                RootCanvas chart;
+                chart.setData(entry, prepare(entry, files_));
+                if (!all)
+                    chart.setView(sessions_.value(entry.id).view);
+                QString error;
+                if (!exportGroup(output, format, entry.widthMm, entry, chart, error))
+                    errors.append(tr("%1：%2").arg(QFileInfo(output).fileName(), error));
+            }
         }
-        // Re-evaluate sources for every group. These settings are independent of the active canvas.
-        auto ready = entry;
-        resolveWindow(ready);
-        RootCanvas canvas;
-        canvas.setData(ready, prepare(ready, files_));
-        save(ready, canvas);
-    }
-    if (!errors.isEmpty())
-        QMessageBox::critical(this, tr("导出失败"), errors.join('\n'));
+        QApplication::restoreOverrideCursor();
+        working(false);
+        feedback(errors.isEmpty() ? tr("导出完成") : tr("导出失败：%1").arg(errors.join(" · ")), !errors.isEmpty());
+    });
 }
 } // namespace compare

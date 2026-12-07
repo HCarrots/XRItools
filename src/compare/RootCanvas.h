@@ -21,12 +21,35 @@ struct PreparedSeries {
 QVector<PreparedSeries> prepare(const EnergyGroup &group, const QHash<QString, SpectrumFile> &files);
 
 class RootCanvas : public QWidget {
+    Q_OBJECT
 public:
+    enum Band { Window, PreEdge, Baseline };
+    struct View {
+        Range x{0, 1};
+        Range y{0, 1};
+    };
+
     explicit RootCanvas(QWidget *parent = nullptr);
     void setData(const EnergyGroup &group, QVector<PreparedSeries> curves);
     void setAxisLabels(const QString &x, const QString &y);
     const QVector<PreparedSeries> &curves() const { return curves_; }
     void paintFigure(QPainter &painter, QSizeF size) const;
+    void paintDisplay(QPainter &painter, QSizeF size) const;
+    void setView(std::optional<View> view);
+    std::optional<View> view() const { return zoom_; }
+    void lockView();
+    void setEditing(bool enabled);
+    void setSelection(const QStringList &ids);
+
+signals:
+    void seriesClicked(const QString &id, Qt::KeyboardModifiers modifiers);
+    void cursorMoved(const QString &readout);
+    void viewChanged();
+    void resetRequested();
+    void bandPreview(Band band, Range value);
+    void bandCommitted(Band band, Range value);
+    void bandEditRequested(Band band, QPoint position);
+    void bandStepped(Band band, double step);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -36,25 +59,39 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    struct View {
-        Range x{0, 1};
-        Range y{0, 1};
-    };
-
     QRectF plotRect(QSizeF size) const;
     View automaticView() const;
     QPointF toData(QPointF position) const;
+    QPointF toScreen(double energy, double intensity) const;
+    void paintPlot(QPainter &painter, QSizeF size, bool interactive) const;
+    QString hitSeries(QPointF point) const;
+    int hitBand(QPointF point) const;
+    void positionBands();
+    Range bandRange(int band) const;
+    double screenEnergy(double x, const View &view) const;
 
     EnergyGroup group_;
     QVector<PreparedSeries> curves_;
     std::optional<View> zoom_;
     View home_;
-    std::optional<QPointF> cursor_;
     std::optional<QPointF> dragStart_;
     View dragView_;
     QString xLabel_;
     QString yLabel_;
+    struct BandDrag {
+        int band;
+        int edge;
+        Range initial;
+        Range current;
+    };
+    std::optional<BandDrag> bandDrag_;
+    QWidget *bands_[3]{};
+    bool editing_ = false, moved_ = false;
+    QStringList selected_;
+    mutable QVector<QPair<QRectF, QString>> legendHits_;
 };
 } // namespace compare

@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
     const auto requested = parser.value(languageOption);
     const auto language = requested.isEmpty() ? (stored.isEmpty() ? QStringLiteral("zh_CN") : stored) : requested;
     QTranslator translator;
-    UiLanguage::configure(app, language, translator, QStringLiteral(":/i18n/xri_compare_en.qm"));
+    UiLanguage::configure(app, language, translator);
     const bool languageSaved = requested.isEmpty() || writeLanguage(portable, requested) ||
                                (local.isEmpty() && writeLanguage(user, requested));
     UiTheme::configure(app);

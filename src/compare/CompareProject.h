@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SpectrumSeries.h"
+#include <QHash>
 
 namespace compare {
 enum class ComparisonMode { Overlay, Waterfall, Ratio };
@@ -30,6 +31,7 @@ struct EnergyGroup {
     PlotOptions plot;
     double widthMm = 86.36;
     QVector<SpectrumSeries> series;
+    bool unclassified = false;
 };
 
 struct ProjectDefaults {
@@ -43,6 +45,8 @@ struct CompareProject {
     ProjectDefaults defaults;
     QString activeGroup;
     QVector<EnergyGroup> groups;
+    QVector<SourceSnapshot> attachments;
+    QHash<QString, SpectrumFile> sourceCache;
 
     static CompareProject create(const QString &name);
     EnergyGroup &addGroup();

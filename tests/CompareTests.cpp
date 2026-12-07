@@ -23,7 +23,13 @@
 #include <QMessageBox>
 #include <QScopeGuard>
 #include <QTranslator>
-#include <QTreeWidget>
+#include <QListWidget>
+#include <QLineEdit>
+#include <QProgressBar>
+#include <QTableWidget>
+#include <QPushButton>
+#include <QToolButton>
+#include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
 #include <QFile>
@@ -41,11 +47,24 @@ private slots:
     void normalization();
     void projects();
     void comparisonAndRender();
-    void windowGroups();
+    void uniqueness();
+    void twoWayBinding();
+    void undo();
+    void batch();
+    void groupIsolation();
+    void emptyState();
+    void loadFailure();
+    void saveFailure();
+    void layout();
+    void projectWorkflow();
+    void importProducts();
+    void importDrawer();
+    void reloadSourceSnapshot();
     void automaticGroupWindow();
     void importArbitraryNames();
     void exports();
     void realCarbon();
+    void realImportResults();
     void languageSwitch();
 };
 
@@ -58,7 +77,7 @@ static QString writeFile(const QTemporaryDir &directory, const QByteArray &bytes
     return path;
 }
 
-static void dropUrls(ProjectWindow &window, const QList<QUrl> &urls) {
+static void dropUrls(QWidget &window, const QList<QUrl> &urls) {
     QMimeData dropped;
     dropped.setUrls(urls);
     QDragEnterEvent enter(QPoint(400, 200), Qt::CopyAction, &dropped, Qt::LeftButton, Qt::NoModifier);
@@ -70,6 +89,8 @@ static void dropUrls(ProjectWindow &window, const QList<QUrl> &urls) {
 }
 
 void CompareTests::initTestCase() {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     UiTheme::configure(*qApp);
     QVERIFY(QRawFont::fromFont(RootStyle::font(14)).supportsCharacter(QLatin1Char('E')));
 }
@@ -251,192 +272,719 @@ void CompareTests::comparisonAndRender() {
     QVERIFY(colored > 100);
 }
 
-void CompareTests::windowGroups() {
-    QTemporaryDir directory;
-    QVERIFY(directory.isValid());
+static void useSettings(const QTemporaryDir &directory) {
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
-    const auto signal = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n290\t3\n310\t2\n");
-    const auto path = directory.filePath("groups.compare.json");
-    auto project = CompareProject::create("Groups");
-    SpectrumSeries series;
-    series.id = newId();
-    series.sourcePath = signal;
-    series.channel = "Intensity";
-    series.displayName = "Trace";
-    project.groups[0].series.append(series);
-    project.defaults = {NormalizationMode::Peak, {500, 520}, 177.8};
-    auto &manual = project.addGroup();
-    manual.autoWindow = false;
-    manual.series.append(series);
-    QString error;
-    QVERIFY2(project.save(path, error), qPrintable(error));
-    // A v0.6.1 project has no autoWindow field, and its window is manual.
-    QFile legacy(path);
-    QVERIFY(legacy.open(QIODevice::ReadOnly));
-    auto bytes = legacy.readAll();
-    legacy.close();
-    QVERIFY(bytes.contains("\"autoWindow\": false,"));
-    bytes.replace("\"autoWindow\": false,", "");
-    QVERIFY(legacy.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    QCOMPARE(legacy.write(bytes), bytes.size());
-    legacy.close();
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope, "XRItools", "XRICompare");
+    settings.clear();
+    settings.setValue("compare/recentProjects", QStringList{});
+}
 
+static QString makeProject(const QTemporaryDir &directory, int groupCount = 1, int seriesCount = 3) {
+    auto project = CompareProject::create("Fixture");
+    const auto trace = writeFile(directory, "Energy(eV)\tIntensity\n240\t1\n270\t2\n280\t3\n290\t6\n310\t4\n340\t2\n360\t2\n");
+    if (trace.isEmpty())
+        return {};
+    for (int g = 0; g < groupCount; ++g) {
+        auto &group = g == 0 ? project.groups[0] : project.addGroup();
+        group.autoWindow = false;
+        for (int i = 0; i < seriesCount; ++i) {
+            SpectrumSeries spectrum;
+            spectrum.id = newId();
+            spectrum.sourcePath = trace;
+            spectrum.displayName = QStringLiteral("Trace %1").arg(i + 1);
+            spectrum.channel = "Intensity";
+            spectrum.offset = i * .05;
+            group.series.append(spectrum);
+        }
+    }
+    project.activeGroup = project.groups.first().id;
+    QString error;
+    const auto path = directory.filePath("fixture.compare.json");
+    return project.save(path, error) ? path : QString{};
+}
+
+static void clickChip(QListWidget *bar, int index, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+    QTest::mouseClick(bar->viewport(), Qt::LeftButton, mods, bar->visualItemRect(bar->item(index)).center());
+}
+
+static void dragBand(RootCanvas *canvas, QWidget *band, int dx) {
+    const auto point = band->geometry().center();
+    const auto end = point + QPoint(dx, 0);
+    QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, point);
+    QMouseEvent motion(QEvent::MouseMove, QPointF(end), QPointF(canvas->mapToGlobal(end)),
+                       Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(canvas, &motion);
+    QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, end);
+}
+
+static void acceptRemoval(ProjectWindow &window) {
+    QTimer::singleShot(0, &window, [] {
+        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (dialog)
+            dialog->button(QMessageBox::Yes)->click();
+    });
+}
+
+static void pickPath(ProjectWindow &window, const QString &path) {
+    QTimer::singleShot(0, &window, [path] {
+        auto *chooser = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!chooser)
+            return;
+        chooser->selectFile(path);
+        static_cast<QDialog *>(chooser)->accept();
+    });
+}
+
+void CompareTests::uniqueness() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    ProjectWindow window;
+    QVERIFY(window.openProject(makeProject(directory, 2)));
+    window.show();
+    for (const auto *name : {"AddSpectra", "ProjectMenu", "ExportMenu", "AddGroupButton", "ResetView"})
+        QCOMPARE(window.findChildren<QToolButton *>(name).size(), 1);
+    for (const auto *name : {"GroupNormalizationMode", "ViewModeSelector", "RatioReference", "SeriesChannel"})
+        QCOMPARE(window.findChildren<QComboBox *>(name).size(), 1);
+    for (const auto *name : {"WindowLabel", "SavedStateLabel", "CursorReadout", "SeriesSummary", "UndoHint"})
+        QCOMPARE(window.findChildren<QLabel *>(name).size(), 1);
+    for (const auto *name : {"AddFolder", "SaveProjectButton", "ExportPng", "BandLow", "BandHigh"})
+        QVERIFY(window.findChildren<QObject *>(name).isEmpty());
+    auto *groups = window.findChild<QListWidget *>("GroupList");
+    QCOMPARE(groups->count(), 2);
+    QVERIFY(groups->findChildren<QWidget *>("SeriesChip").isEmpty());
+    const auto *axes = window.findChild<QWidget *>("AxesGroupBox");
+    for (const auto *id : {"XRange", "YRange"}) {
+        QCOMPARE(window.findChildren<QLineEdit *>(id).size(), 1);
+        QVERIFY(axes->isAncestorOf(window.findChild<QLineEdit *>(id)));
+    }
+    QCOMPARE(window.findChild<QToolButton *>("ExportMenu")->menu()->actions().size(), 4);
+    QCOMPARE(window.findChild<QToolButton *>("AddSpectra")->menu()->actions().size(), 2);
+    QTRY_VERIFY(window.findChild<RootCanvas *>("PlotCanvas")->curves().front().normalized.area > 0);
+}
+
+void CompareTests::twoWayBinding() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    ProjectWindow window;
+    QVERIFY(window.openProject(makeProject(directory)));
+    window.show();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *band = canvas->findChild<QWidget *>("NormalizationBand");
+    auto *label = window.findChild<QLabel *>("WindowLabel");
+    QTRY_VERIFY(canvas->curves().front().normalized.area > 0);
+    const QString originalLabel = label->text();
+    const auto original = canvas->curves().front().effective.window;
+    const auto x = band->geometry().left();
+    QSignalSpy preview(canvas, &RootCanvas::bandPreview);
+    QElapsedTimer milliseconds;
+    milliseconds.start();
+    dragBand(canvas, band, 23);
+    QVERIFY(milliseconds.elapsed() <= 50);
+    QCOMPARE(preview.count(), 1);
+    QVERIFY(label->text() != originalLabel);
+    const auto dragged = canvas->curves().front().effective.window;
+    QVERIFY(dragged.low > original.low);
+    QVERIFY(band->geometry().left() > x);
+
+    label->setFocus();
+    QTest::keyClick(label, Qt::Key_Up);
+    const auto stepped = canvas->curves().front();
+    QVERIFY(std::abs(stepped.effective.window.low - dragged.low - .2) < 1e-10);
+    QVERIFY(std::abs(stepped.effective.window.high - dragged.high - .2) < 1e-10);
+    const auto expected = normalize(stepped.energy, stepped.raw, stepped.effective.window, stepped.effective.settings);
+    QCOMPARE(stepped.normalized.values, expected.values);
+    QCOMPARE(stepped.normalized.area, expected.area);
+    QTest::keyClick(label, Qt::Key_Down);
+    const auto again = canvas->curves().front();
+    QCOMPARE(again.effective.window.low, dragged.low);
+    QCOMPARE(again.normalized.values, normalize(again.energy, again.raw, dragged, again.effective.settings).values);
+
+    QTest::mouseDClick(canvas, Qt::LeftButton, Qt::NoModifier, band->geometry().center());
+    auto *popup = window.findChild<QWidget *>("BandPopover");
+    QVERIFY(popup && popup->isVisible());
+    QVERIFY(!QApplication::activeModalWidget());
+    popup->findChild<QDoubleSpinBox *>("BandHigh")->setValue(dragged.high + 1);
+    QVERIFY(std::abs(canvas->curves().front().effective.window.high - dragged.high - 1) < 1e-5);
+    popup->close();
+}
+
+void CompareTests::undo() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    ProjectWindow window;
+    QVERIFY(window.openProject(makeProject(directory)));
+    window.show();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *bar = window.findChild<QListWidget *>("SeriesBar");
+    auto *hint = window.findChild<QLabel *>("UndoHint");
+    QTRY_VERIFY(canvas->curves().front().normalized.area > 0);
+    QVERIFY(hint->isHidden());
+    QStringList order;
+    for (const auto &curve : canvas->curves())
+        order.append(curve.style.id);
+    clickChip(bar, 1);
+    acceptRemoval(window);
+    QTest::keyClick(bar, Qt::Key_Delete);
+    QCOMPARE(canvas->curves().size(), 2);
+    QVERIFY(hint->isVisible());
+    window.activateWindow();
+    bar->setFocus();
+    QTRY_COMPARE(QApplication::activeWindow(), &window);
+    QTest::keyClick(bar, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(canvas->curves().size(), 3);
+    for (int i = 0; i < order.size(); ++i)
+        QCOMPARE(canvas->curves()[i].style.id, order[i]);
+    QTest::keyClick(bar, Qt::Key_Y, Qt::ControlModifier);
+    QCOMPARE(canvas->curves().size(), 2);
+    QTest::keyClick(bar, Qt::Key_Z, Qt::ControlModifier);
+    const auto original = canvas->curves().front().effective.window;
+    dragBand(canvas, canvas->findChild<QWidget *>("NormalizationBand"), 21);
+    QVERIFY(canvas->curves().front().effective.window.low > original.low);
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(canvas->curves().front().effective.window.low, original.low);
+    QCOMPARE(canvas->curves().front().effective.window.high, original.high);
+    QTRY_VERIFY(!window.isWindowModified());
+}
+
+void CompareTests::batch() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    ProjectWindow window;
+    QVERIFY(window.openProject(makeProject(directory)));
+    window.show();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *bar = window.findChild<QListWidget *>("SeriesBar");
+    QTRY_VERIFY(canvas->curves().front().normalized.area > 0);
+    clickChip(bar, 1);
+    clickChip(bar, 2, Qt::ControlModifier);
+    clickChip(bar, 0, Qt::ControlModifier);
+    QCOMPARE(bar->selectedItems().size(), 3);
+    window.findChild<QToolButton *>("SeriesColor5")->click();
+    for (const auto &[index, color] : {std::pair{1, 5}, {2, 6}, {0, 0}})
+        QCOMPARE(canvas->curves()[index].style.colorKey, RootStyle::color(color).name());
+    window.findChild<QDoubleSpinBox *>("SeriesOffset")->setValue(.55);
+    for (const auto &curve : canvas->curves())
+        QCOMPARE(curve.style.offset, .55);
+    window.findChild<QCheckBox *>("SeriesVisible")->setChecked(false);
+    for (const auto &curve : canvas->curves())
+        QVERIFY(!curve.style.visible);
+    QTest::keyClick(bar, Qt::Key_Z, Qt::ControlModifier);
+    for (const auto &curve : canvas->curves())
+        QVERIFY(curve.style.visible);
+}
+
+void CompareTests::groupIsolation() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    ProjectWindow window;
+    QVERIFY(window.openProject(makeProject(directory, 2)));
+    window.show();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *mode = window.findChild<QComboBox *>("GroupNormalizationMode");
+    auto *groups = window.findChild<QListWidget *>("GroupList");
+    auto *bar = window.findChild<QListWidget *>("SeriesBar");
+    QTRY_VERIFY(canvas->curves().front().normalized.area > 0);
+    mode->setCurrentIndex(int(NormalizationMode::Peak));
+    const auto original = canvas->curves().front().effective.window;
+    dragBand(canvas, canvas->findChild<QWidget *>("NormalizationBand"), 20);
+    const auto modified = canvas->curves().front().effective.window;
+    QVERIFY(modified.low != original.low);
+    clickChip(bar, 0);
+    auto *scale = window.findChild<QCheckBox *>("AutoScale");
+    scale->setChecked(false);
+    const auto zoom = canvas->view();
+    QVERIFY(zoom);
+    groups->setCurrentRow(1);
+    QCOMPARE(mode->currentIndex(), int(NormalizationMode::Area));
+    QCOMPARE(canvas->curves().front().effective.window.low, original.low);
+    QVERIFY(!canvas->view());
+    QVERIFY(bar->selectedItems().isEmpty());
+    groups->setCurrentRow(0);
+    QCOMPARE(mode->currentIndex(), int(NormalizationMode::Peak));
+    QCOMPARE(canvas->curves().front().effective.window.low, modified.low);
+    QCOMPARE(bar->selectedItems().size(), 1);
+    QVERIFY(canvas->view());
+    QCOMPARE(canvas->view()->x.low, zoom->x.low);
+}
+
+void CompareTests::emptyState() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    ProjectWindow window;
+    window.show();
+    for (const auto *id : {"NewProject", "OpenProject", "RecentProjects"}) {
+        auto *control = window.findChild<QPushButton *>(id);
+        QVERIFY(control && control->isVisible());
+        QVERIFY(!control->visibleRegion().isEmpty());
+    }
+}
+
+void CompareTests::loadFailure() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    ProjectWindow window;
+    QVERIFY(window.openProject(makeProject(directory, 1, 0)));
+    window.show();
+    auto *summary = window.findChild<QLabel *>("SeriesSummary");
+    QCOMPARE(summary->property("missing").toInt(), 0);
+    dropUrls(*window.findChild<QLineEdit *>("GroupName"), {QUrl::fromLocalFile(directory.filePath("absent.txt"))});
+    QTRY_COMPARE(summary->property("missing").toInt(), 1);
+    auto *trigger = window.findChild<QLabel *>("ProblemsIndicator");
+    QVERIFY(trigger && trigger->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(trigger, "linkActivated", Q_ARG(QString, "activate")));
+    auto *problems = window.findChild<QListWidget *>("ProblemList");
+    QVERIFY(problems->isVisible());
+    QCOMPARE(problems->count(), 1);
+    QVERIFY(problems->item(0)->toolTip().contains(directory.filePath("absent.txt")));
+    QVERIFY(!QApplication::activeModalWidget());
+    problems->window()->hide();
+}
+
+void CompareTests::saveFailure() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    QTemporaryDir projectDirectory(directory.filePath("project-XXXXXX"));
+    const auto path = makeProject(projectDirectory, 1, 0);
     ProjectWindow window;
     QVERIFY(window.openProject(path));
-    auto *tree = window.findChild<QTreeWidget *>("compareProjectTree");
-    auto *low = window.findChild<QDoubleSpinBox *>("compareWindowLow");
-    auto *high = window.findChild<QDoubleSpinBox *>("compareWindowHigh");
-    auto *mode = window.findChild<QComboBox *>("compareNormalization");
-    auto *automatic = window.findChild<QCheckBox *>("compareAutoWindow");
-    auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
-    QVERIFY(tree && low && high && mode && automatic && canvas);
-    QVERIFY(!automatic->isChecked());
-    QCOMPARE(low->value(), 500.0);
-    QCOMPARE(mode->currentIndex(), int(NormalizationMode::Peak));
-    QVERIFY(!canvas->curves()[0].error.isEmpty());
-    tree->setCurrentItem(tree->topLevelItem(0)->child(0));
-    QVERIFY(automatic->isChecked());
-    QCOMPARE(low->value(), 280.0);
-    QCOMPARE(high->value(), 310.0);
-    QCOMPARE(mode->currentIndex(), int(NormalizationMode::Area));
-    QVERIFY(canvas->curves()[0].error.isEmpty());
+    window.show();
+    const auto moved = projectDirectory.path() + "-away";
+    QVERIFY(QDir().rename(projectDirectory.path(), moved));
+    window.findChild<QComboBox *>("GroupNormalizationMode")->setCurrentIndex(int(NormalizationMode::Peak));
+    auto *retry = window.findChild<QLabel *>("RetrySave");
+    QTRY_VERIFY(retry->isVisible());
     QVERIFY(window.isWindowModified());
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
-    CompareProject reopened;
-    QVERIFY(CompareProject::load(path, reopened, error));
-    QCOMPARE(reopened.activeGroup, project.groups[0].id);
-    QVERIFY(QFile::remove(signal));
+    QVERIFY(!QApplication::activeModalWidget());
+    QVERIFY(QDir().rename(moved, projectDirectory.path()));
+    QVERIFY(QMetaObject::invokeMethod(retry, "linkActivated", Q_ARG(QString, "activate")));
+    QVERIFY(retry->isHidden());
+    QVERIFY(!window.isWindowModified());
+    CompareProject stored;
+    QString error;
+    QVERIFY2(CompareProject::load(path, stored, error), qPrintable(error));
+    QCOMPARE(stored.groups.front().normalization.mode, NormalizationMode::Peak);
+}
+
+void CompareTests::layout() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    auto check = [](ProjectWindow &window, const char *id) {
+        auto *control = window.findChild<QWidget *>(id);
+        QVERIFY2(control && control->isVisible() && !control->visibleRegion().isEmpty(), id);
+    };
+    const auto path = makeProject(directory, 5);
+    ProjectWindow window;
     QVERIFY(window.openProject(path));
-    const auto *missing = tree->topLevelItem(0)->child(0)->child(0);
-    QVERIFY(missing->text(0).contains(QStringLiteral("缺失")));
-    QCOMPARE(missing->foreground(0).color(), QColor("#656f79"));
-    QVERIFY(canvas->curves()[0].plotted.isEmpty());
+    window.show();
+    QTRY_VERIFY(window.findChild<RootCanvas *>("PlotCanvas")->curves().front().normalized.area > 0);
+    window.resize(1280, 800);
+    QCoreApplication::processEvents();
+    const auto capture = qEnvironmentVariable("XRI_COMPARE_ACCEPTANCE_DIRECTORY");
+    if (!capture.isEmpty()) {
+        QVERIFY(QDir().mkpath(capture));
+        QVERIFY(window.grab().save(QDir(capture).filePath("workspace.png")));
+    }
+    for (const auto *id : {"SavedStateLabel", "ProjectMenu", "AddGroupButton", "AddSpectra", "ExportMenu",
+                           "GroupList", "SeriesBar", "ViewModeSelector", "AutoScale", "ResetView", "Grid", "LogY",
+                           "GroupName", "WindowLabel", "GroupNormalizationMode", "PercentDisplay", "PlotCanvas"})
+        check(window, id);
+    const auto visibleControls = [&window] {
+        int n = 0;
+        for (const auto *widget : window.findChildren<QWidget *>())
+            if (widget->isVisible() && !widget->visibleRegion().isEmpty() &&
+                (qobject_cast<const QAbstractButton *>(widget) || qobject_cast<const QComboBox *>(widget)))
+                ++n;
+        return n;
+    };
+    QVERIFY(visibleControls() <= 12);
+    auto *mode = window.findChild<QComboBox *>("ViewModeSelector");
+    mode->setCurrentIndex(1);
+    check(window, "WaterfallOffset");
+    mode->setCurrentIndex(2);
+    check(window, "RatioReference");
+    QVERIFY(visibleControls() <= 12);
+    for (const auto *id : {"AdvancedGroupBoxToggle", "AxesGroupBoxToggle"}) {
+        auto *toggle = window.findChild<QLabel *>(id);
+        QVERIFY(QMetaObject::invokeMethod(toggle, "linkActivated", Q_ARG(QString, "activate")));
+        QCoreApplication::processEvents();
+        QVERIFY(visibleControls() <= 12);
+    }
+    window.resize(1024, 640);
+    QCoreApplication::processEvents();
+    for (const auto *widget : window.findChildren<QWidget *>())
+        if (widget->isVisible())
+            QVERIFY(widget->width() >= 0 && widget->height() >= 0);
+    mode->setCurrentIndex(3);
+    const auto tiles = window.findChildren<QWidget *>("OverviewTile");
+    QCOMPARE(tiles.size(), 5);
+    for (auto *tile : tiles)
+        QTRY_VERIFY(tile->isVisible() && !tile->visibleRegion().isEmpty());
+    if (!capture.isEmpty())
+        QVERIFY(window.grab().save(QDir(capture).filePath("overview.png")));
+    QTest::mouseClick(tiles[3], Qt::LeftButton);
+    QCOMPARE(mode->currentIndex(), 0);
+    window.findChild<QAction *>("ToggleNavigation")->trigger();
+    window.findChild<QAction *>("ToggleInspector")->trigger();
+    QVERIFY(window.findChild<QWidget *>("GroupNavigation")->isHidden());
+    QVERIFY(window.findChild<QWidget *>("Inspector")->isHidden());
+    QVERIFY(window.close());
+    QSettings stored(QSettings::IniFormat, QSettings::UserScope, "XRItools", "XRICompare");
+    QCOMPARE(stored.value("compare/layout/leftCollapsed").toBool(), true);
+    QCOMPARE(stored.value("compare/layout/rightCollapsed").toBool(), true);
+    ProjectWindow reopened;
+    QVERIFY(reopened.openProject(path));
+    reopened.show();
+    QVERIFY(reopened.findChild<QWidget *>("GroupNavigation")->isHidden());
+    QVERIFY(reopened.findChild<QWidget *>("Inspector")->isHidden());
+    QCOMPARE(reopened.size(), QSize(1024, 640));
+    QTRY_VERIFY(!reopened.findChild<QProgressBar *>("LoadProgress")->isVisible());
+}
+
+static void acceptImport(ProjectWindow &window, bool currentTarget = false, bool includeDuplicates = false) {
+    QTRY_VERIFY(window.findChild<QTableWidget *>("ImportTable") && window.findChild<QTableWidget *>("ImportTable")->isVisible());
+    auto *table = window.findChild<QTableWidget *>("ImportTable");
+    const auto target = window.findChild<QListWidget *>("GroupList")->currentItem();
+    for (int i = 0; i < table->rowCount(); ++i) {
+        if (includeDuplicates && table->item(i, 0)->flags().testFlag(Qt::ItemIsUserCheckable))
+            table->item(i, 0)->setCheckState(Qt::Checked);
+        if (currentTarget && target)
+            if (auto *cell = table->cellWidget(i, 6))
+                if (auto *combo = cell->findChild<QComboBox *>("ImportTarget"))
+                    combo->setCurrentIndex(combo->findData(target->data(Qt::UserRole)));
+    }
+    auto *apply = window.findChild<QPushButton *>("ApplyImport");
+    QVERIFY(apply && apply->isEnabled());
+    apply->click();
+    QTRY_VERIFY(!window.findChild<QWidget *>("ImportDrawer") || !window.findChild<QWidget *>("ImportDrawer")->isVisible());
+}
+
+static QByteArray nearTable(const QStringList &groups, bool corrected = true, double low = 277, double high = 311) {
+    QString data = "Energy Transfer (eV)";
+    for (const auto &group : groups) {
+        data += '\t' + group + "_input";
+        data += '\t' + group + "_background_polynomial";
+        data += '\t' + group + "_background_total";
+        if (corrected)
+            data += '\t' + group + "_corrected";
+    }
+    data += '\n';
+    for (int i = 0; i < 3; ++i) {
+        data += QString::number(low + (high - low) / 2 * i);
+        for (int j = 0; j < groups.size(); ++j) {
+            data += QStringLiteral("\t%1\t1\t1").arg(i + j + 4);
+            if (corrected)
+                data += QStringLiteral("\t%1").arg(i + j + 3);
+        }
+        data += '\n';
+    }
+    return data.toUtf8();
+}
+
+void CompareTests::importProducts() {
+    QTemporaryDir directory;
+    QVERIFY(QDir(directory.path()).mkpath("level1/a/b/c/d"));
+    QVERIFY(QDir(directory.path()).mkpath("level2"));
+    const QByteArray stack = "Energy(eV)\tIntensity\tVB\tVU\n277\t9\t4\t5\n284\t13\t7\t6\n311\t14\t6\t8\n";
+    const auto full = writeFile(directory, stack, "level1/spectrum_data.txt");
+    const auto partial = writeFile(directory, stack, "level2/spectrum_data.txt");
+    QVERIFY(!writeFile(directory, R"({"schema":"xri.run","status":"completed"})", "level1/run.json").isEmpty());
+    QVERIFY(!writeFile(directory, R"({"edge_group":"C_K","sample_name":"Diamond","energy_step_eV":0.2,"normalize_xrs":true,"normalize_elastic":false,"modules":["VB","VU"]})", "level1/spectrum_info.json").isEmpty());
+    QVERIFY(!writeFile(directory, R"({"edge_group":"C_K","sample_name":"Graphite","normalize_xrs":false})", "level2/spectrum_info.json").isEmpty());
+    const auto first = writeFile(directory, nearTable({"VU"}), "near_C_K_vu.txt");
+    const auto second = writeFile(directory, nearTable({"VB"}), "near_C_K_vb.txt");
+    const auto both = writeFile(directory, nearTable({"VB","VU"}), "near_C_K_mixed.txt");
+    const auto raw = writeFile(directory, nearTable({"VB"}, false), "near_C_K_raw.txt");
+    const auto attach = writeFile(directory, "{}", "example.roi.json");
+    const auto h5 = writeFile(directory, "placeholder", "example.h5");
+    const auto other = writeFile(directory, "not spectroscopy", "notes.md");
+    const auto depth3 = writeFile(directory, nearTable({"VB"}), "level1/a/b/depth3.txt");
+    const auto tooDeep = writeFile(directory, nearTable({"VB"}), "level1/a/b/c/depth4.txt");
+    const auto rows = inspectImports({directory.path()});
+    const auto matching = [&rows](const QString &path) {
+        QVector<ImportRow> result;
+        for (const auto &row : rows)
+            if (row.source.path == path)
+                result.append(row);
+        return result;
+    };
+    QCOMPARE(matching(full).size(), 1);
+    QCOMPARE(matching(partial).size(), 1);
+    QCOMPARE(matching(full).front().product, Product::Stack);
+    QCOMPARE(matching(full).front().source.level, MetadataLevel::Complete);
+    QCOMPARE(matching(full).front().source.edge, QStringLiteral("C_K"));
+    QCOMPARE(matching(full).front().source.sample, QStringLiteral("Diamond"));
+    QCOMPARE(matching(full).front().source.step, std::optional<double>(.2));
+    QCOMPARE(matching(full).front().source.normalizeXrs, std::optional<bool>(true));
+    QCOMPARE(matching(full).front().source.normalizeElastic, std::optional<bool>(false));
+    QCOMPARE(matching(partial).front().source.level, MetadataLevel::Partial);
+    QVERIFY(mixedI0({matching(full).front().source, matching(partial).front().source}));
+    const auto vu = matching(first), vb = matching(second), mixed = matching(both);
+    QCOMPARE(vu.size(), 1);
+    QCOMPARE(vb.size(), 1);
+    QCOMPARE(mixed.size(), 2);
+    QCOMPARE(vu[0].product, Product::NearEdge);
+    QCOMPARE(vu[0].name, QStringLiteral("near_C_K_vu · VU corrected"));
+    QCOMPARE(vb[0].name, QStringLiteral("near_C_K_vb · VB corrected"));
+    QCOMPARE(mixed[0].name, QStringLiteral("near_C_K_mixed · VB corrected"));
+    QCOMPARE(mixed[1].name, QStringLiteral("near_C_K_mixed · VU corrected"));
+    QCOMPARE(matching(raw).front().column, QStringLiteral("VB_input"));
+    QCOMPARE(vu[0].source.level, MetadataLevel::Inferred);
+    QCOMPARE(vu[0].edgeHint, QStringLiteral("C_K"));
+    QVERIFY(vu[0].source.edge.isEmpty());
+    QCOMPARE(matching(attach).front().product, Product::Attachment);
+    QCOMPARE(matching(h5).front().product, Product::Attachment);
+    QCOMPARE(matching(other).front().product, Product::Unknown);
+    QCOMPARE(matching(depth3).size(), 1);
+    QVERIFY(matching(tooDeep).isEmpty());
+
+    const auto unsorted = writeFile(directory, "Energy(eV)\tIntensity\n299\t2\n298\t4\n", "unsorted.txt");
+    const auto nonfinite = writeFile(directory, "Energy(eV)\tIntensity\n298\t2\n299\tnan\n300\t5\n", "nonfinite.txt");
+    for (const auto &path : {unsorted, nonfinite})
+        QVERIFY(!inspectImports({path}).front().error.isEmpty());
+
+    useSettings(directory);
+    auto project = CompareProject::create("Metadata");
+    auto &target = project.groups.front();
+    target.name = "C_K";
+    target.autoWindow = false;
+    target.window = {500, 520};
+    const auto destination = directory.filePath("metadata.compare.json");
+    QString error;
+    QVERIFY(project.save(destination, error));
+    ProjectWindow window;
+    QVERIFY(window.openProject(destination));
+    window.show();
+    dropUrls(window, {QUrl::fromLocalFile(full), QUrl::fromLocalFile(partial), QUrl::fromLocalFile(first)});
+    QTRY_VERIFY(window.findChild<QTableWidget *>("ImportTable"));
+    auto *table = window.findChild<QTableWidget *>("ImportTable");
+    for (const auto &[row, level] : {std::pair{0, MetadataLevel::Complete}, {1, MetadataLevel::Partial}, {2, MetadataLevel::Inferred}})
+        QCOMPARE(table->item(row, 2)->data(Qt::UserRole).toInt(), int(level));
+    auto *targetChoice = table->cellWidget(0, 6)->findChild<QComboBox *>("ImportTarget");
+    QCOMPARE(targetChoice->currentData().toString(), QStringLiteral("@unclassified"));
+    table->item(1, 0)->setCheckState(Qt::Checked);
+    auto *i0 = window.findChild<QLabel *>("ImportI0Warning");
+    QVERIFY(i0->isVisible());
+    window.findChild<QPushButton *>("ApplyImport")->click();
+    QVERIFY(window.findChild<QLabel *>("GroupImportWarning")->isVisible());
+}
+
+void CompareTests::importDrawer() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    QVERIFY(QDir(directory.path()).mkpath("bad"));
+    const auto data = nearTable({"VU"});
+    const auto first = writeFile(directory, data, "near_C_K_a.txt");
+    const auto same = writeFile(directory, data, "near_C_K_b.txt");
+    const auto bad = writeFile(directory, "Energy(eV)\tIntensity\tVU\n277\t3\t5\n311\t4\t7\n", "bad/spectrum_data.txt");
+    const auto unknown = writeFile(directory, "anything", "notes.md");
+    const auto raw = writeFile(directory, nearTable({"VB"}, false, 278.6, 311.2), "near_C_K_raw.txt");
+    const auto attachment = writeFile(directory, "{}", "data.roi.json");
+    const auto path = makeProject(directory, 1, 0);
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.show();
+    dropUrls(window, {QUrl::fromLocalFile(first)});
+    QTRY_VERIFY(window.findChild<QTableWidget *>("ImportTable") && window.findChild<QTableWidget *>("ImportTable")->isVisible());
+    auto *table = window.findChild<QTableWidget *>("ImportTable");
+    table->item(0, 0)->setText("Reviewed");
+    dropUrls(window, {QUrl::fromLocalFile(same), QUrl::fromLocalFile(bad), QUrl::fromLocalFile(unknown),
+                      QUrl::fromLocalFile(raw), QUrl::fromLocalFile(attachment)});
+    QTRY_COMPARE(table->rowCount(), 6);
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Reviewed"));
+    QCOMPARE(table->item(0, 0)->checkState(), Qt::Checked);
+    QCOMPARE(table->item(1, 0)->checkState(), Qt::Unchecked);
+    QVERIFY(!table->item(2, 0)->flags().testFlag(Qt::ItemIsUserCheckable));
+    QVERIFY(!table->item(3, 0)->flags().testFlag(Qt::ItemIsUserCheckable));
+    QVERIFY(!table->item(2, 7)->text().isEmpty());
+    QCOMPARE(table->item(0, 2)->data(Qt::UserRole).toInt(), int(MetadataLevel::Inferred));
+    auto *destination = table->cellWidget(0, 6)->findChild<QComboBox *>("ImportTarget");
+    QCOMPARE(destination->currentData().toString(), QStringLiteral("@unclassified"));
+    auto *apply = window.findChild<QPushButton *>("ApplyImport");
+    auto *confirm = window.findChild<QCheckBox *>("ConfirmMixedQuantities");
+    QVERIFY(confirm->isVisible());
+    QVERIFY(!apply->isEnabled());
+    QVERIFY(!QApplication::activeModalWidget());
+    confirm->setChecked(true);
+    table->item(5, 0)->setCheckState(Qt::Checked);
+    apply->click();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    QTRY_COMPARE(canvas->curves().size(), 2);
+    QTRY_VERIFY(!window.isWindowModified());
+    CompareProject saved;
+    QString error;
+    QVERIFY2(CompareProject::load(path, saved, error), qPrintable(error));
+    QCOMPARE(saved.attachments.size(), 1);
+    const auto &unclassified = saved.groups.back();
+    QVERIFY(unclassified.unclassified);
+    QCOMPARE(unclassified.window.low, 278.6);
+    QCOMPARE(unclassified.window.high, 311.);
+    const auto &source = unclassified.series[0].source.value();
+    QCOMPARE(source.level, MetadataLevel::Inferred);
+    QCOMPARE(source.sha256.size(), 64);
+    QCOMPARE(source.contentSha256.size(), 64);
+    QVERIFY(source.edge.isEmpty() && source.sample.isEmpty());
+    QVERIFY(source.modified.isValid());
+    QCOMPARE(source.size, QFileInfo(first).size());
+    QCOMPARE(saved.sourceCache.size(), 2);
+}
+
+void CompareTests::reloadSourceSnapshot() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    const auto source = writeFile(directory, nearTable({"VB"}), "sample_C_K.txt");
+    const auto path = makeProject(directory, 1, 0);
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.show();
+    dropUrls(window, {QUrl::fromLocalFile(source)});
+    acceptImport(window);
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    const auto previous = canvas->curves().front().raw;
+    const auto digest = canvas->curves().front().style.source->sha256;
+    QTRY_VERIFY(!window.isWindowModified());
+    auto revised = nearTable({"VB"});
+    revised.replace("\t3\n", "\t13\n");
+    QCOMPARE(writeFile(directory, revised, "sample_C_K.txt"), source);
+    QVERIFY(window.openProject(path));
+    QCOMPARE(canvas->curves().front().raw, previous);
+    auto *bar = window.findChild<QListWidget *>("SeriesBar");
+    clickChip(bar, 0);
+    auto *link = window.findChild<QLabel *>("ReloadSource");
+    QVERIFY(QMetaObject::invokeMethod(link, "linkActivated", Q_ARG(QString, "activate")));
+    QTRY_VERIFY(window.findChild<QAction *>("KeepSourceData"));
+    window.findChild<QAction *>("KeepSourceData")->trigger();
+    QCOMPARE(canvas->curves().front().raw, previous);
+    if (auto *menu = window.findChild<QMenu *>("ReloadSourceMenu"))
+        menu->close();
+    QVERIFY(QMetaObject::invokeMethod(link, "linkActivated", Q_ARG(QString, "activate")));
+    QTRY_VERIFY(window.findChild<QAction *>("RefreshSourceData") && window.findChild<QMenu *>("ReloadSourceMenu")->isVisible());
+    window.findChild<QAction *>("RefreshSourceData")->trigger();
+    QVERIFY(canvas->curves().front().style.source->sha256 != digest);
+    QVERIFY(canvas->curves().front().raw != previous);
+    QTRY_VERIFY(!window.isWindowModified());
 }
 
 void CompareTests::automaticGroupWindow() {
     QTemporaryDir directory;
-    QVERIFY(directory.isValid());
+    useSettings(directory);
+    const auto path = makeProject(directory, 1, 0);
     const auto first = writeFile(directory, "Energy(eV)\tIntensity\n519.25\t2\n535\t3\n552\t2\n", "first");
     const auto higher = writeFile(directory, "Energy(eV)\tIntensity\n520.5\t2\n551\t3\n555.75\t2\n", "higher");
     const auto wider = writeFile(directory, "Energy(eV)\tIntensity\n518.125\t2\n540\t3\n563.25\t2\n", "wider");
-    QVERIFY(!first.isEmpty() && !higher.isEmpty() && !wider.isEmpty());
-    const auto path = directory.filePath("window.compare.json");
-    QString error;
-    QVERIFY2(CompareProject::create("Window").save(path, error), qPrintable(error));
-    QSettings::setDefaultFormat(QSettings::IniFormat);
-    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
     ProjectWindow window;
     QVERIFY(window.openProject(path));
     window.show();
-    auto *automatic = window.findChild<QCheckBox *>("compareAutoWindow");
-    auto *low = window.findChild<QDoubleSpinBox *>("compareWindowLow");
-    auto *high = window.findChild<QDoubleSpinBox *>("compareWindowHigh");
-    const auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
-    QVERIFY(automatic && low && high && canvas);
-    QVERIFY(automatic->isChecked());
-    QVERIFY(!low->isEnabled() && !high->isEnabled());
-
-    dropUrls(window, {QUrl::fromLocalFile(first)});
-    QCOMPARE(low->value(), 519.25);
-    QCOMPARE(high->value(), 552.0);
-    QCOMPARE(canvas->curves().first().normalized.coverage, 1.0);
-    dropUrls(window, {QUrl::fromLocalFile(higher)});
-    QCOMPARE(low->value(), 519.25);
-    QCOMPARE(high->value(), 555.75);
-    QCOMPARE(canvas->curves().first().effective.window.high, 555.75);
-
-    automatic->setChecked(false);
-    QVERIFY(low->isEnabled() && high->isEnabled());
-    high->setValue(548);
-    QVERIFY(QMetaObject::invokeMethod(high, "editingFinished", Qt::DirectConnection));
-    dropUrls(window, {QUrl::fromLocalFile(wider)});
-    QCOMPARE(low->value(), 519.25);
-    QCOMPARE(high->value(), 548.0);
+    auto *automatic = window.findChild<QCheckBox *>("AutomaticWindow");
     automatic->setChecked(true);
-    QCOMPARE(low->value(), 518.125);
-    QCOMPARE(high->value(), 563.25);
-
-    const auto actions = window.findChildren<QAction *>();
-    const auto remove = std::find_if(actions.cbegin(), actions.cend(), [](const QAction *action) {
-        return action->text() == QStringLiteral("移除系列");
-    });
-    QVERIFY(remove != actions.cend() && (*remove)->isEnabled());
-    (*remove)->trigger();
-    QCOMPARE(low->value(), 519.25);
-    QCOMPARE(high->value(), 555.75);
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    dropUrls(window, {QUrl::fromLocalFile(first), QUrl::fromLocalFile(higher)});
+    acceptImport(window, true);
+    QTRY_COMPARE(canvas->curves().size(), 2);
+    QCOMPARE(canvas->curves().front().effective.window.low, 520.5);
+    QCOMPARE(canvas->curves().front().effective.window.high, 552.0);
+    automatic->setChecked(false);
+    dropUrls(window, {QUrl::fromLocalFile(wider)});
+    acceptImport(window, true);
+    QTRY_COMPARE(canvas->curves().size(), 3);
+    QCOMPARE(canvas->curves().front().effective.window.low, 520.5);
+    automatic->setChecked(true);
+    QCOMPARE(canvas->curves().front().effective.window.low, 520.5);
+    QCOMPARE(canvas->curves().front().effective.window.high, 552.0);
+    auto *bar = window.findChild<QListWidget *>("SeriesBar");
+    clickChip(bar, 2);
+    acceptRemoval(window);
+    QTest::keyClick(bar, Qt::Key_Delete);
+    QCOMPARE(canvas->curves().size(), 2);
+    QCOMPARE(canvas->curves().front().effective.window.high, 552.0);
+    QTRY_VERIFY(!window.isWindowModified());
     CompareProject loaded;
+    QString error;
     QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
-    QVERIFY(loaded.groups.first().autoWindow);
-    QCOMPARE(loaded.groups.first().window.low, 519.25);
-    QCOMPARE(loaded.groups.first().window.high, 555.75);
+    QCOMPARE(loaded.groups.front().window.low, 520.5);
+    QCOMPARE(loaded.groups.front().window.high, 552.0);
 }
 
 void CompareTests::importArbitraryNames() {
     QTemporaryDir directory;
-    QVERIFY(directory.isValid());
+    useSettings(directory);
     QVERIFY(QDir(directory.path()).mkpath("batch/first/second/third"));
     const QByteArray tsv = QByteArray::fromHex("efbbbf") +
         "Intensity\t energy Transfer ( eV )\r\n2\t280\r\n3\t290\r\n2\t310\r\n";
     const auto selected = writeFile(directory, tsv, QStringLiteral("样品 1.CSV"));
     const auto dropped = writeFile(directory, tsv, QStringLiteral("sample.compare.json"));
-    const auto noExtension = writeFile(directory, tsv, QStringLiteral("batch/first/second/无后缀"));
-    const auto otherExtension = writeFile(directory, tsv, QStringLiteral("batch/first/second/sample.bin"));
-    QVERIFY(!selected.isEmpty() && !dropped.isEmpty() && !noExtension.isEmpty() && !otherExtension.isEmpty());
-    QVERIFY(!writeFile(directory, tsv, "batch/first/second/third/ignored").isEmpty());
-    QVERIFY(!writeFile(directory, QByteArray("\0", 1) + tsv, "batch/notes.bin").isEmpty());
-
-    const auto path = directory.filePath("project.compare.json");
-    QString error;
-    QVERIFY2(CompareProject::create("Import").save(path, error), qPrintable(error));
-    QSettings::setDefaultFormat(QSettings::IniFormat);
-    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    const auto noExtension = writeFile(directory, tsv, QStringLiteral("无后缀"));
+    const auto canonical = writeFile(directory, QByteArray("Energy(eV)\tIntensity\n280\t2\n290\t3\n310\t2\n"), "batch/first/second/spectrum_data.txt");
+    const auto nested = writeFile(directory, QByteArray("Energy(eV)\tIntensity\n280\t2\n290\t4\n310\t2\n"), "batch/first/second/third/spectrum_data.txt");
+    QVERIFY(!writeFile(directory, tsv, "batch/other.bin").isEmpty());
     ProjectWindow window;
-    QVERIFY(window.openProject(path));
+    QVERIFY(window.openProject(makeProject(directory, 1, 0)));
     window.show();
-    const auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
-    QVERIFY(canvas);
-    const auto actions = window.findChildren<QAction *>();
-    const auto add = std::find_if(actions.cbegin(), actions.cend(), [](const QAction *action) {
-        return action->text() == QStringLiteral("添加谱");
-    });
-    QVERIFY(add != actions.cend() && (*add)->isEnabled());
-
-    const bool previouslyNonNative = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
-    QTimer::singleShot(0, &window, [&] {
-        auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-        auto *chooser = qobject_cast<QFileDialog *>(modal);
-        if (!chooser) {
-            if (modal)
-                modal->reject();
-            QFAIL("File chooser did not open.");
-        }
-        QTimer::singleShot(2000, modal, &QDialog::reject);
-        chooser->selectFile(selected);
-        modal->accept();
-    });
-    (*add)->trigger();
-    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previouslyNonNative);
-    QCOMPARE(canvas->curves().size(), 1);
-    QCOMPARE(canvas->curves().first().style.displayName, QStringLiteral("样品 1.CSV"));
-
-    dropUrls(window, {QUrl::fromLocalFile(dropped)});
-    QCOMPARE(canvas->curves().size(), 2);
-    dropUrls(window, {QUrl::fromLocalFile(directory.filePath("batch"))});
-    QCOMPARE(canvas->curves().size(), 4);
-    for (const auto &curve : canvas->curves())
-        QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
-    CompareProject loaded;
-    QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
+    const auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    pickPath(window, selected);
+    window.findChild<QAction *>("AddFromFiles")->trigger();
+    acceptImport(window, true);
+    QTRY_COMPARE(canvas->curves().size(), 1);
+    dropUrls(window, {QUrl::fromLocalFile(dropped), QUrl::fromLocalFile(noExtension),
+                      QUrl::fromLocalFile(directory.filePath("batch"))});
+    acceptImport(window, true, true);
+    QTRY_COMPARE(canvas->curves().size(), 5);
     QStringList sources;
-    for (const auto &series : loaded.groups.first().series)
-        sources.append(series.sourcePath);
-    QCOMPARE(sources.size(), 4);
-    for (const auto &source : {selected, dropped, noExtension, otherExtension})
+    for (const auto &curve : canvas->curves()) {
+        QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
+        sources.append(curve.style.sourcePath);
+    }
+    for (const auto &source : {selected, dropped, noExtension, canonical, nested})
         QVERIFY(sources.contains(QFileInfo(source).canonicalFilePath()));
+}
+
+void CompareTests::projectWorkflow() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    ProjectWindow window;
+    window.show();
+    QTest::mouseClick(window.findChild<QPushButton *>("NewProject"), Qt::LeftButton);
+    QVERIFY(!QApplication::activeModalWidget());
+    const auto tsv = QByteArray("Energy(eV)\tIntensity\n240\t1\n270\t2\n280\t3\n300\t6\n350\t4\n");
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *label = window.findChild<QLabel *>("WindowLabel");
+    auto *groupList = window.findChild<QListWidget *>("GroupList");
+    for (int group = 0; group < 2; ++group) {
+        if (group > 0)
+            QTest::mouseClick(window.findChild<QToolButton *>("AddGroupButton"), Qt::LeftButton);
+        QList<QUrl> paths;
+        for (int i = 0; i < 3; ++i)
+            paths.append(QUrl::fromLocalFile(writeFile(directory, tsv, QStringLiteral("%1_%2").arg(group).arg(i))));
+        dropUrls(window, paths);
+        acceptImport(window, true, true);
+        QTRY_COMPARE(canvas->curves().size(), 3);
+        QVERIFY(canvas->curves().front().normalized.area > 0);
+        auto *band = canvas->findChild<QWidget *>("NormalizationBand");
+        // Narrow the window by dragging its right endpoint into the measured span.
+        const auto point = band->geometry().topRight() - QPoint(2, -5);
+        const auto end = point - QPoint(20 + group * 10, 0);
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, point);
+        QMouseEvent move(QEvent::MouseMove, QPointF(end), QPointF(canvas->mapToGlobal(end)),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &move);
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, end);
+        QVERIFY(canvas->curves().front().effective.window.high < 350);
+    }
+    groupList->setCurrentRow(0);
+    QVERIFY(!QApplication::activeModalWidget());
+    QTest::keyClick(label, Qt::Key_Z, Qt::ControlModifier);
+    const auto destination = directory.filePath("Saved.compare.json");
+    pickPath(window, destination);
+    window.findChild<QAction *>("ProjectSaveAs")->trigger();
+    QVERIFY(QFileInfo(destination).isFile());
+    QVERIFY(window.openProject(destination));
+    QTRY_VERIFY(canvas->curves().front().normalized.area > 0);
+    QCOMPARE(groupList->count(), 2);
+    QCOMPARE(canvas->curves().size(), 3);
+    groupList->setCurrentRow(1);
+    QCOMPARE(canvas->curves().size(), 3);
+    QCOMPARE(canvas->curves().front().effective.window.high, 350.);
+    QVERIFY(!QApplication::activeModalWidget());
 }
 
 void CompareTests::exports() {
@@ -487,6 +1035,9 @@ void CompareTests::exports() {
     QVERIFY(!exportGroup(tsv, ExportFormat::Png, 10, group, canvas, error));
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), bytes);
+    const auto overview = directory.filePath("overview.svg");
+    QVERIFY2(exportOverview(overview, ExportFormat::Svg, {group, group, group}, sources, error), qPrintable(error));
+    QVERIFY(QSvgRenderer(overview).isValid());
 }
 
 void CompareTests::realCarbon() {
@@ -505,8 +1056,8 @@ void CompareTests::realCarbon() {
     QVERIFY(QDir().mkpath(qa));
     auto project = CompareProject::create("Carbon K");
     auto &group = project.groups.first();
-    group.name = "C K edge";
-    group.autoWindow = false;
+    group.name = "C_K";
+    group.autoWindow = true;
     QString error;
     const auto projectPath = QDir(qa).filePath("Carbon-K.compare.json");
     QVERIFY2(project.save(projectPath, error), qPrintable(error));
@@ -518,16 +1069,17 @@ void CompareTests::realCarbon() {
     window.show();
     dropUrls(window, {QUrl::fromLocalFile(results.absoluteFilePath(diamond.first() + "/spectrum_data.txt")),
                       QUrl::fromLocalFile(results.absoluteFilePath(graphite.first() + "/spectrum_data.txt"))});
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
-    const auto *canvas = static_cast<RootCanvas *>(window.findChild<QWidget *>("compareCanvas"));
+    acceptImport(window);
+    const auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
     QVERIFY(canvas);
-    QCOMPARE(canvas->curves().size(), 2);
+    QTRY_COMPARE(canvas->curves().size(), 2);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isWindowModified(), 2000);
     for (const auto &curve : canvas->curves()) {
         QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
         QCOMPARE(curve.normalized.coverage, 1.0);
         QCOMPARE(curve.plotted.size(), curve.energy.size());
         QVERIFY(curve.normalized.area > 0);
-        const auto unitArea = normalize(curve.energy, curve.normalized.values, group.window, {}).area;
+        const auto unitArea = normalize(curve.energy, curve.normalized.values, curve.effective.window, {}).area;
         QVERIFY(std::abs(unitArea - 1) < 1e-12);
     }
 
@@ -538,85 +1090,106 @@ void CompareTests::realCarbon() {
             QVERIFY2(exportGroup(QDir(qa).filePath(file), format, 177.8, group, *canvas, error), qPrintable(error));
     }
 }
+
+void CompareTests::realImportResults() {
+    const auto input = qEnvironmentVariable("XRI_COMPARE_REAL_ROOT");
+    if (input.isEmpty() || !QFileInfo(input).isDir())
+        QSKIP("Local spectroscopy results are unavailable.");
+    const QDir directory(input);
+    const auto names = directory.entryList({"black_Ni_L23_near_edge_*.txt"}, QDir::Files, QDir::Name);
+    if (names.size() < 2)
+        QSKIP("The two real near-edge duplicates are unavailable.");
+    const auto rows = inspectImports({input});
+    QVector<ImportRow> black;
+    int stacks = 0, attachments = 0, unknown = 0;
+    for (const auto &row : rows) {
+        if (row.product == Product::Stack && row.error.isEmpty())
+            ++stacks;
+        if (row.product == Product::Attachment)
+            ++attachments;
+        if (row.product == Product::Unknown)
+            ++unknown;
+        const auto name = QFileInfo(row.source.path).fileName();
+        if (name == names[0] || name == names[1])
+            black.append(row);
+    }
+    QVERIFY(stacks >= 3);
+    QVERIFY(attachments > 0);
+    QVERIFY(unknown > 0);
+    QCOMPARE(black.size(), 4);
+    for (const auto &row : black) {
+        QVERIFY2(row.error.isEmpty(), qPrintable(row.error));
+        QCOMPARE(row.product, Product::NearEdge);
+        QCOMPARE(row.source.level, MetadataLevel::Inferred);
+        QCOMPARE(row.edgeHint, QStringLiteral("Si_L23"));
+        QVERIFY(row.source.edge.isEmpty());
+        QCOMPARE(row.spectrum.energy.size(), 339);
+    }
+    QCOMPARE(fingerprint(black[0].spectrum, black[0].column), fingerprint(black[2].spectrum, black[2].column));
+    QCOMPARE(fingerprint(black[1].spectrum, black[1].column), fingerprint(black[3].spectrum, black[3].column));
+
+    QTemporaryDir settings;
+    useSettings(settings);
+    ProjectWindow window;
+    QVERIFY(window.openProject(makeProject(settings, 1, 0)));
+    window.show();
+    dropUrls(window, {QUrl::fromLocalFile(input)});
+    QTRY_VERIFY(window.findChild<QTableWidget *>("ImportTable") && window.findChild<QTableWidget *>("ImportTable")->isVisible());
+    auto *table = window.findChild<QTableWidget *>("ImportTable");
+    QCOMPARE(table->rowCount(), rows.size());
+    int checkedBlack = 0;
+    for (int row = 0; row < table->rowCount(); ++row)
+        if (table->item(row, 0)->toolTip().contains("black_Ni_L23_near_edge_") &&
+            table->item(row, 0)->checkState() == Qt::Checked)
+            ++checkedBlack;
+    QCOMPARE(checkedBlack, 2);
+    const auto acceptance = qEnvironmentVariable("XRI_COMPARE_ACCEPTANCE_DIRECTORY");
+    if (!acceptance.isEmpty()) {
+        QVERIFY(QDir().mkpath(acceptance));
+        QVERIFY(window.grab().save(QDir(acceptance).filePath("import-review.png")));
+    }
+}
+
 void CompareTests::languageSwitch() {
     QTemporaryDir directory;
-    QVERIFY(directory.isValid());
-    QSettings::setDefaultFormat(QSettings::IniFormat);
-    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
-    const auto path = directory.filePath("Language test.compare.json");
-    QString error;
-    QVERIFY2(CompareProject::create("Language test").save(path, error), qPrintable(error));
-
-    const auto previousDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
-    const auto restoreDialogs = qScopeGuard([previousDialogs] {
-        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previousDialogs);
-    });
-    QTranslator chineseTranslation;
-    UiLanguage::configure(*qApp, "zh_CN", chineseTranslation, ":/i18n/xri_compare_en.qm");
-    QVERIFY(!chineseTranslation.isEmpty());
-    QStringList arguments;
+    useSettings(directory);
+    const auto path = makeProject(directory, 1, 0);
+    QStringList args;
+    QString chineseLabel;
     {
-        ProjectWindow chinese(nullptr, [&](const QStringList &args) {
-            arguments = args;
-            return true;
-        });
-        QVERIFY(chinese.openProject(path));
-        chinese.show();
-        auto *menu = chinese.findChild<QMenu *>("LanguageMenu");
-        auto *english = chinese.findChild<QAction *>("Language_en");
-        auto *mandarin = chinese.findChild<QAction *>("Language_zh_CN");
-        QVERIFY(menu && english && mandarin);
-        QCOMPARE(menu->title(), QStringLiteral("语言(&L)"));
-        QVERIFY(mandarin->isChecked());
-
-        auto *automatic = chinese.findChild<QCheckBox *>("compareAutoWindow");
-        QVERIFY(automatic);
-        automatic->setChecked(false);
-        QVERIFY(chinese.isWindowModified());
-        bool prompted = false;
-        QTimer::singleShot(0, &chinese, [&] {
-            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
-                prompted = true;
-                dialog->reject();
-            }
-        });
+        QTranslator translator;
+        UiLanguage::configure(*qApp, "zh_CN", translator);
+        const auto remove = qScopeGuard([&] { qApp->removeTranslator(&translator); });
+        QVERIFY(!translator.isEmpty());
+        ProjectWindow window(nullptr, [&](const QStringList &arguments) { args = arguments; return true; });
+        QVERIFY(window.openProject(path));
+        window.show();
+        auto *add = window.findChild<QToolButton *>("AddSpectra");
+        auto *english = window.findChild<QAction *>("Language_en");
+        auto *chinese = window.findChild<QAction *>("Language_zh_CN");
+        QVERIFY(add && english && chinese && chinese->isChecked());
+        chineseLabel = add->text();
+        QVERIFY(!chineseLabel.isEmpty());
         english->trigger();
-        QVERIFY(prompted);
-        QVERIFY(arguments.isEmpty());
-        QVERIFY(chinese.isVisible() && mandarin->isChecked());
-        QTRY_VERIFY_WITH_TIMEOUT(!chinese.isWindowModified(), 2000);
-
-        english->trigger();
-        QCOMPARE(arguments, (QStringList{"--language", "en", "--project", path}));
-        QVERIFY(!chinese.isVisible());
+        QCOMPARE(args, (QStringList{"--language", "en", "--project", path}));
+        QVERIFY(!window.isVisible());
     }
-    QCoreApplication::removeTranslator(&chineseTranslation);
-
-    QTranslator englishTranslation;
-    UiLanguage::configure(*qApp, "en", englishTranslation, ":/i18n/xri_compare_en.qm");
-    const auto removeEnglish = qScopeGuard([&englishTranslation] { QCoreApplication::removeTranslator(&englishTranslation); });
-    QVERIFY(!englishTranslation.isEmpty());
-    ProjectWindow english(nullptr, [&](const QStringList &args) {
-        arguments = args;
-        return true;
-    }, "en");
-    QVERIFY(english.openProject(path));
-    english.show();
-    auto *menu = english.findChild<QMenu *>("LanguageMenu");
-    auto *englishOption = english.findChild<QAction *>("Language_en");
-    auto *chineseOption = english.findChild<QAction *>("Language_zh_CN");
-    auto *automatic = english.findChild<QCheckBox *>("compareAutoWindow");
-    auto *normalization = english.findChild<QComboBox *>("compareNormalization");
-    QVERIFY(menu && englishOption && chineseOption && automatic && normalization);
-    QCOMPARE(menu->title(), QStringLiteral("&Language"));
-    QCOMPARE(automatic->text(), QStringLiteral("Auto"));
-    QCOMPARE(normalization->currentText(), QStringLiteral("Area"));
-    QVERIFY(englishOption->isChecked());
-    QVERIFY(!automatic->isChecked());
-    const auto invalid = SpectrumFile::read(writeFile(directory, "X\tIntensity\n1\t2\n"));
-    QVERIFY(invalid.error.startsWith("Missing the Energy Transfer"));
-    chineseOption->trigger();
-    QCOMPARE(arguments, (QStringList{"--language", "zh_CN", "--project", path}));
+    {
+        QTranslator translator;
+        UiLanguage::configure(*qApp, "en", translator);
+        const auto remove = qScopeGuard([&] { qApp->removeTranslator(&translator); });
+        QVERIFY(!translator.isEmpty());
+        ProjectWindow window(nullptr, [&](const QStringList &arguments) { args = arguments; return true; }, "en");
+        QVERIFY(window.openProject(path));
+        window.show();
+        auto *add = window.findChild<QToolButton *>("AddSpectra");
+        auto *english = window.findChild<QAction *>("Language_en");
+        auto *chinese = window.findChild<QAction *>("Language_zh_CN");
+        QVERIFY(add && english && chinese && english->isChecked());
+        QVERIFY(add->text() != chineseLabel);
+        chinese->trigger();
+        QCOMPARE(args, (QStringList{"--language", "zh_CN", "--project", path}));
+    }
 }
 
 QTEST_MAIN(CompareTests)

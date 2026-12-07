@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Normalization.h"
+#include "SpectrumImport.h"
 
 #include <optional>
 
@@ -24,5 +25,8 @@ struct SpectrumSeries {
     std::optional<SeriesNormalization> normalizationOverride;
     bool available = false;
     QString originalPath;
+    std::optional<SourceSnapshot> source;
+
+    QString dataKey() const { return source ? QStringLiteral("sha256:") + QString::fromLatin1(source->sha256) : sourcePath; }
 };
 } // namespace compare
