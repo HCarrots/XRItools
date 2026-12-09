@@ -66,6 +66,7 @@
 #include <QTreeWidget>
 #include <QWheelEvent>
 #include <QtTest>
+#include <algorithm>
 #include <cmath>
 #include <type_traits>
 
@@ -113,6 +114,64 @@ class GuiTests : public QObject {
     }
 
   private slots:
+    void spectroscopyPlotZoomAndSave() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        SpectrumPlot spectrum(nullptr, SpectrumPlot::Style::Spectroscopy);
+        spectrum.setCurves({{"Signal", {0., 1., 2., 3., 4.}, {4., 2., 3., 1., 5.}}}, "Spectrum");
+        ScientificPlot detector;
+        DataSlice data;
+        data.path = "/detector";
+        data.width = 64;
+        data.height = 32;
+        data.xAxis = 1;
+        data.yAxis = 0;
+        data.minimum = 0.;
+        data.maximum = 94.;
+        data.finiteCount = data.width * data.height;
+        for (int y = 0; y < data.height; ++y)
+            for (int x = 0; x < data.width; ++x)
+                data.values.append(x + y);
+        detector.setData(data);
+        for (auto *plot : {static_cast<QWidget *>(&spectrum), static_cast<QWidget *>(&detector)}) {
+            plot->resize(640, 480);
+            plot->show();
+            QCoreApplication::processEvents();
+            const auto original = plot->grab().toImage();
+            QTest::mousePress(plot, Qt::LeftButton, Qt::NoModifier, QPoint(390, 302));
+            QTest::mouseMove(plot, QPoint(155, 175));
+            QTest::mouseRelease(plot, Qt::LeftButton, Qt::NoModifier, QPoint(155, 175));
+            QVERIFY(plot->grab().toImage() != original);
+            const auto filename = temp.filePath(plot == &spectrum ? "spectrum.png" : "detector.png");
+            bool invoked = false;
+            QTimer::singleShot(0, plot, [&] {
+                if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+                    if (auto *action = menu->findChild<QAction *>("SavePlotImage"); action && action->isEnabled()) {
+                        invoked = true;
+                        chooseWorkflowFile(action, filename);
+                    }
+                    menu->close();
+                }
+            });
+            const QPoint point(240, 230);
+            QContextMenuEvent menu(QContextMenuEvent::Mouse, point, plot->mapToGlobal(point));
+            QApplication::sendEvent(plot, &menu);
+            QVERIFY(invoked);
+            const QImage saved(filename);
+            QVERIFY(!saved.isNull());
+            QCOMPARE(saved.size(), plot->grab().size());
+            QTest::mouseDClick(plot, Qt::LeftButton, Qt::NoModifier, QPoint(200, 210));
+            QCOMPARE(plot->grab().toImage(), original);
+            plot->hide();
+        }
+        detector.setRoiSelectionEnabled(true);
+        detector.show();
+        QSignalSpy rectangles(&detector, &ScientificPlot::rectangleSelected);
+        QTest::mousePress(&detector, Qt::LeftButton, Qt::NoModifier, QPoint(155, 175));
+        QTest::mouseRelease(&detector, Qt::LeftButton, Qt::NoModifier, QPoint(390, 302));
+        QCOMPARE(rectangles.size(), 1);
+    }
+
     void interfaceTheme() {
         const auto familiesFor = [](const QString &text) {
             QTextLayout layout(text, qApp->font());
@@ -938,6 +997,23 @@ class GuiTests : public QObject {
         QCOMPARE(spectraRuns.size(), 1);
         QVERIFY(spectraRuns.first().startsWith(QStringLiteral("中文样品_A_O_K_raw_")));
         QVERIFY(QFileInfo(spectra.filePath(spectraRuns.first() + "/spectrum_data.txt")).isFile());
+        spectrum->findChild<QLineEdit *>("SpectroscopySampleName")->clear();
+        spectrum->findChild<QPushButton *>("SaveSpectrum")->click();
+        const auto hasRun = [&](const QString &prefix) {
+            const auto names = spectra.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+            return std::any_of(names.cbegin(), names.cend(), [&](const auto &name) { return name.startsWith(prefix); });
+        };
+        QVERIFY(hasRun(QStringLiteral("弹性扫描_O_K_raw_")));
+        spectrum->findChild<QLineEdit *>("ElasticFile")->setText(source);
+        QVERIFY(spectrum->loadRois(savedRoi));
+        for (int step : {-1, 0, 1, 2}) {
+            spectrum->runStep(step);
+            QTRY_VERIFY_WITH_TIMEOUT(!spectrum->isBusy(), 10000);
+        }
+        QVERIFY2(spectrum->hasResult(), qPrintable(spectrum->statusText()));
+        spectrum->findChild<QPushButton *>("SaveSpectrum")->click();
+        QVERIFY(hasRun(QStringLiteral("1_O_K_raw_")));
+        QCOMPARE(spectra.entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 3);
 
         window.openImaging(0);
         auto *saveImaging = imaging->findChild<QPushButton *>("SaveImagingConfig");
@@ -3350,11 +3426,28 @@ class GuiTests : public QObject {
         QVERIFY(rawChoice && rawPrevious && rawNext);
         QVERIFY(!rawPrevious->isEnabled() && rawNext->isEnabled());
         QCOMPARE(curve->curves().size(), dialog->result().modules.size() + 1);
+        QCOMPARE(curve->curves().constFirst().y, dialog->result().total);
+        const auto verifyModules = [&](int firstModule) {
+            int index = firstModule;
+            for (auto module = dialog->result().modules.cbegin(); module != dialog->result().modules.cend(); ++module) {
+                const auto &series = curve->curves().at(index++);
+                if (module.key() == "VB" || module.key() == "VD") {
+                    QCOMPARE(series.name, module.key());
+                    QCOMPARE(series.draw, SpectrumCurve::Draw::Samples);
+                    QCOMPARE(series.y, module.value());
+                } else {
+                    QVERIFY(std::all_of(module.value().cbegin(), module.value().cend(), [](double y) { return y == 0.; }));
+                    QCOMPARE(series.name, SpectroscopyDialog::tr("%1（失效）").arg(module.key()));
+                    QCOMPARE(series.draw, SpectrumCurve::Draw::LegendOnly);
+                    QVERIFY(series.y.isEmpty());
+                }
+            }
+        };
+        verifyModules(1);
         rawNext->click();
         QCOMPARE(rawChoice->currentText(), QStringLiteral("各模组谱"));
         QCOMPARE(curve->curves().size(), dialog->result().modules.size());
-        for (const auto &module : curve->curves())
-            QCOMPARE(module.y, dialog->result().modules.value(module.name));
+        verifyModules(0);
         rawNext->click();
         QCOMPARE(rawChoice->currentText(), QStringLiteral("全部单晶体谱"));
         QCOMPARE(curve->curves().size(), 3);
@@ -3363,6 +3456,25 @@ class GuiTests : public QObject {
         rawChoice->setCurrentIndex(rawChoice->findData("VB"));
         QCOMPARE(curve->curves().size(), 1);
         QCOMPARE(curve->curves().first().y, dialog->result().modules.value("VB"));
+        const int vbCrystals = rawChoice->findData("crystals:VB");
+        const int vdCrystals = rawChoice->findData("crystals:VD");
+        const int vuCrystals = rawChoice->findData("crystals:VU");
+        QVERIFY(vbCrystals >= 0 && vdCrystals >= 0 && vuCrystals >= 0);
+        rawChoice->setCurrentIndex(vbCrystals);
+        QCOMPARE(curve->curves().size(), 2);
+        for (int r = 0; r < 2; ++r) {
+            QVERIFY(curve->curves()[r].name.startsWith("VB-"));
+            QCOMPARE(curve->curves()[r].x, dialog->result().energyTransferEv);
+            QCOMPARE(curve->curves()[r].y, dialog->result().crystals[r]);
+        }
+        rawChoice->setCurrentIndex(vdCrystals);
+        QCOMPARE(curve->curves().size(), 1);
+        QVERIFY(curve->curves().constFirst().name.startsWith("VD-"));
+        QCOMPARE(curve->curves().constFirst().y, dialog->result().crystals[60]);
+        rawChoice->setCurrentIndex(vuCrystals);
+        QCOMPARE(curve->curves().size(), 1);
+        QCOMPARE(curve->curves().constFirst().draw, SpectrumCurve::Draw::LegendOnly);
+        QVERIFY(!curve->grab().isNull());
         rawChoice->setCurrentIndex(rawChoice->count() - 1);
         QVERIFY(rawPrevious->isEnabled() && !rawNext->isEnabled());
         QCOMPARE(curve->curves().first().name, QStringLiteral("扫描叠加"));
@@ -3400,7 +3512,8 @@ class GuiTests : public QObject {
         auto peakHi = dialog->findChild<QDoubleSpinBox *>("ComptonPeakMaximum");
         auto splice = dialog->findChild<QPushButton *>("SpliceComptonPeak");
         auto fullScan = dialog->findChild<QPushButton *>("ApplyComptonFullScan");
-        auto fitBackground = dialog->findChild<QPushButton *>("RunMomentumBackground");
+        auto fitBackground = dialog->findChild<QPushButton *>("SubtractCurrentBackground");
+        auto fitStatus = dialog->findChild<QPushButton *>("OpenBackgroundFitStatus");
         auto backgroundInput = dialog->findChild<QLabel *>("BackgroundInputInfo");
         auto backgroundPlot = dialog->findChild<SpectrumPlot *>("MomentumBackgroundDiagnostics");
         auto backgroundSidebar = dialog->findChild<QWidget *>("BackgroundParameters");
@@ -3410,10 +3523,6 @@ class GuiTests : public QObject {
         auto diagnostic = dialog->findChild<QComboBox *>("BackgroundDiagnosticCrystal");
         auto previousPreview = dialog->findChild<QToolButton *>("PreviousBackgroundPreview");
         auto nextPreview = dialog->findChild<QToolButton *>("NextBackgroundPreview");
-        auto batchList = dialog->findChild<QListWidget *>("BackgroundBatchTargets");
-        auto batchModule = dialog->findChild<QPushButton *>("SelectBackgroundBatchModules");
-        auto batchAll = dialog->findChild<QPushButton *>("SelectAllBackgroundTargets");
-        auto batchInvert = dialog->findChild<QPushButton *>("InvertBackgroundTargets");
         auto fitPolynomial = dialog->findChild<QPushButton *>("FitBackground_polynomial");
         auto fitCompton = dialog->findChild<QPushButton *>("FitBackground_compton_peak");
         auto enableCompton = dialog->findChild<QCheckBox *>("EnableBackground_compton_peak");
@@ -3436,7 +3545,9 @@ class GuiTests : public QObject {
                 backgroundInput && backgroundPlot && scope && diagnostic && fitPolynomial && fitCompton &&
                 enableCompton && enableAsym && enableHf && enablePolynomial && measureCompton && protectedWindows &&
                 backgroundResults && comptonWindows);
-        QVERIFY(previousPreview && nextPreview && batchList && batchModule && batchAll && batchInvert);
+        QVERIFY(previousPreview && nextPreview && fitStatus);
+        QVERIFY(!dialog->findChild<QPushButton *>("RunMomentumBackground"));
+        QVERIFY(!dialog->findChild<QListWidget *>("BackgroundBatchTargets"));
         QVERIFY(nearChoice && nearPrevious && nearNext && fullScan);
         QVERIFY(polynomialOrder && smoothSpectrum && smoothingWindow && smoothingOrder);
         QVERIFY(backgroundSidebar && toggleBackground);
@@ -3444,9 +3555,17 @@ class GuiTests : public QObject {
         QVERIFY(!fitBackground->isVisible());
         QVERIFY(!dialog->findChild<QPushButton *>("FitComptonPeak"));
         QVERIFY(!dialog->findChild<QComboBox *>("BackgroundSpectrumSource"));
-        auto finishBackgroundManually = [&] {
+        auto finishBackgroundManually = [&](bool preserveAllRaw = false) {
             QVERIFY(!next->isEnabled() && !tabs->isTabEnabled(7) && fitBackground->isEnabled());
-            fitBackground->click();
+            if (preserveAllRaw) {
+                for (int index = 0; index < diagnostic->count(); ++index) {
+                    diagnostic->setCurrentIndex(index);
+                    QVERIFY(fitBackground->isEnabled());
+                    fitBackground->click();
+                }
+            } else {
+                fitBackground->click();
+            }
             QTRY_VERIFY_WITH_TIMEOUT(!dialog->isBusy(), 10000);
             QCOMPARE(tabs->currentIndex(), 6);
             QVERIFY(next->isEnabled() && tabs->isTabEnabled(7));
@@ -3459,6 +3578,16 @@ class GuiTests : public QObject {
         QVERIFY(backgroundInput->text().contains(QStringLiteral("第 5 步原始谱")));
         QVERIFY(backgroundSidebar->isVisible() && fitBackground->isVisible());
         QTRY_VERIFY(fitBackground->geometry().right() < next->geometry().left());
+        auto windowError = dialog->findChild<QLabel *>("BackgroundWindowError_polynomial");
+        auto polynomialWindows = dialog->findChild<QLineEdit *>("BackgroundWindows_polynomial");
+        QVERIFY(windowError && polynomialWindows && windowError->isVisible() && !fitPolynomial->isEnabled());
+        polynomialWindows->setText("invalid");
+        QVERIFY(windowError->isVisible() && !fitPolynomial->isEnabled());
+        polynomialWindows->setText("0:10");
+        protectedWindows->setText("0:10");
+        QVERIFY(windowError->isVisible() && !fitPolynomial->isEnabled());
+        protectedWindows->clear();
+        QVERIFY(windowError->isHidden() && fitPolynomial->isEnabled());
         QCOMPARE(fitBackground->geometry().center().y(), next->geometry().center().y());
         const int expandedPlotWidth = backgroundPlot->width();
         toggleBackground->click();
@@ -3468,7 +3597,7 @@ class GuiTests : public QObject {
         QTRY_VERIFY(backgroundSidebar->isVisible() && fitBackground->isVisible());
         QVERIFY(!enableHf->isEnabled() && !enableAsym->isEnabled() && !enableCompton->isEnabled());
         enablePolynomial->setChecked(false);
-        finishBackgroundManually();
+        finishBackgroundManually(true);
         QCOMPARE(tabs->currentIndex(), 7);
         QVERIFY(!fitBackground->isVisible());
         QCOMPARE(nearChoice->currentText(), QStringLiteral("总谱与各模组"));
@@ -3512,7 +3641,7 @@ class GuiTests : public QObject {
 
         dialog->selectStep(6);
         scope->setCurrentIndex(1);
-        finishBackgroundManually();
+        finishBackgroundManually(true);
         QCOMPARE(tabs->currentIndex(), 7);
         QCOMPARE(nearChoice->currentText(), QStringLiteral("总谱与各模组"));
         QCOMPARE(corrected->curves().size(), 3);
@@ -3592,53 +3721,69 @@ class GuiTests : public QObject {
         diagnostic->setCurrentIndex(diagnostic->count() - 1);
         QVERIFY(previousPreview->isEnabled() && !nextPreview->isEnabled());
         diagnostic->setCurrentIndex(0);
-        QVERIFY(batchModule->isEnabled() && batchAll->isEnabled() && batchInvert->isEnabled());
-        batchInvert->click();
-        for (int i = 0; i < batchList->count(); ++i)
-            QCOMPARE(batchList->item(i)->checkState(), Qt::Unchecked);
-        batchAll->click();
-        for (int i = 0; i < batchList->count(); ++i)
-            QCOMPARE(batchList->item(i)->checkState(), Qt::Checked);
-        bool pickedVb = false;
-        QTimer::singleShot(0, dialog, [&] {
-            if (auto *picker = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
-                for (auto *module : picker->findChildren<QCheckBox *>())
-                    if (module->property("module").toString() == "VB") {
-                        module->setChecked(true);
-                        pickedVb = true;
-                    }
-                picker->done(pickedVb ? QDialog::Accepted : QDialog::Rejected);
+        fitPolynomial->click();
+        QTRY_VERIFY_WITH_TIMEOUT(fitBackground->isEnabled(), 10000);
+        QCOMPARE(backgroundPlot->curves().size(), 2);
+        const auto sourceBackground = backgroundPlot->curves().last().y;
+        fitStatus->click();
+        auto statusDialog = dialog->findChild<QDialog *>("BackgroundFitStatus");
+        auto statusTable = dialog->findChild<QTableWidget *>("BackgroundFitStatusTable");
+        auto fitDetails = dialog->findChild<QPlainTextEdit *>("BackgroundFitDetails");
+        auto destination = dialog->findChild<QListWidget *>("BackgroundTransferTarget");
+        auto applyBackground = dialog->findChild<QPushButton *>("ApplySavedBackground");
+        QVERIFY(statusDialog && statusDialog->isVisible() && !statusDialog->isModal());
+        QVERIFY(statusTable && fitDetails && destination && applyBackground);
+        QCOMPARE(statusTable->rowCount(), 6);
+        QVERIFY(fitDetails->toPlainText().contains("B(E)"));
+        statusDialog->close();
+        polynomialWindows->setText("460:510");
+        fitStatus->click();
+        QVERIFY(fitDetails->toPlainText().contains("B(E)"));
+        const auto findTarget = [&](int scope, const QString &label) -> QListWidgetItem * {
+            for (int i = 0; i < destination->count(); ++i) {
+                auto *item = destination->item(i);
+                if (item->data(Qt::UserRole).toList() == QVariantList{scope, label})
+                    return item;
             }
-        });
-        batchModule->click();
-        QVERIFY(pickedVb);
-        nextPreview->click();
-        for (int i = 0; i < batchList->count(); ++i) {
-            auto *target = batchList->item(i);
-            QCOMPARE(target->checkState(), target->data(Qt::UserRole).toString().startsWith("VB-")
-                                              ? Qt::Checked : Qt::Unchecked);
-        }
-        if (!resultImages.isEmpty()) {
-            for (auto *toggle : tabs->widget(6)->findChildren<QToolButton *>())
-                if (toggle->text() == QStringLiteral("批量目标"))
-                    toggle->click();
-            QVERIFY(batchList->isVisible());
-            QVERIFY(dialog->grab().save(resultImages + "/background-targets.png"));
-        }
-        batchInvert->click();
-        for (int i = 0; i < batchList->count(); ++i) {
-            auto *target = batchList->item(i);
-            QCOMPARE(target->checkState(), target->data(Qt::UserRole).toString().startsWith("VB-")
-                                              ? Qt::Unchecked : Qt::Checked);
-        }
-        dialog->findChild<QLineEdit *>("BackgroundWindows_polynomial")->setText("0:1,9:10");
+            return nullptr;
+        };
+        auto *crystalTarget = findTarget(0, "VB-A2");
+        auto *middle = findTarget(0, "VD-A1");
+        auto *moduleTarget = findTarget(1, "VB");
+        QVERIFY(crystalTarget && middle && moduleTarget);
+        const auto selectTarget = [&](QListWidgetItem *item, Qt::KeyboardModifiers modifiers) {
+            destination->scrollToItem(item);
+            QTest::mouseClick(destination->viewport(), Qt::LeftButton, modifiers,
+                              destination->visualItemRect(item).center());
+        };
+        selectTarget(crystalTarget, Qt::NoModifier);
+        selectTarget(moduleTarget, Qt::ShiftModifier);
+        QCOMPARE(destination->selectedItems().size(), 3);
+        selectTarget(middle, Qt::ControlModifier);
+        QCOMPARE(destination->selectedItems().size(), 2);
+        QVERIFY(applyBackground->isEnabled());
+        applyBackground->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog->isBusy(), 10000);
+        QVERIFY(!findTarget(0, "VB-A2") && !findTarget(1, "VB") && findTarget(0, "VD-A1"));
+        if (!resultImages.isEmpty())
+            QVERIFY(statusDialog->grab().save(resultImages + "/background-status.png"));
+        statusDialog->close();
+        diagnostic->setCurrentIndex(diagnostic->findData("VB-A2"));
+        QCOMPARE(backgroundPlot->curves().size(), 3);
+        QCOMPARE(backgroundPlot->curves()[1].y, sourceBackground);
+        for (qsizetype i = 0; i < sourceBackground.size(); ++i)
+            QCOMPARE(backgroundPlot->curves().last().y[i],
+                     backgroundPlot->curves().first().y[i] - sourceBackground[i]);
+        QVERIFY(next->isEnabled());
+        polynomialWindows->setText("0:1,9:10");
         scope->setCurrentIndex(1);
         QVERIFY(!enableHf->isEnabled() && !enableAsym->isEnabled() && enableCompton->isEnabled());
         diagnostic->setCurrentIndex(diagnostic->findData("VB"));
         QCOMPARE(backgroundPlot->curves().first().y[10], dialog->result().modules.value("VB")[10]);
+        QCOMPARE(backgroundPlot->curves().last().y[10], dialog->result().modules.value("VB")[10] - sourceBackground[10]);
         scope->setCurrentIndex(2);
         QCOMPARE(backgroundPlot->curves().first().y[10], dialog->result().total[10]);
-        QVERIFY(!previousPreview->isEnabled() && !nextPreview->isEnabled() && !batchModule->isEnabled());
+        QVERIFY(!previousPreview->isEnabled() && !nextPreview->isEnabled());
         QVERIFY(!enableHf->isEnabled() && !enableAsym->isEnabled() && enableCompton->isEnabled());
         fitPolynomial->click();
         QTRY_VERIFY_WITH_TIMEOUT(fitBackground->isEnabled(), 10000);
@@ -3658,7 +3803,7 @@ class GuiTests : public QObject {
         polynomialOrder->setValue(1);
         scope->setCurrentIndex(0);
         QVERIFY(enableHf->isEnabled() && enableAsym->isEnabled() && !fitBackground->isEnabled());
-        QVERIFY(corrected->curves().isEmpty());
+        QVERIFY(!corrected->curves().isEmpty());
         dialog->selectStep(5);
         ProcessedSpectrum wide;
         wide.intensityUnit = "Intensity / |I0|";
@@ -3759,8 +3904,16 @@ class GuiTests : public QObject {
             QVERIFY(dialog->grab().save(resultImages + "/staged-background.png"));
         fitBackground->click();
         QTRY_VERIFY_WITH_TIMEOUT(!corrected->curves().isEmpty(), 10000);
-        QCOMPARE(backgroundPlot->curves().size(), 4);
-        QCOMPARE(backgroundPlot->curves().last().name, QStringLiteral("总背景"));
+        QCOMPARE(backgroundPlot->curves().size(), 5);
+        QCOMPARE(backgroundPlot->curves().last().name, QStringLiteral("扣除后"));
+        const auto &fullSubtraction = backgroundPlot->curves().last();
+        const auto &croppedSubtraction = corrected->curves().last();
+        const auto firstDisplayed = fullSubtraction.x.indexOf(croppedSubtraction.x.first());
+        QVERIFY(firstDisplayed >= 0);
+        QCOMPARE(fullSubtraction.y.mid(firstDisplayed, croppedSubtraction.y.size()), croppedSubtraction.y);
+        QVERIFY(backgroundPlot->usesSignedLogY());
+        if (!resultImages.isEmpty())
+            QVERIFY(dialog->grab().save(resultImages + "/background-subtracted.png"));
         dialog->selectStep(7);
         backgroundResults->setCurrentIndex(1);
         QCOMPARE(corrected->curves().size(), 5);

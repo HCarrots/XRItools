@@ -70,7 +70,6 @@ class SpectroscopyDialog : public QDialog {
         QJsonObject parameters;
         QJsonArray corrections;
         QList<QPair<QString, bool>> scans;
-        QJsonValue batchTargets;
         bool originalRoiOnly = false;
     };
     struct EdgeGroup {

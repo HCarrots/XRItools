@@ -6,6 +6,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtWidgets>
 #include <cmath>
+#include <utility>
 
 namespace {
 using WorkspacePaths::Kind;
@@ -15,7 +16,6 @@ const QString inputFilter = QStringLiteral("Spectra (*.h5 *.hdf5 *.nxs *.txt *.t
 constexpr auto defaultPolynomialWindows = "460:510";
 constexpr int defaultSmoothingWindow = 7, defaultSmoothingOrder = 2;
 constexpr auto totalTarget = "total";
-constexpr int batchModuleRole = Qt::UserRole + 1;
 constexpr int resultDisplayRole = Qt::UserRole + 1;
 const std::array<QColor, backgroundComponentCount> backgroundColors{
     QColor("#d55e00"), QColor("#996025"), QColor("#8e5ab5"), QColor("#b83e78")};
@@ -263,6 +263,9 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
         m_windows[i]->setObjectName("BackgroundWindows_" + key);
         m_windows[i]->setPlaceholderText(tr("起点:终点，多段用逗号分隔"));
         fields->addRow(tr("拟合能区 / eV"), m_windows[i]);
+        m_windowErrors[i] = textLabel();
+        m_windowErrors[i]->setObjectName("BackgroundWindowError_" + key);
+        fields->addRow(m_windowErrors[i]);
         if (component == BackgroundComponent::Polynomial) {
             m_windows[i]->setText(defaultPolynomialWindows);
             m_polynomialOrder = integerBox("BackgroundPolynomialOrder", 0, maxBackgroundPolynomialOrder, 1);
@@ -285,29 +288,15 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
             connect(m_polynomialOrder, &QSpinBox::valueChanged, this, changed);
         connect(m_fitTerms[i], &QPushButton::clicked, this, [this, component] { fitOne(component); });
     }
-    m_batchTargets = new QListWidget;
-    m_batchTargets->setObjectName("BackgroundBatchTargets");
-    m_batchTargets->setMaximumHeight(144);
-    auto batchControls = new QWidget;
-    auto batchLayout = new QVBoxLayout(batchControls);
-    batchLayout->setContentsMargins(0, 0, 0, 0);
-    auto batchActions = new QHBoxLayout;
-    m_batchModule = new QPushButton(tr("按模组选…"));
-    m_batchModule->setObjectName("SelectBackgroundBatchModules");
-    m_batchAll = new QPushButton(tr("全选"));
-    m_batchAll->setObjectName("SelectAllBackgroundTargets");
-    m_batchInvert = new QPushButton(tr("反选"));
-    m_batchInvert->setObjectName("InvertBackgroundTargets");
-    for (auto button : {m_batchModule, m_batchAll, m_batchInvert}) {
-        button->setAutoDefault(false);
-        batchActions->addWidget(button);
-    }
-    batchLayout->addLayout(batchActions);
-    batchLayout->addWidget(m_batchTargets);
-    fitLayout->addWidget(WorkflowUi::disclosure(tr("批量目标"), batchControls));
-    m_run = WorkflowUi::button("filter", tr("批量扣除"), UiTheme::Tone::Ready);
-    m_run->setObjectName("RunMomentumBackground");
-    m_run->setAutoDefault(false);
+    m_statusButton = WorkflowUi::button("layers", tr("背景拟合状态"));
+    m_statusButton->setObjectName("OpenBackgroundFitStatus");
+    m_statusButton->setAutoDefault(false);
+    fitLayout->addWidget(m_statusButton);
+    connect(m_statusButton, &QPushButton::clicked, this, &SpectrumProcessingPage::openBackgroundStatus);
+    m_subtract = WorkflowUi::button("filter", tr("扣除"), UiTheme::Tone::Ready);
+    m_subtract->setObjectName("SubtractCurrentBackground");
+    m_subtract->setAutoDefault(false);
+    connect(m_subtract, &QPushButton::clicked, this, &SpectrumProcessingPage::subtractCurrent);
     fitLayout->addStretch();
     auto scroll = new QScrollArea;
     scroll->setWidget(m_fitControls);
@@ -464,23 +453,12 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
         }
     });
     connect(m_scope, &QComboBox::currentIndexChanged, this, [this] {
-        m_configuredBatchTargets.reset();
+        m_scopeIndex = m_scope->currentIndex();
         refreshAnalysisInput();
-        emit analysisParametersEdited();
-    });
-    connect(m_run, &QPushButton::clicked, this, &SpectrumProcessingPage::runBatch);
-    connect(m_batchTargets, &QListWidget::itemChanged, this, [this] {
-        m_configuredBatchTargets = batchTargets();
-        resetBatch();
-        refreshButtons();
-        emit analysisParametersEdited();
-    });
-    connect(m_batchModule, &QPushButton::clicked, this, &SpectrumProcessingPage::chooseBatchModules);
-    connect(m_batchAll, &QPushButton::clicked, this, [this] {
-        updateBatchTargets([](const auto &) { return true; });
-    });
-    connect(m_batchInvert, &QPushButton::clicked, this, [this] {
-        updateBatchTargets([](const auto &item) { return item.checkState() != Qt::Checked; });
+        if (hasAnalysisResults())
+            emit analysisCompleted(background().results.size() == m_targets.size());
+        else
+            emit analysisParametersEdited();
     });
     connect(m_cancelButton, &QPushButton::clicked, this, [this] {
         m_cancel.store(true);
@@ -555,24 +533,36 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
                 result.message = tr("输入谱已改变，请重新拼接。");
             }
         }
-        if (m_cancel.load() || ((result.analysis || result.term) && result.analysisRevision != m_analysisRevision)) {
-            result.analysis.reset();
+        if (m_cancel.load() || ((result.term || result.backgroundTransfer) &&
+                               result.analysisRevision != m_analysisRevision)) {
             result.term.reset();
+            result.transferredFits.clear();
             result.message = m_cancel.load() ? tr("已取消。") : tr("输入谱已更新，请重新拟合。");
             result.error = false;
         }
         if (result.term) {
-            auto &preview = m_previews[result.target];
+            auto &preview = background().previews[result.target];
             result.term->corrected.clear();
             preview.terms.insert(result.component, std::move(*result.term));
             preview.total = sumBackground(m_targets.constFind(result.target).value(), preview.terms);
-        }
-        if (result.analysis) {
-            m_analysis = std::move(*result.analysis);
-            refreshResultChoices();
-        }
-        if (result.term || result.analysis)
+            background().savedFits.insert(result.target, preview);
+            background().previewEdited.insert(result.target);
             refreshAnalysis();
+            refreshBackgroundStatus();
+        }
+        if (result.backgroundTransfer) {
+            for (auto scope = result.transferredFits.begin(); scope != result.transferredFits.end(); ++scope) {
+                auto &state = m_backgrounds.at(scope.key());
+                for (auto fit = scope->begin(); fit != scope->end(); ++fit) {
+                    state.previewEdited.remove(fit.key());
+                    state.results.insert(fit.key(), std::move(fit.value()));
+                }
+            }
+            if (!result.transferredFits.isEmpty())
+                refreshSubtractionResults(result.transferredFits.contains(m_scopeIndex));
+            UiTheme::setStatus(m_transferStatus, result.message,
+                               result.error ? UiTheme::Tone::Error : UiTheme::Tone::Neutral);
+        }
         message(result.message.isEmpty() ? tr("已取消。") : result.message, result.error);
         m_inputControls->setEnabled(true);
         m_fitControls->setEnabled(true);
@@ -584,11 +574,8 @@ SpectrumProcessingPage::SpectrumProcessingPage(QCheckBox &measureCompton, QLineE
             emit comptonInputApplied();
         if (inputReady)
             emit analysisInputReady();
-        if (result.analysis)
-            emit analysisBatchCompleted(!m_analysis.spectra.isEmpty(), !m_analysis.failures.isEmpty());
         if (!result.exportPath.isEmpty())
             emit resultSaved(result.exportFormat, result.exportPath);
-        emit analysisFinished(result.analysis.has_value() && !m_analysis.spectra.isEmpty());
     });
     refreshInput();
     refreshAnalysisInput();
@@ -657,19 +644,8 @@ QMap<QString, QWidget *> SpectrumProcessingPage::configurationFields() const {
     return fields;
 }
 
-QJsonValue SpectrumProcessingPage::batchSelection() const {
-    return m_configuredBatchTargets.has_value() ? QJsonValue(QJsonArray::fromStringList(*m_configuredBatchTargets))
-                                                : QJsonValue(QJsonValue::Null);
-}
-
-void SpectrumProcessingPage::restoreEdgeInputs(const QString &wideFile, const QJsonValue &batchTargets) {
+void SpectrumProcessingPage::restoreWideFile(const QString &wideFile) {
     m_wideFile = wideFile;
-    if (batchTargets.isArray()) {
-        QStringList selected;
-        for (const auto &target : batchTargets.toArray())
-            selected.append(target.toString());
-        m_configuredBatchTargets = selected;
-    }
     refreshInput();
 }
 
@@ -678,7 +654,6 @@ void SpectrumProcessingPage::resetInputs() {
     m_current = {};
     m_wide = {};
     m_wideFile.clear();
-    m_configuredBatchTargets.reset();
     m_acquisition->setCurrentIndex(Continuous);
     m_limitPeak->setChecked(false);
     m_normalizeNear->setChecked(false);
@@ -766,20 +741,11 @@ bool SpectrumProcessingPage::prepareAnalysisInput(bool allowSplice) {
 bool SpectrumProcessingPage::ensureAnalysis() {
     if (m_busy)
         return false;
-    if (!m_analysis.spectra.isEmpty()) {
+    if (!background().results.isEmpty()) {
         refreshResult();
         return true;
     }
-    if (!m_measureCompton->isChecked() && m_analysisInput.crystals.isEmpty() && !prepareAnalysisInput())
-        return false;
-    if (m_run->isEnabled())
-        runBatch();
-    else if (m_targets.isEmpty())
-        message(m_analysisInputInfo->text(), true);
-    else if (!previewComplete())
-        message(tr("请先逐项拟合当前预览谱中已启用的背景。"), true);
-    else
-        message(tr("请勾选至少一条要处理的谱。"), true);
+    message(tr("请先完成当前谱的扣除，或在「背景拟合状态」应用已有背景。"));
     return false;
 }
 
@@ -834,6 +800,8 @@ void SpectrumProcessingPage::refreshPreviewChoices(const QStringList &labels) {
 
 void SpectrumProcessingPage::resetSplice() {
     ++m_stitchRevision;
+    ++m_analysisRevision;
+    m_backgrounds = {};
     m_stitched = {};
     m_analysisInput = {};
     m_status[0]->clear();
@@ -877,11 +845,19 @@ QString SpectrumProcessingPage::componentName(BackgroundComponent component) con
 }
 
 QString SpectrumProcessingPage::targetName(const QString &key) const {
-    if (m_scope->currentIndex() == TotalSpectrum)
+    return targetName(m_scopeIndex, key);
+}
+
+QString SpectrumProcessingPage::targetName(int scope, const QString &key) const {
+    if (scope == TotalSpectrum)
         return tr("总谱");
-    if (m_scope->currentIndex() == ByModule)
+    if (scope == ByModule)
         return tr("%1 模组谱").arg(key);
     return key;
+}
+
+QString SpectrumProcessingPage::scopeName(int scope) const {
+    return m_scope->itemText(scope);
 }
 
 bool SpectrumProcessingPage::componentAvailable(BackgroundComponent component) const {
@@ -905,12 +881,12 @@ bool SpectrumProcessingPage::canFit(BackgroundComponent component) const {
     const int index = int(component);
     if (m_busy || m_fitCrystal->currentIndex() < 0 || !componentEnabled(component))
         return false;
-    const auto preview = m_previews.constFind(m_fitCrystal->currentData().toString());
-    if (preview != m_previews.cend() && preview->terms.contains(component))
+    const auto preview = background().previews.constFind(m_fitCrystal->currentData().toString());
+    if (preview != background().previews.cend() && preview->terms.contains(component))
         return false;
     for (int i = 0; i < index; ++i)
         if (componentEnabled(BackgroundComponent(i)) &&
-            (preview == m_previews.cend() || !preview->terms.contains(BackgroundComponent(i))))
+            (preview == background().previews.cend() || !preview->terms.contains(BackgroundComponent(i))))
             return false;
     return true;
 }
@@ -918,72 +894,61 @@ bool SpectrumProcessingPage::canFit(BackgroundComponent component) const {
 bool SpectrumProcessingPage::previewComplete() const {
     if (m_fitCrystal->currentIndex() < 0)
         return false;
-    const auto preview = m_previews.constFind(m_fitCrystal->currentData().toString());
+    const auto preview = background().previews.constFind(m_fitCrystal->currentData().toString());
     for (int i = 0; i < backgroundComponentCount; ++i)
         if (componentEnabled(BackgroundComponent(i)) &&
-            (preview == m_previews.cend() || !preview->terms.contains(BackgroundComponent(i))))
+            (preview == background().previews.cend() || !preview->terms.contains(BackgroundComponent(i))))
             return false;
     return true;
 }
 
-QStringList SpectrumProcessingPage::batchTargets() const {
-    QStringList selected;
-    for (int i = 0; i < m_batchTargets->count(); ++i)
-        if (const auto item = m_batchTargets->item(i); item->checkState() == Qt::Checked)
-            selected.append(item->data(Qt::UserRole).toString());
-    return selected;
-}
-
-void SpectrumProcessingPage::updateBatchTargets(const std::function<bool(const QListWidgetItem &)> &selected) {
-    bool changed = false;
-    const QSignalBlocker block(m_batchTargets);
-    for (int i = 0; i < m_batchTargets->count(); ++i) {
-        auto item = m_batchTargets->item(i);
-        const auto state = selected(*item) ? Qt::Checked : Qt::Unchecked;
-        if (item->checkState() != state) {
-            item->setCheckState(state);
-            changed = true;
+QString SpectrumProcessingPage::fitWindowError(BackgroundComponent component) const {
+    const auto target = m_targets.constFind(m_fitCrystal->currentData().toString());
+    if (target == m_targets.cend() || !componentEnabled(component))
+        return {};
+    try {
+        StagedBackgroundSettings options;
+        options.windows[int(component)] = parseWindows(m_windows[int(component)]->text(), componentName(component));
+        options.protectedWindows = parseWindows(m_protected->text(), tr("保护能区"));
+        const auto windows = backgroundFitWindows(component, options);
+        const auto &energy = m_analysisInput.energyEv;
+        const auto geometry = m_analysisInput.geometry.value(target.key());
+        std::optional<ComptonProfile::Scattering> scattering;
+        if (component == BackgroundComponent::Asymmetry)
+            scattering.emplace(geometry);
+        const int minimum = component == BackgroundComponent::Polynomial ? m_polynomialOrder->value() + 1
+                            : component == BackgroundComponent::ComptonPeak ? 8 : 2;
+        int points = 0;
+        bool negativePz = false, positivePz = false;
+        double measuredMinimum = NAN, measuredMaximum = NAN;
+        for (qsizetype i = 0; i < energy.size(); ++i) {
+            if (!std::isfinite(target.value()[i]))
+                continue;
+            if (!std::isfinite(measuredMinimum))
+                measuredMinimum = energy[i];
+            measuredMaximum = energy[i];
+            if (!std::any_of(windows.cbegin(), windows.cend(), [&](const auto &window) {
+                    return window.first <= energy[i] && energy[i] <= window.second;
+                }))
+                continue;
+            ++points;
+            if (scattering) {
+                const double pz = scattering->pz(geometry.analyzerKev + energy[i] / 1000.);
+                negativePz |= pz < 0.;
+                positivePz |= pz > 0.;
+            }
+            if (points >= minimum && (!scattering || (negativePz && positivePz)))
+                return {};
         }
+        if (!std::isfinite(measuredMinimum))
+            return tr("当前谱没有有效采样点。");
+        if (scattering && points >= minimum)
+            return tr("非对称修正的拟合能区须覆盖 pz = 0 两侧。");
+        return tr("拟合能区内有 %1 个有效点，至少需要 %2 个。实测范围 %3–%4 eV。")
+            .arg(points).arg(minimum).arg(formatNumber(measuredMinimum), formatNumber(measuredMaximum));
+    } catch (const std::exception &error) {
+        return QString::fromUtf8(error.what());
     }
-    if (changed) {
-        m_configuredBatchTargets = batchTargets();
-        resetBatch();
-        refreshButtons();
-        emit analysisParametersEdited();
-    }
-}
-
-void SpectrumProcessingPage::chooseBatchModules() {
-    QMap<QString, int> modules;
-    for (int i = 0; i < m_batchTargets->count(); ++i) {
-        const auto module = m_batchTargets->item(i)->data(batchModuleRole).toString();
-        if (!module.isEmpty())
-            ++modules[module];
-    }
-    if (modules.isEmpty())
-        return;
-
-    QDialog dialog(m_analysisPage);
-    dialog.setWindowTitle(tr("按模组选择批量目标"));
-    auto layout = new QVBoxLayout(&dialog);
-    QList<QCheckBox *> choices;
-    for (auto it = modules.cbegin(); it != modules.cend(); ++it) {
-        auto check = new QCheckBox(tr("%1 · %2 条谱").arg(it.key()).arg(it.value()));
-        check->setProperty("module", it.key());
-        choices.append(check);
-        layout->addWidget(check);
-    }
-    auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    QSet<QString> selected;
-    for (auto choice : choices)
-        if (choice->isChecked())
-            selected.insert(choice->property("module").toString());
-    updateBatchTargets([&](const auto &item) { return selected.contains(item.data(batchModuleRole).toString()); });
 }
 
 StagedBackgroundSettings SpectrumProcessingPage::settings(int last) const {
@@ -1008,13 +973,13 @@ StagedBackgroundSettings SpectrumProcessingPage::settings(int last) const {
 }
 
 void SpectrumProcessingPage::fitOne(BackgroundComponent component) {
-    if (!canFit(component))
+    if (!canFit(component) || !fitWindowError(component).isEmpty())
         return;
     try {
         const auto parameters = settings(int(component));
         const auto target = m_fitCrystal->currentData().toString();
-        const auto preview = m_previews.constFind(target);
-        const auto residual = preview == m_previews.cend() ? m_targets.value(target) : preview->total.corrected;
+        const auto preview = background().previews.constFind(target);
+        const auto residual = preview == background().previews.cend() ? m_targets.value(target) : preview->total.corrected;
         const auto geometry = m_analysisInput.geometry.value(target);
         const auto name = componentName(component);
         start(tr("正在拟合 %1…").arg(name),
@@ -1033,65 +998,307 @@ void SpectrumProcessingPage::fitOne(BackgroundComponent component) {
     }
 }
 
-void SpectrumProcessingPage::runBatch() {
-    if (!m_run->isEnabled())
+void SpectrumProcessingPage::subtractCurrent() {
+    if (!m_subtract->isEnabled())
         return;
-    try {
-        const auto parameters = settings();
-        const auto selected = batchTargets();
-        const auto scope = m_scope->currentIndex();
-        QJsonObject metadata{{"background_scope", scope},
-                             {"fit_hf_table", QFileInfo(parameters.hfTable).fileName()},
-                             {"fit_hf_composition", parameters.composition},
-                             {"fit_hf_shells", QJsonArray::fromStringList(parameters.hfShells)},
-                             {"asymmetry_rise", parameters.asymmetryRise},
-                             {"asymmetry_decay", parameters.asymmetryDecay}};
-        auto windows = [](const SpectrumWindows &ranges) {
-            QJsonArray out;
-            for (const auto &[lo, hi] : ranges)
-                out.append(QJsonArray{lo, hi});
-            return out;
-        };
-        metadata["protected_energy_windows_ev"] = windows(parameters.protectedWindows);
-        QJsonArray order;
-        for (int i = 0; i < backgroundComponentCount; ++i)
-            if (!parameters.windows[i].isEmpty()) {
-                const auto key = backgroundComponentKey(BackgroundComponent(i));
-                order.append(key);
-                metadata[key + "_fit_windows_ev"] = windows(parameters.windows[i]);
-            }
-        metadata["background_order"] = order;
-        if (!parameters.windows[int(BackgroundComponent::Polynomial)].isEmpty())
-            metadata["background_polynomial_order"] = parameters.polynomialOrder;
-        const bool subtractBackground = !order.isEmpty();
-        start(subtractBackground ? tr("正在批量拟合并扣除背景…") : tr("正在整理原谱…"),
-              [this, parameters, selected, metadata, subtractBackground, rows = m_targets, target = m_analysisInput,
-               revision = m_analysisRevision] {
-                  Work result;
-                  StagedBackgroundResult batch;
-                  batch.parameters = metadata;
-                  for (const auto &label : selected) {
-                      if (m_cancel.load())
-                          break;
-                      try {
-                          batch.spectra.insert(label, fitBackgroundStages(parameters, target.energyEv, rows.value(label),
-                                                                         target.geometry.value(label), m_cancel));
-                      } catch (const std::exception &ex) {
-                          batch.failures.insert(label, QString::fromUtf8(ex.what()));
-                      }
-                  }
-                  result.message = subtractBackground
-                      ? tr("批量扣除完成 · 成功 %1 条 · 失败 %2 条")
-                            .arg(batch.spectra.size()).arg(batch.failures.size())
-                      : tr("已保留 %1 条原谱。").arg(batch.spectra.size());
-                  result.error = !batch.failures.isEmpty();
-                  result.analysis = std::move(batch);
-                  result.analysisRevision = revision;
-                  return result;
-              });
-    } catch (const std::exception &ex) {
-        message(QString::fromUtf8(ex.what()), true);
+    const auto label = m_fitCrystal->currentData().toString();
+    StagedSpectrumFit fit;
+    if (hasEnabledBackground())
+        fit = background().previews.value(label);
+    fit.total = sumBackground(m_targets.constFind(label).value(), fit.terms);
+    const bool raw = fit.terms.isEmpty();
+    storeSubtraction(m_scopeIndex, label, std::move(fit));
+    message(raw ? tr("已保留 %1 的原谱。").arg(targetName(label))
+                : tr("已扣除 %1 的背景。").arg(targetName(label)));
+}
+
+void SpectrumProcessingPage::storeSubtraction(int scope, const QString &label, StagedSpectrumFit fit) {
+    auto &state = m_backgrounds.at(scope);
+    state.results.insert(label, std::move(fit));
+    state.previewEdited.remove(label);
+    refreshSubtractionResults(scope == m_scopeIndex);
+}
+
+void SpectrumProcessingPage::refreshSubtractionResults(bool currentScopeChanged) {
+    refreshResultChoices();
+    refreshAnalysis();
+    refreshButtons();
+    refreshBackgroundStatus();
+    if (currentScopeChanged)
+        emit analysisCompleted(background().results.size() == m_targets.size());
+}
+
+QString SpectrumProcessingPage::describeBackground(BackgroundComponent component, const CrystalBackground &fit) const {
+    const auto &p = fit.parameters;
+    auto value = [&](const char *key) { return formatNumber(p.value(QLatin1String(key)).toDouble(NAN)); };
+    QString formula, parameters;
+    switch (component) {
+    case BackgroundComponent::Polynomial: {
+        formula = QStringLiteral("B(E) = Σ cₖ [(E − E₀)/s]ᵏ");
+        QStringList coefficients;
+        for (const auto &entry : p.value("coefficients_ascending").toArray())
+            coefficients.append(formatNumber(entry.toDouble(NAN)));
+        parameters = tr("阶数 %1 · E₀ %2 eV · s %3 eV\ncₖ（从常数项起）= %4")
+                         .arg(p.value("order").toInt()).arg(value("energy_center_ev"), value("energy_scale_ev"),
+                                                           coefficients.join(", "));
+        break;
     }
+    case BackgroundComponent::ComptonPeak:
+        formula = QStringLiteral("B(E) = H [1 + (2^(1/m) − 1) (2(E − E₀)/w)²]^(−m)");
+        parameters = tr("H %1 · E₀ %2 eV · w (FWHM) %3 eV · m %4")
+                         .arg(formatNumber(fit.peakHeight), formatNumber(fit.centerEv), formatNumber(fit.fwhmEv),
+                              formatNumber(fit.exponent));
+        break;
+    case BackgroundComponent::HfCore:
+        formula = QStringLiteral("B(E) = a · S_core(E) / C(E)");
+        parameters = tr("a %1 · 壳层 %2\nHF 表 %3 · 组分 %4")
+                         .arg(value("scale"), p.value("resolved_shells").toObject().keys().join(", "),
+                              p.value("hf_table").toString(), p.value("composition").toString());
+        break;
+    case BackgroundComponent::Asymmetry:
+        formula = QStringLiteral("B(E) = a · tanh(pz/r) · exp[−(pz/d)^4] / [q(E) C(E)]");
+        parameters = tr("a %1 · r %2 a.u. · d %3 a.u.").arg(value("scale"), value("rise_au"), value("decay_au"));
+        break;
+    case BackgroundComponent::Count:
+        return {};
+    }
+    if (component == BackgroundComponent::HfCore || component == BackgroundComponent::Asymmetry)
+        parameters += '\n' + tr("分析器能量 %1 keV · 散射角 %2° · C(E) 为截面修正因子")
+                                    .arg(value("analyzer_kev"), value("scattering_angle_deg"));
+    QStringList ranges;
+    for (const auto &[lo, hi] : fit.settings.windows)
+        ranges.append(QStringLiteral("%1–%2").arg(formatNumber(lo), formatNumber(hi)));
+    parameters += '\n' + tr("有效拟合能区 %1 eV · R² %2").arg(ranges.join(", "), formatNumber(fit.rSquared));
+    if (p.contains("background_source"))
+        parameters += '\n' + tr("背景来源 %1").arg(p.value("background_source").toString());
+    return QStringList{componentName(component), formula, parameters}.join('\n');
+}
+
+void SpectrumProcessingPage::openBackgroundStatus() {
+    if (!m_fitStatusDialog) {
+        m_fitStatusDialog = new QDialog(m_analysisPage);
+        m_fitStatusDialog->setObjectName("BackgroundFitStatus");
+        m_fitStatusDialog->setWindowTitle(tr("背景拟合状态"));
+        m_fitStatusDialog->resize(840, 490);
+        auto layout = new QVBoxLayout(m_fitStatusDialog);
+        auto split = new QSplitter(Qt::Horizontal);
+        m_fitStatusTable = new QTableWidget(0, 3);
+        m_fitStatusTable->setObjectName("BackgroundFitStatusTable");
+        m_fitStatusTable->setHorizontalHeaderLabels({tr("处理层级"), tr("谱"), tr("扣除状态")});
+        m_fitStatusTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        m_fitStatusTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+        m_fitStatusTable->setSelectionMode(QAbstractItemView::SingleSelection);
+        m_fitStatusTable->setMinimumWidth(360);
+        m_fitStatusTable->verticalHeader()->hide();
+        m_fitStatusTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+        m_fitStatusTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        m_fitStatusTable->horizontalHeader()->setStretchLastSection(true);
+        split->addWidget(m_fitStatusTable);
+        m_fitStatusDetails = new QPlainTextEdit;
+        m_fitStatusDetails->setObjectName("BackgroundFitDetails");
+        m_fitStatusDetails->setReadOnly(true);
+        split->addWidget(m_fitStatusDetails);
+        split->setStretchFactor(1, 1);
+        layout->addWidget(split, 1);
+        auto destinationLabel = new QLabel(tr("应用至尚未扣除的谱（Ctrl 多选，Shift 连选）"));
+        layout->addWidget(destinationLabel);
+        m_backgroundDestination = new QListWidget;
+        m_backgroundDestination->setObjectName("BackgroundTransferTarget");
+        m_backgroundDestination->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        m_backgroundDestination->setAccessibleName(tr("应用至尚未扣除的谱"));
+        m_backgroundDestination->setMinimumHeight(90);
+        destinationLabel->setBuddy(m_backgroundDestination);
+        layout->addWidget(m_backgroundDestination, 1);
+        m_transferStatus = textLabel();
+        m_transferStatus->setObjectName("BackgroundTransferStatus");
+        layout->addWidget(m_transferStatus);
+        auto buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
+        m_applyBackground = buttons->addButton(tr("应用背景"), QDialogButtonBox::ActionRole);
+        m_applyBackground->setObjectName("ApplySavedBackground");
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::rejected, m_fitStatusDialog, &QDialog::close);
+        connect(m_fitStatusTable, &QTableWidget::currentCellChanged, this,
+                &SpectrumProcessingPage::refreshBackgroundStatusSelection);
+        connect(m_backgroundDestination, &QListWidget::itemSelectionChanged, this,
+                &SpectrumProcessingPage::refreshBackgroundTransferAction);
+        connect(m_applyBackground, &QPushButton::clicked, this, &SpectrumProcessingPage::applySavedBackground);
+    }
+    refreshBackgroundStatus();
+    m_fitStatusDialog->show();
+    m_fitStatusDialog->raise();
+}
+
+void SpectrumProcessingPage::refreshBackgroundStatus() {
+    if (!m_fitStatusDialog)
+        return;
+    const QSignalBlocker tableSignals(m_fitStatusTable);
+    const auto selected = m_fitStatusTable->item(m_fitStatusTable->currentRow(), 0);
+    const int sourceScope = selected ? selected->data(Qt::UserRole).toInt() : m_scopeIndex;
+    const QString sourceLabel = selected ? selected->data(Qt::UserRole + 1).toString()
+                                         : m_fitCrystal->currentData().toString();
+    m_fitStatusTable->setRowCount(0);
+    int selectedRow = -1;
+    for (int scope = PerCrystal; scope <= TotalSpectrum; ++scope) {
+        const auto rows = scope == m_scopeIndex ? m_targets : targetsForScope(scope);
+        const auto &state = m_backgrounds.at(scope);
+        for (auto it = rows.cbegin(); it != rows.cend(); ++it) {
+            const auto &label = it.key();
+            const auto result = state.results.constFind(label);
+            const bool subtracted = result != state.results.cend() && !result->terms.isEmpty();
+            const bool saved = state.savedFits.contains(label);
+            const int row = m_fitStatusTable->rowCount();
+            m_fitStatusTable->insertRow(row);
+            auto scopeCell = new QTableWidgetItem(scopeName(scope));
+            scopeCell->setData(Qt::UserRole, scope);
+            scopeCell->setData(Qt::UserRole + 1, label);
+            scopeCell->setData(Qt::UserRole + 2, !subtracted);
+            m_fitStatusTable->setItem(row, 0, scopeCell);
+            m_fitStatusTable->setItem(row, 1, new QTableWidgetItem(targetName(scope, label)));
+            m_fitStatusTable->setItem(row, 2, new QTableWidgetItem(
+                subtracted ? tr("已扣除") : saved ? tr("已拟合，未扣除")
+                  : result != state.results.cend() ? tr("已保留原谱") : tr("未拟合")));
+            if (scope == sourceScope && label == sourceLabel)
+                selectedRow = row;
+        }
+    }
+    if (m_fitStatusTable->rowCount() > 0)
+        m_fitStatusTable->selectRow(std::max(0, selectedRow));
+    refreshBackgroundStatusSelection();
+}
+
+void SpectrumProcessingPage::refreshBackgroundStatusSelection() {
+    if (!m_fitStatusDialog)
+        return;
+    const auto source = m_fitStatusTable->item(m_fitStatusTable->currentRow(), 0);
+    QList<QVariant> previous;
+    for (const auto *item : m_backgroundDestination->selectedItems())
+        previous.append(item->data(Qt::UserRole));
+    const QSignalBlocker destinationSignals(m_backgroundDestination);
+    m_backgroundDestination->clear();
+    for (int row = 0; row < m_fitStatusTable->rowCount(); ++row) {
+        const auto item = m_fitStatusTable->item(row, 0);
+        if (item == source || !item->data(Qt::UserRole + 2).toBool())
+            continue;
+        const auto text = QStringLiteral("%1 · %2").arg(item->text(), m_fitStatusTable->item(row, 1)->text());
+        auto *entry = new QListWidgetItem(text, m_backgroundDestination);
+        entry->setData(Qt::UserRole, QVariantList{item->data(Qt::UserRole), item->data(Qt::UserRole + 1)});
+        entry->setSelected(previous.contains(entry->data(Qt::UserRole)));
+    }
+    m_transferSourceReady = false;
+    refreshBackgroundTransferAction();
+    m_fitStatusDetails->clear();
+    if (!source)
+        return;
+    const int scope = source->data(Qt::UserRole).toInt();
+    const QString label = source->data(Qt::UserRole + 1).toString();
+    const auto &state = m_backgrounds.at(scope);
+    const auto fitted = state.savedFits.constFind(label);
+    const auto corrected = state.results.constFind(label);
+    const auto fit = fitted != state.savedFits.cend() ? &*fitted
+        : corrected != state.results.cend() ? &*corrected : nullptr;
+    QStringList details{targetName(scope, label)};
+    if (fit && !fit->terms.isEmpty()) {
+        for (auto it = fit->terms.cbegin(); it != fit->terms.cend(); ++it)
+            details.append(describeBackground(it.key(), it.value()));
+        const bool transferred = corrected != state.results.cend() && !corrected->terms.isEmpty() &&
+                                 corrected->terms.cbegin()->parameters.contains("background_source");
+        if (fitted != state.savedFits.cend() && corrected != state.results.cend() && !corrected->terms.isEmpty() &&
+            (state.previewEdited.contains(label) || transferred)) {
+            details.append(tr("当前扣除结果采用的背景"));
+            for (auto it = corrected->terms.cbegin(); it != corrected->terms.cend(); ++it)
+                details.append(describeBackground(it.key(), it.value()));
+        }
+        m_transferSourceReady = true;
+    } else {
+        details.append(tr("此谱尚无已保存的背景拟合。"));
+    }
+    m_fitStatusDetails->setPlainText(details.join(QStringLiteral("\n\n")));
+    refreshBackgroundTransferAction();
+}
+
+void SpectrumProcessingPage::refreshBackgroundTransferAction() {
+    if (!m_fitStatusDialog)
+        return;
+    m_fitStatusTable->setEnabled(!m_busy);
+    m_backgroundDestination->setEnabled(!m_busy);
+    m_applyBackground->setEnabled(!m_busy && m_transferSourceReady && !m_backgroundDestination->selectedItems().isEmpty());
+}
+
+void SpectrumProcessingPage::applySavedBackground() {
+    if (!m_applyBackground->isEnabled())
+        return;
+    const auto source = m_fitStatusTable->item(m_fitStatusTable->currentRow(), 0);
+    const int sourceScope = source->data(Qt::UserRole).toInt();
+    const QString sourceLabel = source->data(Qt::UserRole + 1).toString();
+    const auto &state = m_backgrounds.at(sourceScope);
+    const auto saved = state.savedFits.constFind(sourceLabel);
+    auto sourceFit = saved != state.savedFits.cend() ? *saved : state.results.value(sourceLabel);
+    const auto sourceName = targetName(sourceScope, sourceLabel);
+    QMap<int, QMap<QString, QVector<double>>> targets;
+    for (const auto *entry : m_backgroundDestination->selectedItems()) {
+        const auto target = entry->data(Qt::UserRole).toList();
+        targets[target[0].toInt()].insert(target[1].toString(), {});
+    }
+    for (auto scope = targets.begin(); scope != targets.end(); ++scope) {
+        const auto rows = scope.key() == m_scopeIndex ? m_targets : targetsForScope(scope.key());
+        for (auto target = scope->begin(); target != scope->end(); ++target)
+            target.value() = rows.value(target.key());
+    }
+    for (auto &term : sourceFit.terms) {
+        term.corrected.clear();
+        if (!term.parameters.contains("background_source"))
+            term.parameters["background_source"] = sourceName;
+    }
+    const auto progress = tr("正在应用 %1 的背景…").arg(sourceName);
+    UiTheme::setStatus(m_transferStatus, progress, UiTheme::Tone::Ready);
+    start(progress, [this, targets, sourceFit = std::move(sourceFit), energy = m_analysisInput.energyEv,
+                     revision = m_analysisRevision] {
+        Work result;
+        result.backgroundTransfer = true;
+        result.analysisRevision = revision;
+        int applied = 0, skipped = 0;
+        QString firstFailure;
+        for (auto scope = targets.cbegin(); scope != targets.cend(); ++scope) {
+            for (auto target = scope->cbegin(); target != scope->cend(); ++target) {
+                if (m_cancel.load())
+                    return result;
+                const auto &input = target.value();
+                qsizetype uncovered = -1;
+                for (qsizetype i = 0; i < input.size() && uncovered < 0; ++i) {
+                    if (!std::isfinite(input[i]))
+                        continue;
+                    for (const auto &term : sourceFit.terms)
+                        if (!std::isfinite(term.background[i])) {
+                            uncovered = i;
+                            break;
+                        }
+                }
+                if (uncovered >= 0) {
+                    if (firstFailure.isEmpty())
+                        firstFailure = tr("%1 在 %2 eV 处缺少来源背景。")
+                            .arg(target.key(), formatNumber(energy[uncovered]));
+                    ++skipped;
+                    continue;
+                }
+                auto fit = sourceFit;
+                fit.total = sumBackground(input, fit.terms);
+                for (qsizetype i = 0; i < input.size(); ++i) {
+                    if (std::isfinite(input[i]))
+                        continue;
+                    fit.total.background[i] = NAN;
+                    for (auto &term : fit.terms)
+                        term.background[i] = NAN;
+                }
+                result.transferredFits[scope.key()].insert(target.key(), std::move(fit));
+                ++applied;
+            }
+        }
+        result.message = skipped ? tr("已应用 %1 条谱，%2 条未应用。%3").arg(applied).arg(skipped).arg(firstFailure)
+                                 : tr("已将背景应用到 %1 条谱。").arg(applied);
+        result.error = skipped > 0;
+        return result;
+    });
 }
 
 void SpectrumProcessingPage::message(const QString &text, bool error) {
@@ -1129,27 +1336,29 @@ void SpectrumProcessingPage::start(const QString &text, std::function<Work()> jo
     }));
 }
 
-void SpectrumProcessingPage::resetBatch() {
-    ++m_analysisRevision;
-    m_analysis = {};
-    m_resultChoice->clear();
-    refreshResult();
-    refreshAnalysis();
-}
-
 void SpectrumProcessingPage::resetAnalysis(int first) {
-    if (first == 0) {
-        m_previews.clear();
-    } else {
-        for (auto it = m_previews.begin(); it != m_previews.end(); ++it) {
+    ++m_analysisRevision;
+    for (int scope = PerCrystal; scope <= TotalSpectrum; ++scope) {
+        auto &state = m_backgrounds.at(scope);
+        auto &previews = state.previews;
+        if (first == 0) {
+            previews.clear();
+            state.previewEdited.clear();
+            continue;
+        }
+        if (previews.isEmpty())
+            continue;
+        const auto rows = scope == m_scopeIndex ? m_targets : targetsForScope(scope);
+        for (auto it = previews.begin(); it != previews.end(); ++it) {
             for (int i = first; i < backgroundComponentCount; ++i)
                 it->terms.remove(BackgroundComponent(i));
-            it->total = sumBackground(m_targets.constFind(it.key()).value(), it->terms);
+            it->total = sumBackground(rows.constFind(it.key()).value(), it->terms);
+            if (it->terms.isEmpty())
+                state.previewEdited.remove(it.key());
         }
     }
     m_status[1]->clear();
-    m_status[2]->clear();
-    resetBatch();
+    refreshAnalysis();
     refreshButtons();
 }
 
@@ -1257,21 +1466,18 @@ void SpectrumProcessingPage::refreshInput() {
     refreshButtons();
 }
 
-void SpectrumProcessingPage::refreshTargets() {
+QMap<QString, QVector<double>> SpectrumProcessingPage::targetsForScope(int scope) const {
     const auto &target = m_analysisInput;
-    m_targets.clear();
-    const int scope = m_scope->currentIndex();
-    if (scope == PerCrystal) {
-        m_targets = target.crystals;
-        return;
-    }
+    if (scope == PerCrystal)
+        return target.crystals;
+    QMap<QString, QVector<double>> rows;
 
     QMap<QString, QStringList> groups;
     for (const auto &label : target.crystals.keys())
         groups[scope == TotalSpectrum ? QString(totalTarget) : label.section('-', 0, 0)].append(label);
     for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
         const auto &labels = it.value();
-        auto &result = m_targets[it.key()];
+        auto &result = rows[it.key()];
         result.fill(0., target.energyEv.size());
         for (const auto &label : labels) {
             const auto &row = target.crystals.constFind(label).value();
@@ -1295,32 +1501,24 @@ void SpectrumProcessingPage::refreshTargets() {
             }
         }
     }
+    return rows;
 }
 
 void SpectrumProcessingPage::refreshAnalysisInput() {
     const auto label = m_fitCrystal->currentData().toString();
-    refreshTargets();
+    m_targets = targetsForScope(m_scopeIndex);
     {
-        const QSignalBlocker blockCombo(m_fitCrystal), blockBatch(m_batchTargets);
+        const QSignalBlocker blockCombo(m_fitCrystal);
         m_fitCrystal->clear();
-        m_batchTargets->clear();
-        for (const auto &target : m_targets.keys()) {
-            const auto name = targetName(target);
-            m_fitCrystal->addItem(name, target);
-            auto item = new QListWidgetItem(name, m_batchTargets);
-            item->setData(Qt::UserRole, target);
-            if (m_scope->currentIndex() == PerCrystal)
-                item->setData(batchModuleRole, target.section('-', 0, 0));
-            else if (m_scope->currentIndex() == ByModule)
-                item->setData(batchModuleRole, target);
-            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-            item->setCheckState(!m_configuredBatchTargets || m_configuredBatchTargets->contains(target)
-                                    ? Qt::Checked : Qt::Unchecked);
-        }
+        for (const auto &target : m_targets.keys())
+            m_fitCrystal->addItem(targetName(target), target);
         if (const auto index = m_fitCrystal->findData(label); index >= 0)
             m_fitCrystal->setCurrentIndex(index);
     }
-    resetAnalysis();
+    refreshResultChoices();
+    refreshAnalysis();
+    refreshButtons();
+    refreshBackgroundStatus();
     const auto &target = m_analysisInput;
     const auto &e = target.energyEv;
     if (!e.isEmpty() && (m_resultLo->value() < e.first() || m_resultHi->value() > e.last() ||
@@ -1358,10 +1556,10 @@ void SpectrumProcessingPage::refreshAnalysis() {
     const double q = m_analysisInput.geometry.value(label).qMean;
     if (std::isfinite(q))
         info.append(tr("q %1 Å⁻¹").arg(formatNumber(q)));
-    const auto preview = m_previews.constFind(label);
-    const auto finished = m_analysis.spectra.constFind(label);
-    const auto fit = finished != m_analysis.spectra.cend() ? &*finished
-        : preview != m_previews.cend() ? &*preview : nullptr;
+    const auto preview = background().previews.constFind(label);
+    const auto finished = background().results.constFind(label);
+    const bool hasResult = finished != background().results.cend() && !background().previewEdited.contains(label);
+    const auto fit = hasResult ? &*finished : preview != background().previews.cend() ? &*preview : nullptr;
     if (fit && !fit->terms.isEmpty()) {
         for (auto it = fit->terms.cbegin(); it != fit->terms.cend(); ++it) {
             const auto name = componentName(it.key());
@@ -1377,9 +1575,29 @@ void SpectrumProcessingPage::refreshAnalysis() {
         if (fit->terms.size() > 1)
             curves.append({tr("总背景"), energy, fit->total.background, QColor("#555555"), true, backgroundDraw});
     }
-    if (m_analysis.failures.contains(label))
-        info.append(tr("批量扣除未完成：%1").arg(m_analysis.failures.value(label)));
-    m_fitPlot->setCurves(curves, targetName(label), "Energy transfer (eV)", m_analysisInput.intensityUnit);
+    double logScale = 0.;
+    if (hasResult && fit && !fit->terms.isEmpty()) {
+        const auto magnitude = [](const QVector<double> &values) {
+            double largest = 0.;
+            for (double value : values)
+                if (std::isfinite(value))
+                    largest = std::max(largest, std::abs(value));
+            return largest;
+        };
+        const double rawPeak = magnitude(input.value());
+        const double correctedPeak = magnitude(fit->total.corrected);
+        const double largest = std::max(rawPeak, correctedPeak);
+        const double smallest = std::min(rawPeak, correctedPeak);
+        if (largest > 0. && (smallest > 0. ? smallest <= largest / 100. : largest >= 100.))
+            logScale = std::max(largest * 1e-6, smallest > 0. ? smallest : largest / 100.);
+        curves.append({tr("扣除后"), energy, fit->total.corrected, QColor("#009e73"), false, draw});
+        const auto source = fit->terms.cbegin()->parameters.value("background_source").toString();
+        if (!source.isEmpty())
+            info.append(tr("背景来源 %1").arg(source));
+    }
+    const auto yLabel = logScale > 0. ? tr("%1（有符号对数）").arg(m_analysisInput.intensityUnit)
+                                     : m_analysisInput.intensityUnit;
+    m_fitPlot->setCurves(curves, targetName(label), "Energy transfer (eV)", yLabel, logScale);
     m_fitInfo->setText(info.join('\n'));
 }
 
@@ -1399,7 +1617,7 @@ void SpectrumProcessingPage::refreshResultChoices() {
     {
         const QSignalBlocker block(m_resultChoice);
         m_resultChoice->clear();
-        auto labels = m_analysis.spectra.keys();
+        auto labels = background().results.keys();
         const int scope = m_scope->currentIndex();
         if (scope == PerCrystal) {
             const CrystalRois crystals;
@@ -1448,6 +1666,11 @@ void SpectrumProcessingPage::refreshResultChoices() {
 
 void SpectrumProcessingPage::refreshResult() {
     const auto labels = resultLabels();
+    QSet<BackgroundComponent> terms;
+    for (const auto &label : labels)
+        for (const auto term : background().results.constFind(label)->terms.keys())
+            terms.insert(term);
+    m_resultView->setItemText(0, terms.isEmpty() ? tr("原谱") : tr("扣除后"));
     const auto display = ResultDisplay(m_resultChoice->currentData(resultDisplayRole).toInt());
     const bool overview = display != ResultDisplay::Single && display != ResultDisplay::Average;
     m_resultFields->setRowVisible(m_resultView, !overview);
@@ -1471,7 +1694,7 @@ void SpectrumProcessingPage::refreshResult() {
             segmentStarts = {nearStart - axis.cbegin(), nearEnd - axis.cbegin()};
         }
         auto spectrum = [&](const QString &label) -> const StagedSpectrumFit & {
-            return m_analysis.spectra.constFind(label).value();
+            return background().results.constFind(label).value();
         };
         auto combine = [&](const QStringList &members, const auto &values, bool fullRange = false) {
             const auto start = fullRange ? 0 : first;
@@ -1537,16 +1760,20 @@ void SpectrumProcessingPage::refreshResult() {
                     appendCorrected(it.key(), it.value(), {});
             }
         } else {
-            const auto &terms = spectrum(labels.first()).terms;
             if (m_resultView->currentIndex() != 0 && !terms.isEmpty()) {
                 curves.append({tr("输入谱"), x, combine(labels, [&](const QString &label) -> const QVector<double> & {
                                    return m_targets.constFind(label).value();
                                }), QColor("#0072b2"), false, draw});
-                for (auto it = terms.cbegin(); it != terms.cend(); ++it) {
-                    const auto term = it.key();
+                const QVector<double> zero(axis.size(), 0.);
+                for (int i = 0; i < backgroundComponentCount; ++i) {
+                    const auto term = BackgroundComponent(i);
+                    if (!terms.contains(term))
+                        continue;
                     curves.append({componentName(term), x,
                                    combine(labels, [&](const QString &label) -> const QVector<double> & {
-                                       return spectrum(label).terms.constFind(term)->background;
+                                       const auto &components = spectrum(label).terms;
+                                       const auto fit = components.constFind(term);
+                                       return fit == components.cend() ? zero : fit->background;
                                    }), backgroundColors[int(term)], false, backgroundDraw});
                 }
                 if (terms.size() > 1)
@@ -1596,14 +1823,13 @@ void SpectrumProcessingPage::saveResult(ResultFormat format) {
     spectrum.processing = target.processing;
     for (auto it = m_exportIdentity.constBegin(); it != m_exportIdentity.constEnd(); ++it)
         spectrum.processing.insert(it.key(), it.value());
-    for (auto it = m_analysis.parameters.constBegin(); it != m_analysis.parameters.constEnd(); ++it)
-        spectrum.processing.insert(it.key(), it.value());
+    spectrum.processing["background_scope"] = m_scopeIndex;
     spectrum.intensityUnit = target.intensityUnit;
     QMap<QString, CrystalBackground> fits;
     QMap<QString, QMap<QString, QVector<double>>> components;
     QJsonObject fitDetails;
     for (const auto &label : labels) {
-        const auto &item = m_analysis.spectra.constFind(label).value();
+        const auto &item = background().results.constFind(label).value();
         spectrum.crystals[label] = m_targets.constFind(label)->mid(first, last - first);
         if (target.geometry.contains(label))
             spectrum.geometry[label] = target.geometry.value(label);
@@ -1618,6 +1844,10 @@ void SpectrumProcessingPage::saveResult(ResultFormat format) {
             const auto name = backgroundComponentKey(it.key());
             components[name].insert(label, it->background.mid(first, last - first));
             auto parameters = it->parameters;
+            QJsonArray windows;
+            for (const auto &[lo, hi] : it->settings.windows)
+                windows.append(QJsonArray{lo, hi});
+            parameters["fit_windows_ev"] = windows;
             if (std::isfinite(it->rSquared))
                 parameters["r_squared"] = it->rSquared;
             if (std::isfinite(it->centerEv)) {
@@ -1653,24 +1883,29 @@ void SpectrumProcessingPage::refreshButtons() {
     const int previewIndex = m_fitCrystal->currentIndex();
     m_previousPreview->setEnabled(!m_busy && previewIndex > 0);
     m_nextPreview->setEnabled(!m_busy && previewIndex >= 0 && previewIndex + 1 < m_fitCrystal->count());
-    const bool hasTargets = m_batchTargets->count() > 0;
-    m_batchModule->setEnabled(!m_busy && hasTargets && m_scope->currentIndex() != TotalSpectrum);
-    m_batchAll->setEnabled(!m_busy && hasTargets);
-    m_batchInvert->setEnabled(!m_busy && hasTargets);
-    const auto preview = m_previews.constFind(label);
+    m_statusButton->setEnabled(!m_busy && !m_targets.isEmpty());
+    const auto preview = background().previews.constFind(label);
+    const auto result = background().results.constFind(label);
     for (int i = 0; i < backgroundComponentCount; ++i) {
         const auto component = BackgroundComponent(i);
         const bool available = componentAvailable(component);
         const bool enabled = m_enabledTerms[i]->isChecked();
-        const bool fitted = preview != m_previews.cend() && preview->terms.contains(component);
+        const bool fitted = preview != background().previews.cend() && preview->terms.contains(component);
         m_enabledTerms[i]->setEnabled(available);
         m_termControls[i]->setVisible(available && enabled);
-        m_fitTerms[i]->setEnabled(canFit(component));
-        m_termStatus[i]->setText(!available ? (m_measureCompton->isChecked() ? tr("仅分晶体可用") : QString())
-                                     : !enabled ? QString() : fitted ? tr("已拟合") : tr("待拟合"));
+        const auto windowError = fitWindowError(component);
+        m_fitTerms[i]->setEnabled(windowError.isEmpty() && canFit(component));
+        m_fitTerms[i]->setToolTip(windowError);
+        UiTheme::setStatus(m_windowErrors[i], windowError, UiTheme::Tone::Error);
+        m_windowErrors[i]->setVisible(!windowError.isEmpty());
+        const bool applied = result != background().results.cend() && result->terms.contains(component) &&
+                             !background().previewEdited.contains(label);
+        m_termStatus[i]->setText(applied ? tr("已扣除")
+            : !available ? (m_measureCompton->isChecked() ? tr("仅分晶体可用") : QString())
+                         : !enabled ? QString() : fitted ? tr("已拟合") : tr("待拟合"));
     }
     const bool subtractBackground = hasEnabledBackground();
-    m_run->setText(subtractBackground ? tr("批量扣除") : tr("使用原谱"));
-    m_resultView->setItemText(0, subtractBackground ? tr("扣除后") : tr("原谱"));
-    m_run->setEnabled(!m_busy && previewComplete() && !batchTargets().isEmpty());
+    m_subtract->setText(subtractBackground ? tr("扣除") : tr("使用原谱"));
+    m_subtract->setEnabled(!m_busy && previewComplete());
+    refreshBackgroundTransferAction();
 }

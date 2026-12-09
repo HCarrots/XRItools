@@ -1,6 +1,7 @@
 #include "SpectrumPlot.h"
 #include "PlotStyle.h"
 #include <QContextMenuEvent>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -9,8 +10,17 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace {
+double inverseSignedLog(double value, double scale) {
+    const double magnitude = std::abs(value);
+    const double y = magnitude < 1. ? scale * std::expm1(magnitude)
+        : std::exp(std::min(std::log(std::numeric_limits<double>::max()) - 1,
+                            std::log(scale) + magnitude + std::log1p(-std::exp(-magnitude))));
+    return std::copysign(y, value);
+}
+
 void appendPlus(QPainterPath &path, QPointF center) {
     constexpr qreal radius = 2.7;
     path.moveTo(center - QPointF(radius, 0));
@@ -23,6 +33,7 @@ void appendPlus(QPainterPath &path, QPointF center) {
 SpectrumPlot::SpectrumPlot(QWidget *parent, Style style) : QWidget(parent), m_style(style) {
     setMinimumSize(300, 220);
     setMouseTracking(true);
+    setFocusPolicy(Qt::ClickFocus);
     if (style == Style::Spectroscopy) {
         m_grid = false;
         m_minorTicks = false;
@@ -34,20 +45,40 @@ QRectF SpectrumPlot::area() const {
     return QRectF(82, top, std::max(1, width() - 108), std::max(1, height() - top - 65));
 }
 void SpectrumPlot::setCurves(const QVector<SpectrumCurve> &curves, const QString &title,
-                             const QString &xLabel, const QString &yLabel) {
+                             const QString &xLabel, const QString &yLabel, double signedLogYScale) {
+    m_zoomBox.cancel();
     m_curves = curves;
     m_title = title;
     m_xLabel = xLabel;
     m_yLabel = yLabel;
+    m_signedLogYScale = signedLogYScale;
     double x0 = INFINITY, x1 = -INFINITY, y0 = INFINITY, y1 = -INFINITY;
-    for (const auto &c : curves)
+    for (const auto &c : curves) {
+        if (c.draw == SpectrumCurve::Draw::LegendOnly)
+            continue;
         for (qsizetype i = 0; i < std::min(c.x.size(), c.y.size()); ++i)
             if (std::isfinite(c.x[i]) && std::isfinite(c.y[i])) {
                 x0 = std::min(x0, c.x[i]);
                 x1 = std::max(x1, c.x[i]);
-                y0 = std::min(y0, c.y[i]);
-                y1 = std::max(y1, c.y[i]);
+                const double y = PlotStyle::transform(c.y[i], usesSignedLogY(), m_signedLogYScale);
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y);
             }
+    }
+    // Keep the energy axis when every series is a legend entry.
+    if (!std::isfinite(x0)) {
+        for (const auto &c : curves) {
+            if (c.draw != SpectrumCurve::Draw::LegendOnly)
+                continue;
+            for (double x : c.x) {
+                if (std::isfinite(x)) {
+                    x0 = std::min(x0, x);
+                    x1 = std::max(x1, x);
+                }
+            }
+        }
+        y0 = y1 = 0;
+    }
     m_hasData = std::isfinite(x0);
     if (!m_hasData) {
         x0 = 0;
@@ -85,7 +116,8 @@ void SpectrumPlot::paintEvent(QPaintEvent *) {
     }
     auto point = [&](double x, double y) {
         return QPointF(a.left() + (x - m_view.left()) / m_view.width() * a.width(),
-                       a.bottom() - (y - m_view.top()) / m_view.height() * a.height());
+                       a.bottom() - (PlotStyle::transform(y, usesSignedLogY(), m_signedLogYScale) - m_view.top()) /
+                                        m_view.height() * a.height());
     };
     auto curveColor = [&](int k) {
         if (m_curves[k].color.isValid())
@@ -97,12 +129,16 @@ void SpectrumPlot::paintEvent(QPaintEvent *) {
     int yTicks = std::clamp(int(a.height() / (m_fineGrid ? 34 : 60)), 2, m_fineGrid ? 20 : 10);
     PlotStyle::axis(p, a, PlotStyle::ticks(m_view.left(), m_view.right(), xTicks), m_view.left(),
                     m_view.right(), true, false, m_grid, m_minorTicks, f.pointSize(), m_fineGrid);
-    PlotStyle::axis(p, a, PlotStyle::ticks(m_view.top(), m_view.bottom(), yTicks), m_view.top(),
-                    m_view.bottom(), false, false, m_grid, m_minorTicks, f.pointSize(), m_fineGrid);
+    const double yLo = usesSignedLogY() ? inverseSignedLog(m_view.top(), m_signedLogYScale) : m_view.top();
+    const double yHi = usesSignedLogY() ? inverseSignedLog(m_view.bottom(), m_signedLogYScale) : m_view.bottom();
+    PlotStyle::axis(p, a, PlotStyle::ticks(yLo, yHi, yTicks, usesSignedLogY(), m_signedLogYScale), yLo, yHi,
+                    false, false, m_grid, m_minorTicks, f.pointSize(), m_fineGrid);
     p.save();
     p.setClipRect(a);
     for (int k = 0; k < m_curves.size(); ++k) {
         const auto &c = m_curves[k];
+        if (c.draw == SpectrumCurve::Draw::LegendOnly)
+            continue;
         QColor color = curveColor(k);
         QPen pen(color, 1.4, c.dashed ? Qt::DashLine : Qt::SolidLine);
         p.setPen(pen);
@@ -158,6 +194,8 @@ void SpectrumPlot::paintEvent(QPaintEvent *) {
         leftBox.moveLeft(a.left() + 5);
         qsizetype underRight = 0, underLeft = 0;
         for (const auto &curve : m_curves) {
+            if (curve.draw == SpectrumCurve::Draw::LegendOnly)
+                continue;
             for (qsizetype i = 0; i < std::min(curve.x.size(), curve.y.size()); ++i) {
                 const auto pos = point(curve.x[i], curve.y[i]);
                 underRight += box.contains(pos);
@@ -169,11 +207,12 @@ void SpectrumPlot::paintEvent(QPaintEvent *) {
         p.fillRect(box, QColor(255, 255, 255, 218));
         for (int k = 0; k < visible; ++k) {
             QRectF label(box.left() + 4, box.top() + 2 + k * lineHeight, widest, lineHeight);
-            p.setPen(Qt::black);
-            p.drawText(label, Qt::AlignRight | Qt::AlignVCenter, names[k]);
-            if (visible < m_curves.size() && k == visible - 1)
-                continue;
             const auto &c = m_curves[k];
+            p.setPen(c.draw == SpectrumCurve::Draw::LegendOnly ? QColor(Qt::darkGray) : QColor(Qt::black));
+            p.drawText(label, Qt::AlignRight | Qt::AlignVCenter, names[k]);
+            if ((visible < m_curves.size() && k == visible - 1) ||
+                c.draw == SpectrumCurve::Draw::LegendOnly)
+                continue;
             const QPointF center(box.right() - 16, label.center().y());
             p.setPen(QPen(curveColor(k), 1.5, c.dashed ? Qt::DashLine : Qt::SolidLine));
             if (c.draw == SpectrumCurve::Draw::Circles)
@@ -196,10 +235,12 @@ void SpectrumPlot::paintEvent(QPaintEvent *) {
         double x = a.left() + (k % 2) * a.width() / 2;
         double y = 39 + (k / 2) * 19;
         p.setPen(QPen(color, 1.5, c.dashed ? Qt::DashLine : Qt::SolidLine));
-        if (c.draw == SpectrumCurve::Draw::Circles)
-            p.drawEllipse(QPointF(x + 12, y), 3.5, 3.5);
-        else
-            p.drawLine(QPointF(x, y), QPointF(x + 23, y));
+        if (c.draw != SpectrumCurve::Draw::LegendOnly) {
+            if (c.draw == SpectrumCurve::Draw::Circles)
+                p.drawEllipse(QPointF(x + 12, y), 3.5, 3.5);
+            else
+                p.drawLine(QPointF(x, y), QPointF(x + 23, y));
+        }
         p.setPen(Qt::black);
         if (m_curves.size() > visible && k == visible - 1) {
             p.drawText(QRectF(x, y - 9, a.width() / 2 - 5, 18), Qt::AlignVCenter,
@@ -211,6 +252,7 @@ void SpectrumPlot::paintEvent(QPaintEvent *) {
     }
 }
 void SpectrumPlot::wheelEvent(QWheelEvent *e) {
+    m_zoomBox.cancel();
     if (!m_hasData || !area().contains(e->position()))
         return;
     auto a = area();
@@ -226,21 +268,64 @@ void SpectrumPlot::wheelEvent(QWheelEvent *e) {
     e->accept();
 }
 void SpectrumPlot::mouseDoubleClickEvent(QMouseEvent *) {
+    m_zoomBox.cancel();
     m_view = m_extent;
     update();
 }
 void SpectrumPlot::mouseMoveEvent(QMouseEvent *e) {
     auto a = area();
+    if (m_zoomBox.active()) {
+        m_zoomBox.move(e->position(), a);
+        return;
+    }
     if (a.contains(e->position()) && m_hasData) {
         double x = m_view.left() + (e->position().x() - a.left()) / a.width() * m_view.width(),
                y = m_view.top() + (a.bottom() - e->position().y()) / a.height() * m_view.height();
+        if (usesSignedLogY())
+            y = inverseSignedLog(y, m_signedLogYScale);
         QToolTip::showText(e->globalPosition().toPoint(),
                            QString("x = %1\ny = %2").arg(x, 0, 'g', 9).arg(y, 0, 'g', 9), this);
     } else
         QToolTip::hideText();
 }
 
+void SpectrumPlot::mousePressEvent(QMouseEvent *e) {
+    if (e->button() == Qt::LeftButton && m_hasData && area().contains(e->position())) {
+        setFocus();
+        QToolTip::hideText();
+        m_zoomBox.begin(this, e->position());
+        e->accept();
+    } else
+        QWidget::mousePressEvent(e);
+}
+
+void SpectrumPlot::mouseReleaseEvent(QMouseEvent *e) {
+    if (e->button() != Qt::LeftButton || !m_zoomBox.active()) {
+        QWidget::mouseReleaseEvent(e);
+        return;
+    }
+    const auto bounds = area();
+    const auto selected = m_zoomBox.finish(e->position(), bounds);
+    if (!selected.isEmpty()) {
+        const auto view = PlotUi::zoomView(m_view, selected, bounds, true);
+        if (view.width() > m_extent.width() * 1e-8 && view.height() > m_extent.height() * 1e-8) {
+            m_view = view;
+            update();
+        }
+    }
+    e->accept();
+}
+
+void SpectrumPlot::keyPressEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_Escape && m_zoomBox.active()) {
+        m_zoomBox.cancel();
+        e->accept();
+    } else
+        QWidget::keyPressEvent(e);
+}
+
 void SpectrumPlot::contextMenuEvent(QContextMenuEvent *e) {
+    m_zoomBox.cancel();
     QMenu menu(this);
     menu.addAction(tr("复位坐标范围"), this, [this] {
         m_view = m_extent;
@@ -260,5 +345,8 @@ void SpectrumPlot::contextMenuEvent(QContextMenuEvent *e) {
         m_minorTicks = v;
         update();
     });
+    menu.addSeparator();
+    PlotUi::addSaveImageAction(menu, this, QStringLiteral("spectrum.png"), [this] { return grab().toImage(); })
+        ->setEnabled(m_hasData);
     menu.exec(e->globalPos());
 }

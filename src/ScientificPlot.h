@@ -1,6 +1,7 @@
 #pragma once
 #include "CrystalRoi.h"
 #include "HdfFile.h"
+#include "PlotUi.h"
 #include <QImage>
 #include <QRectF>
 #include <QWidget>
@@ -58,6 +59,7 @@ class ScientificPlot : public QWidget {
     void draw(QPainter &painter, const QRectF &bounds, bool interaction);
     void rebuildImage();
     QRectF plotRect(const QRectF &bounds) const;
+    QPair<double, double> curveRange() const;
     QPointF toData(const QPointF &point) const;
     QColor color(double fraction) const;
     enum class ProfileDrag { None, X, Y, Both };
@@ -70,6 +72,9 @@ class ScientificPlot : public QWidget {
     bool m_curveGrid = true, m_imageGrid = false, m_minorTicks = true;
     int m_palette = 0;
     QRectF m_view;
+    std::optional<QPair<double, double>> m_curveZoom;
+    PlotUi::ZoomBox m_zoomBox;
+    bool m_forceZoom = false;
     QPointF m_hover{-1, -1};
     QVector<CrystalRoi> m_rois;
     QString m_selectedRoi;

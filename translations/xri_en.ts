@@ -4359,7 +4359,16 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         </message>
     </context>
     <context>
+        <name>PlotUi</name>
+        <message><source>保存图片</source><translation>Save Image</translation></message>
+        <message><source>PNG 图像 (*.png)</source><translation>PNG image (*.png)</translation></message>
+        <message><source>图片文件名须以 .png 结尾。</source><translation>The image filename must end in .png.</translation></message>
+        <message><source>无法保存图片到 %1。</source><translation>Could not save the image to %1.</translation></message>
+    </context>
+    <context>
         <name>ScientificPlot</name>
+        <message><source>左键框选放大</source><translation>Drag to Zoom</translation></message>
+        <message><source>左键框选放大 · 滚轮缩放 · 双击复位</source><translation>Drag to zoom · Scroll to zoom · Double-click to reset</translation></message>
         <message><source>复位</source><translation>Reset</translation></message>
         <message><source>网格</source><translation>Grid</translation></message>
         <message>
@@ -4609,6 +4618,8 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>SpectroscopyDialog</name>
+        <message><source>留空时使用弹性扫描编号</source><translation>Defaults to the elastic scan number</translation></message>
+        <message><source>请拟合并扣除当前谱，或应用已有背景。</source><translation>Fit and subtract the current spectrum, or apply a saved background.</translation></message>
         <message><source>取消</source><translation>Cancel</translation></message>
         <message><source>4 IXS 与 I0</source><translation>4 IXS and I0</translation></message>
         <message><source>IXS 扫描</source><translation>IXS Scans</translation></message>
@@ -5460,6 +5471,8 @@ Incomplete output directory: </translation>
         </message>
         <message><source>各模组谱</source><translation>All module spectra</translation></message>
         <message><source>%1 模组谱</source><translation>%1 module spectrum</translation></message>
+        <message><source>%1 模组单晶体谱</source><translation>%1 individual crystal spectra</translation></message>
+        <message><source>%1（失效）</source><translation>%1 (inactive)</translation></message>
         <message><source>上一条谱</source><translation>Previous spectrum</translation></message>
         <message><source>下一条谱</source><translation>Next spectrum</translation></message>
         <message>
@@ -5703,6 +5716,41 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>SpectrumProcessingPage</name>
+        <message><source>应用至尚未扣除的谱（Ctrl 多选，Shift 连选）</source><translation>Apply to unprocessed spectra (Ctrl to toggle, Shift for a range)</translation></message>
+        <message><source>正在应用 %1 的背景…</source><translation>Applying the background from %1…</translation></message>
+        <message><source>%1 在 %2 eV 处缺少来源背景。</source><translation>The source background does not cover %1 at %2 eV.</translation></message>
+        <message><source>已应用 %1 条谱，%2 条未应用。%3</source><translation>Applied to %1 spectra. Skipped %2. %3</translation></message>
+        <message><source>已将背景应用到 %1 条谱。</source><translation>Applied the background to %1 spectra.</translation></message>
+        <message><source>关闭</source><translation>Close</translation></message>
+        <message><source>背景拟合状态</source><translation>Background Fit Status</translation></message>
+        <message><source>扣除</source><translation>Subtract</translation></message>
+        <message><source>请先完成当前谱的扣除，或在「背景拟合状态」应用已有背景。</source><translation>Subtract the current spectrum or apply a saved background in Background Fit Status.</translation></message>
+        <message><source>当前谱没有有效采样点。</source><translation>This spectrum has no valid samples.</translation></message>
+        <message><source>拟合能区内有 %1 个有效点，至少需要 %2 个。实测范围 %3–%4 eV。</source><translation>The fit windows contain %1 valid points. At least %2 are required. Measured range %3–%4 eV.</translation></message>
+        <message><source>已保留 %1 的原谱。</source><translation>Kept the original spectrum for %1.</translation></message>
+        <message><source>已扣除 %1 的背景。</source><translation>Subtracted the background from %1.</translation></message>
+        <message><source>阶数 %1 · E₀ %2 eV · s %3 eV&#10;cₖ（从常数项起）= %4</source><translation>Order %1 · E₀ %2 eV · s %3 eV&#10;cₖ (constant term first) = %4</translation></message>
+        <message><source>H %1 · E₀ %2 eV · w (FWHM) %3 eV · m %4</source><translation>H %1 · E₀ %2 eV · w (FWHM) %3 eV · m %4</translation></message>
+        <message><source>a %1 · 壳层 %2&#10;HF 表 %3 · 组分 %4</source><translation>a %1 · Shells %2&#10;HF table %3 · Composition %4</translation></message>
+        <message><source>a %1 · r %2 a.u. · d %3 a.u.</source><translation>a %1 · r %2 a.u. · d %3 a.u.</translation></message>
+        <message><source>分析器能量 %1 keV · 散射角 %2° · C(E) 为截面修正因子</source><translation>Analyzer energy %1 keV · Scattering angle %2° · C(E) is the cross-section correction factor</translation></message>
+        <message><source>有效拟合能区 %1 eV · R² %2</source><translation>Effective fit windows %1 eV · R² %2</translation></message>
+        <message><source>背景来源 %1</source><translation>Background source %1</translation></message>
+        <message><source>处理层级</source><translation>Scope</translation></message>
+        <message><source>谱</source><translation>Spectrum</translation></message>
+        <message><source>扣除状态</source><translation>Subtraction status</translation></message>
+        <message><source>应用至尚未扣除的谱</source><translation>Apply to an unprocessed spectrum</translation></message>
+        <message><source>应用背景</source><translation>Apply Background</translation></message>
+        <message><source>已扣除</source><translation>Subtracted</translation></message>
+        <message><source>已拟合，未扣除</source><translation>Fitted, awaiting subtraction</translation></message>
+        <message><source>已保留原谱</source><translation>Original retained</translation></message>
+        <message><source>未拟合</source><translation>Unfitted</translation></message>
+        <message><source>当前扣除结果采用的背景</source><translation>Background used for the current result</translation></message>
+        <message><source>非对称修正的拟合能区须覆盖 pz = 0 两侧。</source><translation>The asymmetry fit windows must cover both sides of pz = 0.</translation></message>
+        <message><source>此谱尚无已保存的背景拟合。</source><translation>There is no saved background fit for this spectrum.</translation></message>
+        <message><source>来源背景未覆盖目标的 %1 eV 采样点。</source><translation>The source background does not cover the target sample at %1 eV.</translation></message>
+        <message><source>已将 %1 的背景应用到 %2。</source><translation>Applied the background from %1 to %2.</translation></message>
+        <message><source>%1（有符号对数）</source><translation>%1 (signed log)</translation></message>
         <message><source>收起参数面板</source><translation>Collapse parameters</translation></message>
         <message><source>展开参数面板</source><translation>Expand parameters</translation></message>
         <message><source>使用 Full Scan</source><translation>Use Full Scan</translation></message>

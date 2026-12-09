@@ -17,11 +17,6 @@ struct StagedSpectrumFit {
     QMap<BackgroundComponent, CrystalBackground> terms;
     CrystalBackground total;
 };
-struct StagedBackgroundResult {
-    QMap<QString, StagedSpectrumFit> spectra;
-    QMap<QString, QString> failures;
-    QJsonObject parameters;
-};
 QString backgroundComponentKey(BackgroundComponent);
 QStringList backgroundHfShellSelection(const QString &text);
 struct HfShellSelection {
@@ -29,6 +24,7 @@ struct HfShellSelection {
 };
 QMap<QString, HfShellInfo> backgroundHfShells(const QString &table, const QString &composition);
 HfShellSelection resolveHfShellSelection(const QMap<QString, HfShellInfo> &, const QStringList &);
+SpectrumWindows backgroundFitWindows(BackgroundComponent, const StagedBackgroundSettings &);
 CrystalBackground fitBackgroundComponent(BackgroundComponent, const StagedBackgroundSettings &,
                                          const QVector<double> &energy, const QVector<double> &residual,
                                          SpectrumGeometry, const std::atomic_bool &stop);

@@ -296,11 +296,7 @@ HfShellSelection resolveHfShellSelection(const QMap<QString, HfShellInfo> &shell
     return result;
 }
 
-CrystalBackground fitBackgroundComponent(BackgroundComponent component, const StagedBackgroundSettings &settings,
-                                         const QVector<double> &energy, const QVector<double> &residual,
-                                         SpectrumGeometry geometry, const std::atomic_bool &stop) {
-    if (energy.size() != residual.size() || energy.size() < 2)
-        fail(QCoreApplication::translate("SpectrumProcessing", "缺少可拟合的晶体谱或能量区间。"));
+SpectrumWindows backgroundFitWindows(BackgroundComponent component, const StagedBackgroundSettings &settings) {
     if (!settings.protectedWindows.isEmpty())
         checkWindows(settings.protectedWindows, QCoreApplication::translate("ComptonProcessing", "保护能区"));
     auto windows = settings.windows.at(int(component));
@@ -323,6 +319,15 @@ CrystalBackground fitBackgroundComponent(BackgroundComponent component, const St
     }
     if (windows.isEmpty())
         fail(QCoreApplication::translate("ComptonProcessing", "保护能区覆盖了全部拟合区间。"));
+    return windows;
+}
+
+CrystalBackground fitBackgroundComponent(BackgroundComponent component, const StagedBackgroundSettings &settings,
+                                         const QVector<double> &energy, const QVector<double> &residual,
+                                         SpectrumGeometry geometry, const std::atomic_bool &stop) {
+    if (energy.size() != residual.size() || energy.size() < 2)
+        fail(QCoreApplication::translate("SpectrumProcessing", "缺少可拟合的晶体谱或能量区间。"));
+    const auto windows = backgroundFitWindows(component, settings);
     if (component == BackgroundComponent::Polynomial || component == BackgroundComponent::ComptonPeak) {
         auto result = component == BackgroundComponent::Polynomial
             ? SpectrumProcessing::fitPolynomial(energy, residual, {false, windows}, settings.polynomialOrder, stop)
@@ -397,8 +402,16 @@ CrystalBackground fitBackgroundComponent(BackgroundComponent component, const St
     out.settings.windows = windows;
     out.method = backgroundComponentKey(component);
     out.parameters["scale"] = scale;
-    if (core)
+    out.parameters["analyzer_kev"] = geometry.analyzerKev;
+    out.parameters["scattering_angle_deg"] = geometry.angleDeg;
+    if (core) {
         out.parameters["resolved_shells"] = resolvedShells;
+        out.parameters["hf_table"] = QFileInfo(effectiveHfTable(settings.hfTable)).fileName();
+        out.parameters["composition"] = settings.composition;
+    } else {
+        out.parameters["rise_au"] = settings.asymmetryRise;
+        out.parameters["decay_au"] = settings.asymmetryDecay;
+    }
     const long double variance = yy - y * y / count;
     const long double error = yy - 2 * scale * xy + scale * scale * xx;
     out.rSquared = variance > 0 ? double(1 - error / variance) : NAN;

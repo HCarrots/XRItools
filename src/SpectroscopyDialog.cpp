@@ -27,6 +27,7 @@ constexpr auto manualCalculationKey = "manual_calculation_pending";
 const QStringList manualCalculationSteps{"masks", "elastic", "xrs", "combine", "compton", "background"};
 constexpr int pageForJob(int job) { return job + ElasticPage; }
 enum RawSpectrumView { TotalAndModules = -1, AllCrystals = -2, AllModules = -3 };
+const auto moduleCrystalsPrefix = QStringLiteral("crystals:");
 QString number(double v) {
     return std::isfinite(v) ? QString::number(v, 'g', 9) : QStringLiteral("—");
 }
@@ -469,7 +470,7 @@ void SpectroscopyDialog::buildUi() {
     auto sample = new QFormLayout;
     m_sampleName = new QLineEdit;
     m_sampleName->setObjectName("SpectroscopySampleName");
-    m_sampleName->setPlaceholderText(tr("留空时使用弹性扫描名"));
+    m_sampleName->setPlaceholderText(tr("留空时使用弹性扫描编号"));
     sample->addRow(tr("样品名称"), m_sampleName);
     sl->addLayout(sample);
 
@@ -967,7 +968,7 @@ void SpectroscopyDialog::buildUi() {
     actions->addWidget(m_fitElasticButton);
     actions->addWidget(m_resetMaskButton);
     actions->addWidget(m_calculateMaskButton);
-    actions->addWidget(m_processing->backgroundRunButton());
+    actions->addWidget(m_processing->backgroundSubtractButton());
     actions->addWidget(m_nextButton);
     actions->addWidget(m_cancelButton);
     auto close = new QPushButton(tr("关闭"));
@@ -992,11 +993,6 @@ void SpectroscopyDialog::buildUi() {
         if (m_tabs->currentIndex() == ComptonPage)
             selectStep(BackgroundPage);
     });
-    connect(m_processing, &SpectrumProcessingPage::analysisFinished, this, [this](bool usable) {
-        if (m_nextPage == NearEdgePage && usable)
-            selectStep(NearEdgePage);
-        m_nextPage = -1;
-    });
     connect(m_processing, &SpectrumProcessingPage::comptonParametersEdited, this,
             [this] { processingParametersEdited(ComptonPage); });
     connect(m_processing, &SpectrumProcessingPage::comptonInputApplied, this, [this] {
@@ -1004,11 +1000,15 @@ void SpectroscopyDialog::buildUi() {
         refreshActions();
     });
     connect(m_processing, &SpectrumProcessingPage::analysisParametersEdited, this,
-            [this] { processingParametersEdited(BackgroundPage); });
-    connect(m_processing, &SpectrumProcessingPage::analysisBatchCompleted, this, [this](bool usable, bool partial) {
-        if (usable)
-            m_manualPages.remove(BackgroundPage);
-        setEdgeStatus(!usable ? EdgeStatus::Combined : partial ? EdgeStatus::Partial : EdgeStatus::Completed);
+            [this] {
+                if (!m_processing->hasAnalysisResults())
+                    processingParametersEdited(BackgroundPage);
+            });
+    connect(m_processing, &SpectrumProcessingPage::analysisCompleted, this, [this](bool allTargets) {
+        if (m_updating)
+            return;
+        m_manualPages.remove(BackgroundPage);
+        setEdgeStatus(allTargets ? EdgeStatus::Completed : EdgeStatus::Partial);
         refreshActions();
     });
     connect(m_processing, &SpectrumProcessingPage::resultSaved, this, [this](const QString &format, const QString &path) {
@@ -1208,7 +1208,6 @@ SpectroscopyDialog::EdgeConfiguration SpectroscopyDialog::captureEdgeConfigurati
     out.exclusions = spectrum.excludedCrystals;
     out.manualPages = m_manualPages;
     out.wideFile = m_processing->wideFile();
-    out.batchTargets = m_processing->batchSelection();
     const auto fields = configurationFields();
     for (auto it = fields.cbegin(); it != fields.cend(); ++it)
         out.parameters[it.key()] = QJsonValue::fromVariant(configProperty(it.value()).read(it.value()));
@@ -1235,7 +1234,7 @@ QJsonObject SpectroscopyDialog::writeEdgeConfiguration(const EdgeConfiguration &
         if (edge.manualPages.contains(page))
             manualSteps.append(manualCalculationSteps.at(page - MasksPage));
     QJsonObject out{{"elastic_file", edge.elasticFile}, {"roi_file", edge.roiFile},
-                    {"wide_file", edge.wideFile}, {"background_batch_targets", edge.batchTargets},
+                    {"wide_file", edge.wideFile},
                     {"scans", scans}, {"parameters", edge.parameters},
                     {"roi_corrections", edge.corrections}, {"excluded_crystals", exclusions}};
     if (!manualSteps.isEmpty())
@@ -1281,16 +1280,6 @@ SpectroscopyDialog::EdgeConfiguration SpectroscopyDialog::readEdgeConfiguration(
     if (config.contains("wide_file") && !config.value("wide_file").isString())
         invalid("wide_file");
     out.wideFile = absolutePath(base, config.value("wide_file").toString());
-    out.batchTargets = config.value("background_batch_targets");
-    if (out.batchTargets.isArray()) {
-        for (const auto &target : out.batchTargets.toArray())
-            if (!target.isString() || target.toString().isEmpty())
-                invalid("background_batch_targets");
-    } else if (!(out.batchTargets.isNull() || out.batchTargets.isUndefined())) {
-        invalid("background_batch_targets");
-    }
-    if (out.batchTargets.isUndefined())
-        out.batchTargets = QJsonValue::Null;
     if (const auto pending = config.value(manualCalculationKey); !pending.isUndefined()) {
         if (!pending.isArray())
             invalid(manualCalculationKey);
@@ -1433,7 +1422,7 @@ void SpectroscopyDialog::applyEdgeConfiguration(const EdgeConfiguration &edge) {
                 m_corrections->item(row, col + 1)->setText(QString::number(values[col].toInt()));
         }
         refreshSpectralMaskLabels();
-        m_processing->restoreEdgeInputs(edge.wideFile, edge.batchTargets);
+        m_processing->restoreWideFile(edge.wideFile);
         if (!m_measureCompton->isChecked())
             m_manualPages.remove(ComptonPage);
     }
@@ -1548,7 +1537,6 @@ bool SpectroscopyDialog::importConfiguration(const QString &path) {
             draft.parameters["energy_step_ev"] = defaultEnergyStepEv;
         draft.scans.clear();
         draft.wideFile.clear();
-        draft.batchTargets = QJsonValue::Null;
         draft.parameters["background_hf_shells"] = "";
         m_edgeDraft = std::move(draft);
         m_edgeGroups = std::move(groups);
@@ -1712,7 +1700,6 @@ bool SpectroscopyDialog::addScanGroup(ScanType type, const QString &title, const
             m_edgeDraft = edge;
         edge.scans.clear();
         edge.wideFile.clear();
-        edge.batchTargets = QJsonValue::Null;
         const bool xrs = type == ScanType::Xrs;
         edge.parameters["background_hf_shells"] = xrs ? element + ':' + shell : QString{};
         if (!xrs) {
@@ -1859,8 +1846,11 @@ void SpectroscopyDialog::chooseEdgeHfShells() {
 }
 
 QString SpectroscopyDialog::sampleStem() const {
-    const auto elastic = QFileInfo(m_elasticFile->text().trimmed()).completeBaseName();
-    return fileToken(m_sampleName->text().trimmed(), fileToken(elastic, QStringLiteral("sample")));
+    const auto elasticPath = m_elasticFile->text().trimmed();
+    const auto elasticName = QFileInfo(elasticPath).completeBaseName();
+    const auto fallback = HdfFile::formatFromFileName(elasticPath) == ScanFormat::Generic
+        ? fileToken(elasticName, QStringLiteral("sample")) : elasticName.section('_', 0, 0);
+    return fileToken(m_sampleName->text().trimmed(), fallback);
 }
 
 QString SpectroscopyDialog::resultStem() const {
@@ -1915,7 +1905,7 @@ QString SpectroscopyDialog::manualCalculationHint(int page) const {
     case XrsPage: action = m_extractButton->text(); break;
     case RawPage: action = m_combineButton->text(); break;
     case ComptonPage: return tr("Compton 设置已修改。请先使用 Full Scan 或完成 Compton 峰拼接。");
-    case BackgroundPage: return tr("背景设置已修改。请先执行「批量扣除」或「使用原谱」。");
+    case BackgroundPage: return tr("请拟合并扣除当前谱，或应用已有背景。");
     default: return {};
     }
     return tr("参数已修改。请先点击「%1」，计算成功后再进入下一步。").arg(action);
@@ -2300,11 +2290,8 @@ void SpectroscopyDialog::advanceToPage(int target) {
             m_nextPage = target;
         return;
     }
-    if (m_processing->ensureAnalysis()) {
+    if (m_processing->ensureAnalysis())
         selectStep(target);
-    } else if (m_processing->isBusy()) {
-        m_nextPage = target;
-    }
 }
 void SpectroscopyDialog::maskParametersEdited() {
     if (m_busy || m_updating)
@@ -2553,6 +2540,8 @@ void SpectroscopyDialog::refreshResult() {
         m_resultChoice->addItem(tr("全部单晶体谱"), AllCrystals);
         for (auto it = m_result.modules.cbegin(); it != m_result.modules.cend(); ++it)
             m_resultChoice->addItem(tr("%1 模组谱").arg(it.key()), it.key());
+        for (auto it = m_result.modules.cbegin(); it != m_result.modules.cend(); ++it)
+            m_resultChoice->addItem(tr("%1 模组单晶体谱").arg(it.key()), moduleCrystalsPrefix + it.key());
         for (int r = 0; r < 75; ++r)
             if (m_result.included[r])
                 m_resultChoice->addItem(m_rois.items()[r].label, r);
@@ -2578,22 +2567,38 @@ void SpectroscopyDialog::refreshResultCurve() {
         return;
     QVector<SpectrumCurve> curves;
     const auto selected = m_resultChoice->currentData();
+    const QString key = selected.toString();
+    const bool moduleCrystals = key.startsWith(moduleCrystalsPrefix);
+    const auto addInactiveModule = [&](const QString &module) {
+        curves.append({tr("%1（失效）").arg(module), m_result.energyTransferEv, {}, {}, false,
+                       SpectrumCurve::Draw::LegendOnly});
+    };
+    const auto addModule = [&](const QString &module, const QVector<double> &values) {
+        if (std::all_of(values.cbegin(), values.cend(), [](double value) { return value == 0.; }))
+            addInactiveModule(module);
+        else
+            curves.append({module, m_result.energyTransferEv, values, {}, false});
+    };
     bool indexOk = false;
     const int choice = selected.toInt(&indexOk);
-    if (!indexOk) {
-        const auto module = m_result.modules.constFind(selected.toString());
-        if (module != m_result.modules.cend())
-            curves.append({module.key(), m_result.energyTransferEv, module.value(), {}, false});
-    } else if (choice == TotalAndModules || choice == AllModules) {
+    if (indexOk && (choice == TotalAndModules || choice == AllModules)) {
         if (choice == TotalAndModules)
             curves.append({tr("Total"), m_result.energyTransferEv, m_result.total, Qt::black, false});
-        for (auto it = m_result.modules.begin(); it != m_result.modules.end(); ++it)
-            curves.append({it.key(), m_result.energyTransferEv, it.value(), {}, false});
-    } else if (choice == AllCrystals) {
-        for (int r = 0; r < 75; ++r)
-            if (m_result.included[r])
-                curves.append(
-                    {m_rois.items()[r].label, m_result.energyTransferEv, m_result.crystals[r], {}, false});
+        for (auto it = m_result.modules.cbegin(); it != m_result.modules.cend(); ++it)
+            addModule(it.key(), it.value());
+    } else if ((indexOk && choice == AllCrystals) || moduleCrystals) {
+        const QString module = moduleCrystals ? key.mid(moduleCrystalsPrefix.size()) : QString{};
+        for (int r = 0; r < 75; ++r) {
+            const auto &label = m_rois.items()[r].label;
+            if (m_result.included[r] && (module.isEmpty() || label.section('-', 0, 0) == module))
+                curves.append({label, m_result.energyTransferEv, m_result.crystals[r], {}, false});
+        }
+        if (curves.isEmpty() && !module.isEmpty())
+            addInactiveModule(module);
+    } else if (!indexOk) {
+        const auto module = m_result.modules.constFind(key);
+        if (module != m_result.modules.cend())
+            addModule(module.key(), module.value());
     } else if (choice >= 0 && choice < 75 && m_result.included[choice]) {
         curves.append(
             {tr("扫描叠加"), m_result.energyTransferEv, m_result.crystals[choice], Qt::black, false});
@@ -2644,17 +2649,19 @@ void SpectroscopyDialog::refreshActions() {
         selectStep(firstManual);
     for (int page = MasksPage; page < m_tabs->count(); ++page) {
         m_tabs->setTabVisible(page, page <= lastPage);
-        m_tabs->setTabEnabled(page, page <= firstManual && (page != ComptonPage || m_measureCompton->isChecked()));
+        m_tabs->setTabEnabled(page, page <= firstManual && (page != ComptonPage || m_measureCompton->isChecked()) &&
+                                       (page != NearEdgePage || m_processing->hasAnalysisResults()));
     }
     const int step = m_tabs->currentIndex();
     m_tabs->cornerWidget()->setVisible(step == 0);
     m_tabs->cornerWidget()->setEnabled(!isBusy());
     m_previousButton->setVisible(step > 0);
     m_previousButton->setEnabled(!isBusy());
-    m_processing->backgroundRunButton()->setVisible(step == BackgroundPage);
+    m_processing->backgroundSubtractButton()->setVisible(step == BackgroundPage);
     m_nextButton->setVisible(step < lastPage);
     const bool needsManualCalculation = m_manualPages.contains(step);
-    m_nextButton->setEnabled(!isBusy() && m_activeEdge >= 0 && !needsManualCalculation);
+    m_nextButton->setEnabled(!isBusy() && m_activeEdge >= 0 && !needsManualCalculation &&
+                             (step != BackgroundPage || m_processing->hasAnalysisResults()));
     m_calculateMaskButton->setVisible(step == 1);
     m_calculateMaskButton->setEnabled(!isBusy() && m_activeEdge >= 0);
     m_resetMaskButton->setVisible(step == MasksPage);

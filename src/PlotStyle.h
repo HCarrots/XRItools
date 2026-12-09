@@ -16,13 +16,15 @@ struct Ticks {
     double step = 1;
     bool logarithmic = false;
     bool decades = false;
+    double logarithmicScale = 1.;
 };
-inline double transform(double v, bool logarithmic) {
-    return logarithmic ? std::copysign(std::log1p(std::abs(v)), v) : v;
+inline double transform(double v, bool logarithmic, double scale = 1.) {
+    return logarithmic ? std::copysign(std::log1p(std::abs(v) / scale), v) : v;
 }
-inline Ticks ticks(double lo, double hi, int count = 5, bool logarithmic = false) {
+inline Ticks ticks(double lo, double hi, int count = 5, bool logarithmic = false, double scale = 1.) {
     Ticks t;
     t.logarithmic = logarithmic;
+    t.logarithmicScale = scale;
     if (!std::isfinite(lo) || !std::isfinite(hi) || !(hi > lo))
         return t;
     const double span = hi - lo;
@@ -34,12 +36,12 @@ inline Ticks ticks(double lo, double hi, int count = 5, bool logarithmic = false
         return t;
     const double u = rough / base;
     t.step = (u < 1.5 ? 1 : u < 2.25 ? 2 : u < 3.75 ? 2.5 : u < 7.5 ? 5 : 10) * base;
-    if (logarithmic && transform(hi, true) - transform(lo, true) > 2) {
+    if (logarithmic && transform(hi, true, scale) - transform(lo, true, scale) > 2) {
         if (lo <= 0 && hi >= 0)
             t.major.append(0);
         double largest = std::max(std::abs(lo), std::abs(hi));
         int last = std::min(307, int(std::ceil(std::log10(largest))));
-        double nearest = lo > 0 ? lo : hi < 0 ? -hi : 1;
+        double nearest = lo > 0 ? lo : hi < 0 ? -hi : scale;
         int first = std::max(-307, std::max(last - 12, int(std::floor(std::log10(nearest)))));
         for (int e = first; e <= last; ++e)
             for (int sign : {-1, 1})
@@ -106,11 +108,12 @@ inline QColor curveColor(int index) {
 }
 inline void axis(QPainter &p, const QRectF &r, const Ticks &t, double lo, double hi, bool horizontal,
                  bool down, bool grid, bool minor = true, int fontPoints = 9, bool fineGrid = false) {
-    const double a = transform(lo, t.logarithmic), b = transform(hi, t.logarithmic);
+    const double a = transform(lo, t.logarithmic, t.logarithmicScale);
+    const double b = transform(hi, t.logarithmic, t.logarithmicScale);
     if (!(b > a))
         return;
     auto position = [&](double v) {
-        double f = (transform(v, t.logarithmic) - a) / (b - a);
+        double f = (transform(v, t.logarithmic, t.logarithmicScale) - a) / (b - a);
         return horizontal ? r.left() + f * r.width()
                : down     ? r.top() + f * r.height()
                           : r.bottom() - f * r.height();
