@@ -3959,6 +3959,10 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Could not load the Mask R-CNN inference script.</translation>
         </message>
         <message>
+            <source>无法载入 Mask R-CNN 推理脚本：%1</source>
+            <translation>Could not load the Mask R-CNN inference script: %1</translation>
+        </message>
+        <message>
             <source>正在生成掩膜…</source>
             <translation>Generating masks…</translation>
         </message>

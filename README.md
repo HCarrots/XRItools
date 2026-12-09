@@ -141,7 +141,7 @@ python scripts/roi_maskrcnn.py train --synthetic 2400 --output roi-synthetic.pt
 python scripts/roi_maskrcnn.py train --synthetic 0 --resume roi-synthetic.pt --fine-tune 400 --real-masks annotated.npz --output roi-maskrcnn.pt
 ```
 
-官方发布包已附带 `roi-maskrcnn.pt`，在识别窗口选择装有推理依赖的 Python 可执行文件即可。自行训练的权重也可在同一窗口选择。Linux CMake 打包时可通过 `-DXRI_ROI_MODEL=/path/to/roi-maskrcnn.pt` 附带权重。
+官方发布包已附带 `roi-maskrcnn.pt`，在识别窗口选择装有推理依赖的 Python 可执行文件即可。自行训练的权重也可在同一窗口选择。便携包和安装包的 `scripts/` 目录同时附带推理、训练和标定辅助脚本；识别功能优先载入可执行文件旁的 `scripts/roi_maskrcnn.py`，该文件不存在时再从程序内置副本解压到临时目录。Linux CMake 打包时可通过 `-DXRI_ROI_MODEL=/path/to/roi-maskrcnn.pt` 附带权重。
 
 ## 第二步：谱学处理
 

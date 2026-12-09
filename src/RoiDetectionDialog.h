@@ -4,6 +4,7 @@
 #include <QProcess>
 #include "Save.h"
 #include <QWidget>
+#include <memory>
 
 class QComboBox;
 class QDoubleSpinBox;
@@ -27,6 +28,7 @@ class RoiDetectionDialog : public QWidget {
   private:
     void inspectSource();
     bool syncBrowserSource();
+    bool ensureWorkDirectory();
     void updateFrameRange();
     void run();
     void completed(int code, QProcess::ExitStatus status);
@@ -36,7 +38,7 @@ class RoiDetectionDialog : public QWidget {
     void setRunning(bool running);
     void resizePreview();
 
-    FileCommit::ScratchDirectory m_work;
+    std::unique_ptr<FileCommit::ScratchDirectory> m_work;
     QProcess m_process;
     QString m_browserSource, m_source;
     QStackedWidget *m_pages = nullptr;

@@ -318,6 +318,15 @@ void RoiDetectionDialog::setRunning(bool running) {
     m_matchCurrent->setEnabled(!running && m_table->rowCount() > 0);
 }
 
+bool RoiDetectionDialog::ensureWorkDirectory() {
+    if (m_work && m_work->isValid() && QFileInfo(m_work->path()).isDir())
+        return true;
+    // The dialog is reused for the whole session, so a cleanup tool may remove the
+    // scratch directory between runs. Recreate it instead of failing the run.
+    m_work = std::make_unique<FileCommit::ScratchDirectory>();
+    return m_work->isValid() && QFileInfo(m_work->path()).isDir();
+}
+
 void RoiDetectionDialog::run() {
     if (m_process.state() != QProcess::NotRunning || !m_detector->count())
         return;
@@ -327,13 +336,18 @@ void RoiDetectionDialog::run() {
                            UiTheme::Tone::Warning);
         return;
     }
-    if (!m_work.isValid()) {
+    if (!ensureWorkDirectory()) {
         UiTheme::setStatus(m_message, tr("无法建立识别工作目录。"), UiTheme::Tone::Error);
         return;
     }
-    const auto script = m_work.filePath("roi_maskrcnn.py");
-    if (!QFile::exists(script) && !QFile::copy(":/scripts/roi_maskrcnn.py", script)) {
-        UiTheme::setStatus(m_message, tr("无法载入 Mask R-CNN 推理脚本。"), UiTheme::Tone::Error);
+    // Prefer the script shipped next to the executable. The portable package carries
+    // scripts/roi_maskrcnn.py, so extraction into the system temporary directory is
+    // only the fallback for builds that run from the build tree.
+    const auto shipped =
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("scripts/roi_maskrcnn.py"));
+    const auto script = QFileInfo(shipped).isFile() ? shipped : m_work->filePath(QStringLiteral("roi_maskrcnn.py"));
+    if (!QFile::exists(script) && !QFile::copy(QStringLiteral(":/scripts/roi_maskrcnn.py"), script)) {
+        UiTheme::setStatus(m_message, tr("无法载入 Mask R-CNN 推理脚本：%1").arg(script), UiTheme::Tone::Error);
         return;
     }
     StateStore::set(StateStore::Key::Python, python);
@@ -353,7 +367,7 @@ void RoiDetectionDialog::run() {
                  "--frame", QString::number(m_mode->currentIndex() == 0 ? -1 : m_frame->value()), "--weights",
                  QFileInfo(weights).absoluteFilePath(), "--score", QString::number(m_score->value()),
                  "--mask-threshold", QString::number(m_maskThreshold->value()), "--output",
-                 m_work.filePath("spots.json"), "--preview", m_work.filePath("spots.png")});
+                 m_work->filePath("spots.json"), "--preview", m_work->filePath("spots.png")});
 }
 
 void RoiDetectionDialog::completed(int code, QProcess::ExitStatus status) {
@@ -372,8 +386,9 @@ void RoiDetectionDialog::completed(int code, QProcess::ExitStatus status) {
         UiTheme::setStatus(m_message, tr("识别失败。%1").arg(detail), UiTheme::Tone::Error);
         return;
     }
-    QFile file(m_work.filePath("spots.json"));
-    QPixmap preview(m_work.filePath("spots.png"));
+    const auto work = m_work ? m_work->path() : QString{};
+    QFile file(work.isEmpty() ? QString{} : QDir(work).filePath("spots.json"));
+    QPixmap preview(work.isEmpty() ? QString{} : QDir(work).filePath("spots.png"));
     const auto bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
     const auto object = QJsonDocument::fromJson(bytes).object();
     if (object.value("schema").toString() != ConfigDoc::schema(ConfigDoc::Type::RoiDetection) || preview.isNull()) {

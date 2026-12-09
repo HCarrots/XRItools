@@ -114,6 +114,12 @@ $docsDirectory = Join-Path $OutputDirectory 'docs'
 New-Item -ItemType Directory -Path $docsDirectory -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\docs\data-layout.md", "$projectRoot\docs\artifacts.json",
     "$projectRoot\docs\spectrum-comparison.md", "$projectRoot\docs\spectrum-prediction.md" -Destination $docsDirectory -Force
+# The portable app loads the Mask R-CNN inference script from scripts/ next to the
+# executable and falls back to the embedded copy, so users can inspect or replace it.
+$scriptsDirectory = Join-Path $OutputDirectory 'scripts'
+New-Item -ItemType Directory -Path $scriptsDirectory -Force | Out-Null
+Copy-Item -LiteralPath "$projectRoot\scripts\roi_maskrcnn.py", "$projectRoot\scripts\export-foil-preset.py",
+    "$projectRoot\scripts\plot-dabax-benchmark.py" -Destination $scriptsDirectory -Force
 # Conda packages retain their upstream notices in the package cache.
 $binaryNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter '*.dll' | ForEach-Object { [void]$binaryNames.Add($_.Name) }

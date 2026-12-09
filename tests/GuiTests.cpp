@@ -374,6 +374,17 @@ class GuiTests : public QObject {
         QCOMPARE(results->rowCount(), 0);
         QVERIFY(run->isEnabled() && !exportButton->isEnabled() && !match->isEnabled());
     }
+    void roiInferenceScriptResource() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath(QStringLiteral("roi_maskrcnn.py"));
+        QVERIFY(QFile::copy(QStringLiteral(":/scripts/roi_maskrcnn.py"), path));
+        QFile script(path);
+        QVERIFY(script.open(QIODevice::ReadOnly));
+        const auto contents = script.readAll();
+        QVERIFY(contents.contains("maskrcnn"));
+        QVERIFY(contents.contains("infer"));
+    }
     void matchSavedSpotRois() {
         QTemporaryDir temp;
         const auto source = SpectrumFixture::create(temp.path(), true);
