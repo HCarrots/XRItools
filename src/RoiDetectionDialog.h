@@ -1,8 +1,9 @@
 #pragma once
-
+#include "Save.h"
+#include "SpotRoiPlan.h"
+#include <QMap>
 #include <QPixmap>
 #include <QProcess>
-#include "Save.h"
 #include <QWidget>
 #include <memory>
 
@@ -10,6 +11,7 @@ class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
+class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
@@ -21,38 +23,67 @@ class RoiDetectionDialog : public QWidget {
     explicit RoiDetectionDialog(const QString &source, QWidget *parent = nullptr);
     ~RoiDetectionDialog() override;
     void setBrowserSource(const QString &source);
+    const QString &source() const { return m_source; }
+    const QString &displayedSource() const { return m_source; }
+    bool reviewing() const;
+    void returnToDetection();
+    bool isBusy() const { return m_running; }
+    QJsonArray sampleState() const;
+    void restoreSampleState(const QJsonArray &entries);
+    QString savedScheme(const QString &scan) const;
 
-  protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
+  signals:
+    void contextChanged();
+    void assignmentsChanged();
+    void edited();
+    void schemeSaved(const QString &scan, const QString &path);
+    void spectroscopyRequested(const QString &scan, const QString &path);
 
   private:
+    class ResultPreview;
     void inspectSource();
     bool syncBrowserSource();
-    bool ensureWorkDirectory();
+    int detector() const;
     void updateFrameRange();
-    void run();
+    void changeDetector();
+    void run(bool both);
+    void startWorker();
     void completed(int code, QProcess::ExitStatus status);
-    void exportResult();
-    void loadResultForMatching();
-    void matchAndSave(const QByteArray &result);
+    void finishRun(const QString &message = {}, bool error = false);
+    void displayDetection();
+    void loadReports();
+    void loadSchemes();
+    void showReview();
+    void removeReview();
+    void updateProgress();
+    void markEdited();
+    void savePlan();
     void setRunning(bool running);
-    void resizePreview();
+    QJsonObject currentDraft() const;
+    void restoreCurrentDraft();
+    void rememberDraft();
 
     std::unique_ptr<FileCommit::ScratchDirectory> m_work;
     QProcess m_process;
-    QString m_browserSource, m_source;
+    QString m_browserSource, m_source, m_savedPath;
+    SpotRoiPlan m_plan;
+    QMap<QString, QJsonObject> m_drafts;
+    std::array<QPixmap, 2> m_overlays;
+    std::array<QByteArray, 2> m_previewPng;
     QStackedWidget *m_pages = nullptr;
-    QWidget *m_detection = nullptr;
-    QWidget *m_parameters = nullptr;
-    QLineEdit *m_python = nullptr, *m_weights = nullptr;
+    QWidget *m_detection = nullptr, *m_parameters = nullptr;
+    QLineEdit *m_nativeModel = nullptr;
     QComboBox *m_detector = nullptr, *m_mode = nullptr;
     QSpinBox *m_frame = nullptr;
     QDoubleSpinBox *m_score = nullptr, *m_maskThreshold = nullptr;
-    QLabel *m_message = nullptr, *m_preview = nullptr;
+    QLabel *m_message = nullptr, *m_counts = nullptr, *m_issue = nullptr;
+    QProgressBar *m_progress = nullptr;
+    ResultPreview *m_preview = nullptr;
     QTableWidget *m_table = nullptr;
-    QPushButton *m_run = nullptr, *m_cancel = nullptr, *m_export = nullptr;
-    QPushButton *m_matchSaved = nullptr, *m_matchCurrent = nullptr;
-    QByteArray m_result;
-    QPixmap m_overlay;
-    bool m_cancelled = false;
+    QPushButton *m_run = nullptr, *m_runBoth = nullptr, *m_cancel = nullptr;
+    QPushButton *m_matchSaved = nullptr, *m_load = nullptr, *m_matchCurrent = nullptr;
+    QPushButton *m_save = nullptr, *m_use = nullptr;
+    QList<int> m_queue;
+    int m_runningDetector = -1;
+    bool m_running = false, m_cancelled = false, m_resumeReview = false;
 };

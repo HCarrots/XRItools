@@ -1,5 +1,5 @@
 #pragma once
-#include "ComptonProfileModel.h"
+#include "SpectrumProcessing.h"
 #include <array>
 
 using SpectrumWindows = QVector<QPair<double, double>>;
@@ -17,14 +17,33 @@ struct StagedSpectrumFit {
     QMap<BackgroundComponent, CrystalBackground> terms;
     CrystalBackground total;
 };
+struct StagedBackgroundResult {
+    QMap<QString, StagedSpectrumFit> spectra;
+    QMap<QString, QString> failures;
+    QJsonObject parameters;
+};
 QString backgroundComponentKey(BackgroundComponent);
+QString effectiveHfTable(const QString &path);
 QStringList backgroundHfShellSelection(const QString &text);
+struct HfShellInfo {
+    double bindingEv;
+    QString edge;
+};
+struct DabaxShellSpectrum {
+    QString id;
+    HfShellInfo info;
+    QVector<double> structureFactor;
+};
+struct DabaxResponse {
+    QVector<double> momentumAu;
+    QVector<DabaxShellSpectrum> shells;
+};
+DabaxResponse dabaxResponse(const QString &composition, SpectrumGeometry, const QVector<double> &lossEv);
 struct HfShellSelection {
     QStringList identifiers, missing;
 };
 QMap<QString, HfShellInfo> backgroundHfShells(const QString &table, const QString &composition);
 HfShellSelection resolveHfShellSelection(const QMap<QString, HfShellInfo> &, const QStringList &);
-SpectrumWindows backgroundFitWindows(BackgroundComponent, const StagedBackgroundSettings &);
 CrystalBackground fitBackgroundComponent(BackgroundComponent, const StagedBackgroundSettings &,
                                          const QVector<double> &energy, const QVector<double> &residual,
                                          SpectrumGeometry, const std::atomic_bool &stop);
@@ -36,6 +55,19 @@ struct ComptonSettings {
     QString hfTable, composition;
     SpectrumWindows normalization, coreTail, cleanReference, highResidual, lowLinear;
 };
+// Step 6 builds a reusable measured profile. Step 7 never subtracts the HF
+// core of the target crystal. Both use the Scattering::pz sign convention.
+struct ValenceSettings {
+    ComptonSettings hf;
+    QStringList references;
+    SpectrumWindows protectedWindows;
+    double sigmaAu = .08, riseAu = .35, decayAu = 1.2;
+};
+ValenceReference buildValenceReference(const ProcessedSpectrum &wide, const ValenceSettings &,
+                                        const std::atomic_bool &stop);
+StagedSpectrumFit subtractValenceReference(const ProcessedSpectrum &wide, const ProcessedSpectrum &target,
+                                          const QString &label, const ValenceSettings &,
+                                          const ValenceReference &, const std::atomic_bool &stop);
 struct ComptonCrystal {
     QVector<double> input, hfCore, valence;
     CrystalBackground fit;

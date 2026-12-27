@@ -1,5 +1,6 @@
 #include "BondVolume.h"
 #include "AnalyzerGeometry.h"
+#include "Compute.h"
 #include <QCoreApplication>
 #include "ImagingIO.h"
 #include <Eigen/QR>
@@ -7,8 +8,10 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <utility>
 
 using namespace ImageUtil;
@@ -99,6 +102,33 @@ struct SpectralIntegral {
 bool supported(const BondVolume &v, qsizetype voxel) {
     const auto yz = v.axes[2].size() * v.axes[3].size();
     return v.sensitivity[voxel / yz] > v.diagnostics.value("x_sensitivity_floor").toDouble();
+}
+
+// Gaussian on X only, with the same four-sigma truncation and reflected edges as gaussian_filter1d.
+void smoothDepth(QVector<double> &field, qsizetype nx, double sigmaBins) {
+    const qsizetype radius = qsizetype(4. * sigmaBins + .5);
+    if (!radius)
+        return;
+    QVector<double> kernel(2 * radius + 1);
+    for (qsizetype k = -radius; k <= radius; ++k)
+        kernel[k + radius] = std::exp(-.5 * k * k / (sigmaBins * sigmaBins));
+    const auto total = std::accumulate(kernel.cbegin(), kernel.cend(), 0.);
+    for (auto &weight : kernel)
+        weight /= total;
+    const auto *weights = kernel.constData();
+    const auto yz = field.size() / nx;
+    auto *values = field.data();
+    tbb::parallel_for(tbb::blocked_range<qsizetype>(0, yz), [&](const auto &range) {
+        QVector<double> profile(nx + 2 * radius);
+        for (auto cell = range.begin(); cell < range.end(); ++cell) {
+            for (qsizetype i = 0; i < profile.size(); ++i) {
+                const auto j = (i - radius + 4 * nx) % (2 * nx);
+                profile[i] = values[(j < nx ? j : 2 * nx - 1 - j) * yz + cell];
+            }
+            for (qsizetype i = 0; i < nx; ++i)
+                values[i * yz + cell] = std::inner_product(weights, weights + kernel.size(), profile.constData() + i, 0.);
+        }
+    });
 }
 } // namespace
 
@@ -214,6 +244,176 @@ QVector<double> BondSpectralMean::spectrum(const DirectVolume &volume, qsizetype
     return result;
 }
 
+QVector<double> BondSpectralMean::field(const DirectVolume &volume, double firstEv, std::optional<double> secondEv,
+                                        bool integrate, const QVector<BondSpectralProcessor> &processors,
+                                        const std::optional<BondSpectralProcessor> &postprocess) const {
+    checkAxis(m_energy);
+    if ((!processors.isEmpty() && processors.size() != m_crystals.size()) ||
+        std::any_of(processors.cbegin(), processors.cend(), [&](const auto &processor) {
+            return processor.coverage().size() != volume.axes[0].size();
+        }) || (postprocess && postprocess->coverage().size() != m_energy.size()))
+        fail(QCoreApplication::translate("BondVolume", "处理能量轴与四维结果不一致。"));
+    if (integrate && !secondEv)
+        fail(QCoreApplication::translate("BondVolume", "积分区间必须递增。"));
+    if (!integrate && secondEv && firstEv == *secondEv)
+        fail(QCoreApplication::translate("BondVolume", "请选择两个不同的能量。"));
+
+    const auto covered = coverage(processors);
+    // A fit or normalization on the mean needs the full spectrum. Otherwise pack just the
+    // grid points contributing to the requested field, including off-grid endpoint neighbors.
+    QVector<qsizetype> indices;
+    QVector<int> offsets(m_energy.size(), -1);
+    auto prepare = [&](Bracket &point) {
+        for (auto *index : {&point.first, &point.last}) {
+            if (!covered[*index] || (postprocess && !postprocess->coverage()[*index]))
+                fail(QCoreApplication::translate("BondVolume", "指定能量所需的通道未收敛，请选择已收敛通道。"));
+            if (postprocess)
+                continue;
+            auto &offset = offsets[*index];
+            if (offset < 0) {
+                offset = int(indices.size());
+                indices.append(*index);
+            }
+            *index = offset;
+        }
+    };
+    std::optional<SpectralIntegral> integral;
+    Bracket first{}, second{};
+    if (integrate) {
+        integral.emplace(m_energy, qMakePair(firstEv, *secondEv));
+        for (auto &point : integral->points)
+            prepare(point);
+    } else {
+        first = bracket(m_energy, firstEv);
+        prepare(first);
+        if (secondEv) {
+            second = bracket(m_energy, *secondEv);
+            prepare(second);
+        }
+    }
+
+    QVector<double> out(volume.voxelCount(), NAN);
+    auto *result = out.data();
+    tbb::parallel_for(tbb::blocked_range<qsizetype>(0, out.size(), 128), [&](const auto &range) {
+        for (auto voxel = range.begin(); voxel < range.end(); ++voxel) {
+            auto row = spectrum(volume, voxel, indices, processors);
+            if (postprocess && !postprocess->apply(row))
+                continue;
+            const auto *data = row.constData();
+            double value = integral ? integral->area(data) : valueAt(data, 1, first);
+            if (secondEv && !integral)
+                value = valueAt(data, 1, second) - value;
+            if (std::isfinite(value))
+                result[voxel] = value;
+        }
+    });
+    return out;
+}
+
+BondCarbonContrast BondImaging::carbonContrast(const DirectVolume &volume, const QVector<qsizetype> &candidates,
+                                               double maxFwhmMm, double minRateHz, double sigmaMm, double supportPercent) {
+    const auto invalid = [] {
+        fail(QCoreApplication::translate("BondVolume", "碳 K 边衬度参数或晶体选择无效。"));
+    };
+    const auto n = volume.voxelCount();
+    if (!n || volume.crystals.size() != volume.rate.size() || volume.channelCovered.size() != volume.axes[0].size() ||
+        !std::isfinite(maxFwhmMm) || maxFwhmMm < 0. || !std::isfinite(minRateHz) || minRateHz < 0. ||
+        !std::isfinite(sigmaMm) || sigmaMm < 0. || !(supportPercent >= 0. && supportPercent < 100.))
+        invalid();
+    const auto &incident = volume.axes[0], &x = volume.axes[1];
+    checkAxis(incident);
+    checkAxis(x);
+    const auto dx = (x.last() - x.first()) / (x.size() - 1);
+    if (sigmaMm > 0.)
+        for (qsizetype i = 1; i < x.size(); ++i)
+            if (sigmaMm > x.last() - x.first() || std::abs(x[i] - x[i - 1] - dx) > 1e-9 * std::max(1., dx))
+                fail(QCoreApplication::translate("BondVolume", "X 轴须等间距，且平滑宽度不能超过测量范围。"));
+
+    // Sample each analyzer on the requested half-eV grid before summing. Only four
+    // spatial fields are needed, independent of the number of crystals and energy points.
+    struct Sample {
+        const float *rate;
+        Bracket interval;
+        double weight;
+    };
+    enum Band { Mid, Side, Pi, Reference };
+    std::array<QVector<Sample>, 4> plan;
+    BondCarbonContrast out;
+    QVector<bool> seen(volume.crystals.size(), false);
+    for (const auto i : candidates) {
+        if (i < 0 || i >= seen.size() || seen[i])
+            invalid();
+        seen[i] = true;
+        const auto &g = volume.crystals[i];
+        if (!(std::isfinite(g.analyzerKev) && g.analyzerKev > 0.) ||
+            (maxFwhmMm > 0. && !(g.fwhmMm > 0. && g.fwhmMm <= maxFwhmMm)))
+            continue;
+        const auto &rate = volume.rate[i];
+        if (rate.size() % n || rate.size() / n != incident.size())
+            invalid();
+        if (minRateHz > 0.) {
+            const auto hz = std::accumulate(rate.cbegin(), rate.cend(), 0.) / (rate.size() / x.size());
+            if (!(hz > minRateHz))
+                continue;
+        }
+        auto loss = incident;
+        for (auto &e : loss)
+            e = (e - g.analyzerKev) * 1000.;
+        if (loss.first() > 284.5 + 1e-9 || loss.last() < 306. - 1e-9)
+            fail(QCoreApplication::translate("BondVolume", "晶体 %1 的能损范围未覆盖碳 K 边所需的 284.5 至 306 eV。").arg(g.label));
+        const auto window = [&](Band band, double lo, double hi, double weight = 1.) {
+            const auto count = int((hi - lo) * 2) + 1;
+            for (int k = 0; k < count; ++k) {
+                const auto b = bracket(loss, lo + .5 * k);
+                if (!volume.channelCovered[b.first] || !volume.channelCovered[b.last])
+                    fail(QCoreApplication::translate("BondVolume", "晶体 %1 的碳 K 边能窗包含未覆盖通道。").arg(g.label));
+                plan[band].append(Sample{rate.constData(), b, weight / count});
+            }
+        };
+        window(Mid, 301., 303.);
+        window(Side, 298., 300., .5);
+        window(Side, 304., 306., .5);
+        window(Pi, 284.5, 286.);
+        window(Reference, 291.5, 293.);
+        out.labels.append(g.label);
+    }
+    if (out.labels.isEmpty())
+        fail(QCoreApplication::translate("BondVolume", "没有符合筛选条件且已标定能量零点的晶体。缺少空间分辨率时，可将最大 FWHM 设为 0。"));
+
+    const auto sumBand = [&](const QVector<Sample> &samples) {
+        QVector<double> field(n, 0.);
+        auto *data = field.data();
+        tbb::parallel_for(tbb::blocked_range<qsizetype>(0, n, 1024), [&](const auto &range) {
+            for (const auto &s : samples)
+                for (auto v = range.begin(); v < range.end(); ++v)
+                    data[v] += s.weight * valueAt(s.rate + v, n, s.interval);
+        });
+        smoothDepth(field, x.size(), sigmaMm / dx);
+        return field;
+    };
+    const auto side = sumBand(plan[Side]), ref = sumBand(plan[Reference]);
+    const double minSide = *std::max_element(side.cbegin(), side.cend()) * supportPercent / 100.;
+    const double minRef = *std::max_element(ref.cbegin(), ref.cend()) * supportPercent / 100.;
+    out.dipPercent = sumBand(plan[Mid]);
+    out.piPercent = sumBand(plan[Pi]);
+    bool valid = false;
+    for (qsizetype v = 0; v < n; ++v) {
+        auto &dip = out.dipPercent[v], &pi = out.piPercent[v];
+        if (side[v] > minSide && ref[v] > minRef) {
+            dip = 100. * (1. - dip / side[v]);
+            pi = 100. * pi / ref[v];
+            if (std::isfinite(dip) && std::isfinite(pi)) {
+                valid = true;
+                continue;
+            }
+        }
+        dip = pi = NAN;
+    }
+    if (!valid)
+        fail(QCoreApplication::translate("BondVolume", "碳 K 边衬度没有有效体素，请检查计数率和强度门槛。"));
+    return out;
+}
+
 BondConcentration BondImaging::concentration(const BondVolume &volume, int offChannel, int onChannel,
                                               double floor, const std::atomic_bool &stop) {
     cancel(stop);
@@ -307,6 +507,10 @@ struct BondSpectralProcessor::Prepared {
     double referenceArea = 0.;
     QVector<int> fitPoints;
 };
+
+const BondSpectralSettings &BondSpectralProcessor::settings() const {
+    return m_prepared->settings;
+}
 
 BondSpectralProcessor::BondSpectralProcessor(const QVector<double> &energy, const QVector<bool> &covered,
                                              BondSpectralSettings settings) {

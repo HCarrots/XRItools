@@ -1,5 +1,6 @@
 #pragma once
 #include "Spectroscopy.h"
+#include "SpectrumSmoothing.h"
 #include <QJsonObject>
 
 struct SpectrumGeometry {
@@ -20,6 +21,12 @@ struct ProcessedSpectrum {
         const auto axis = crystalEnergyEv.constFind(label);
         return axis == crystalEnergyEv.cend() ? energyEv : axis.value();
     }
+};
+// Independent of the crop and sampling of the exported near-edge spectrum.
+struct ValenceReference {
+    QVector<double> pz, measured, symmetric, odd, corrected;
+    QStringList labels;
+    QJsonObject parameters;
 };
 struct SpectrumHdfLayout {
     QString energy = "/entry/spectrum/energy_transfer_ev";
@@ -52,11 +59,21 @@ struct CrystalBackground {
     QJsonObject parameters;
 };
 
+// Optional acquisition-level data for a step-5 export. These implicitly shared
+// arrays stay separate from later background fits and processed grid changes.
+struct SpectrumAirExport {
+    QMap<QString, int> rows;
+    QVector<QVector<double>> summed;
+    QVector<SpectrumScan> scans;
+};
+
 namespace SpectrumProcessing {
 ProcessedSpectrum fromResult(const SpectrumResult &, const CrystalRois &, bool normalized);
 ProcessedSpectrum load(const QString &, const SpectrumHdfLayout &);
 ProcessedSpectrum loadWideReference(const QString &, const SpectrumHdfLayout &, const WideScanCalibration *,
                                     const std::atomic_bool &);
+// Divide by the measured dimensionless response on each crystal's own energy-loss axis.
+ProcessedSpectrum applyTransmission(const ProcessedSpectrum &source, const QString &path);
 SpectrumSamples selectSamples(const ProcessedSpectrum &, const QStringList &crystals, double lo, double hi);
 ProcessedSpectrum spliceCompton(const ProcessedSpectrum &wide, const ProcessedSpectrum &near,
                                 bool averageNear, const std::atomic_bool &);
@@ -68,11 +85,10 @@ CrystalBackground fit(const QVector<double> &energy, const QVector<double> &inte
                       const BackgroundSettings &, const std::atomic_bool &);
 CrystalBackground fitPolynomial(const QVector<double> &energy, const QVector<double> &intensity,
                                 const BackgroundSettings &, int order, const std::atomic_bool &);
-QVector<double> savitzkyGolay(const QVector<double> &energy, const QVector<double> &intensity,
-                             int windowPoints, int order, const QVector<qsizetype> &segmentStarts = {});
 void save(const QString &path, const ProcessedSpectrum &,
           const QMap<QString, CrystalBackground> &backgrounds = {},
-          const QMap<QString, QMap<QString, QVector<double>>> &components = {});
+          const QMap<QString, QMap<QString, QVector<double>>> &components = {},
+          const SpectrumAirExport &air = {}, const ValenceReference *profile = nullptr);
 void saveText(const QString &path, const ProcessedSpectrum &, const QMap<QString, CrystalBackground> &backgrounds,
               const QMap<QString, QMap<QString, QVector<double>>> &components);
 } // namespace SpectrumProcessing

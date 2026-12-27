@@ -1,4 +1,5 @@
 #pragma once
+#include "AirBackground.h"
 #include "AnalyzerGeometry.h"
 #include "CrystalRoi.h"
 #include "HdfFile.h"
@@ -34,6 +35,7 @@ struct SpectrumSettings {
     double qMin = 0, qMax = 10, energyStepEv = 0.2;
     QSet<int> excludedCrystals;
     bool saveIndividualCrystals = false;
+    AirSettings air;
 };
 struct ElasticFit {
     bool converged = false, accepted = false;
@@ -47,6 +49,14 @@ struct SpectrumScan {
     QVector<int> glitches;
     QVector<QVector<double>> raw, filtered;
     QVector<DataSlice> images;
+    AirSettings airSettings;
+    QJsonObject blankChecks;
+    bool airFiltered = false, airNormalized = false;
+    QVector<AirEstimate> air;
+    const QVector<double> &uncorrected(int row, bool useFilter) const {
+        return useFilter ? filtered.at(row) : raw.at(row);
+    }
+    QVector<double> intensity(int row, bool useFilter) const;
 };
 struct ElasticCalibration {
     CrystalRois original, adjusted;
@@ -69,6 +79,9 @@ struct SpectrumResult {
     QVector<bool> included;
     QMap<QString, double> angles;
     QStringList reasons;
+    QVector<QVector<double>> airBackground;
+    QVector<double> airTotal;
+    QJsonObject airProcessing;
 };
 class Spectroscopy {
   public:
@@ -93,7 +106,7 @@ class Spectroscopy {
                               const SpectrumSettings &);
     static QVector<ElasticFit> fitElasticRois(const SpectrumSettings &, const QString &detectorPath,
                                               const QSize &detectorSize, const QVector<QVector<QPoint>> &,
-                                              const std::atomic_bool &, Progress = {});
+                                              const std::atomic_bool &, Progress = {}, SpectrumScan *preview = nullptr);
     static QPair<double, double> momentum(const QString &label, double angleDeg, double incidentKev,
                                           double finalKev, const SpectrumSettings &);
     static QMap<QString, double> readAngles(const QString &file);

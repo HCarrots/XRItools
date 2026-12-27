@@ -3,6 +3,7 @@
 #include <QString>
 #include <QVector>
 #include <limits>
+#include <optional>
 
 namespace compare {
 struct Range {
@@ -11,13 +12,18 @@ struct Range {
     bool valid() const;
 };
 
-enum class NormalizationMode { None, Area, Peak, EdgeStep };
+// EdgeStep preserves the pre-edge division used by older projects.
+enum class NormalizationMode { None, Area, Peak, EdgeJump, EdgeStep };
 struct Normalization {
     NormalizationMode mode = NormalizationMode::Area;
     bool percent = false;
     Range edge{280, 285};
     bool baselineEnabled = false;
     Range baseline{280, 285};
+    std::optional<Range> preEdge, postEdge;
+
+    Range preRange(Range window) const;
+    Range postRange(Range window) const;
 };
 
 struct NormalizedSpectrum {
@@ -25,6 +31,8 @@ struct NormalizedSpectrum {
     double area = std::numeric_limits<double>::quiet_NaN();
     double coverage = 0;
     double divisor = 1;
+    double preMean = std::numeric_limits<double>::quiet_NaN();
+    double postMean = std::numeric_limits<double>::quiet_NaN();
     QString error;
 };
 

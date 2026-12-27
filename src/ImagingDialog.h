@@ -1,7 +1,7 @@
 #pragma once
+#include "AnalysisPage.h"
 #include "Imaging.h"
 #include "Isosurface.h"
-#include <QDialog>
 #include <QFutureWatcher>
 class QTabWidget;
 class QLineEdit;
@@ -17,7 +17,7 @@ class QProgressBar;
 class ScientificPlot;
 class SpectrumPlot;
 class BondFigures;
-class ImagingDialog : public QDialog {
+class ImagingDialog : public AnalysisPage {
     Q_OBJECT
   public:
     explicit ImagingDialog(const QString &sample = {}, QWidget *parent = nullptr);
@@ -25,8 +25,12 @@ class ImagingDialog : public QDialog {
     void selectStep(int);
     void applyConfiguration(const QJsonObject &);
     QJsonObject configuration() const;
+    QJsonObject sampleState() const;
+    QJsonObject projectState() const;
+    void restoreProjectState(const QJsonObject &state);
+    void showSaveStatus(const QString &text, bool error = false) { status(text, error); }
     bool importConfiguration(const QString &);
-    bool loadResult(const QString &directory);
+    bool loadResult(const QString &directory, bool keepProjectSettings = false);
     void start(bool validateOnly = false);
     void setAvailableFiles(const QStringList &files) {
         m_availableFiles = files;
@@ -80,6 +84,7 @@ class ImagingDialog : public QDialog {
     void exclusions(bool exclude);
     QJsonObject m_base;
     QJsonObject m_lastSavedResults;
+    QJsonObject m_offlineView;
     QStringList m_availableFiles;
     QPair<QString, QString> m_pendingRoi;
     QByteArray m_roiBytes;
@@ -107,7 +112,7 @@ class ImagingDialog : public QDialog {
     QDoubleSpinBox *m_lowPercent = nullptr;
     QLabel *m_depthText = nullptr;
     double m_modelMin = 0., m_modelMax = 0.;
-    double m_rotationPeriod = 6.;
+    QDoubleSpinBox *m_rotationPeriod = nullptr;
     std::atomic_bool m_cancel{false};
     QTabWidget *m_tabs = nullptr;
     QWidget *m_inputs = nullptr, *m_parameters = nullptr;

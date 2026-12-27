@@ -20,6 +20,8 @@ struct PixelSpectra {
 };
 struct SpectralComponents {
     QVector<QVector<double>> spectra, covariance; // one curve and one score per candidate pixel
+    // NNMF only. Product of these coefficients and the unit spectra reconstructs the input, in input units.
+    QVector<QVector<double>> loadings;
     double relativeResidual = 0;
     bool converged = true;
 };

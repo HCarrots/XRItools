@@ -1,11 +1,14 @@
 #include "SpectrumProcessing.h"
+#include "PolynomialBasis.h"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include "ImagingIO.h"
 #include <Eigen/Cholesky>
 #include <Eigen/QR>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include "Save.h"
 #include <QTextStream>
@@ -23,20 +26,30 @@ void checkCancelled(const std::atomic_bool &stop) {
     if (stop.load())
         fail(QCoreApplication::translate("SpectrumProcessing", "数据处理已取消。"));
 }
-Eigen::MatrixXd polynomialBasis(const double *energy, qsizetype count, int order, double center, double scale) {
-    Eigen::MatrixXd basis(count, order + 1);
-    basis.col(0).setOnes();
-    const Eigen::ArrayXd x = (Eigen::Map<const Eigen::ArrayXd>(energy, count) - center) / scale;
-    for (int degree = 1; degree <= order; ++degree)
-        basis.col(degree) = basis.col(degree - 1).array() * x;
-    return basis;
+using SpectrumFit::polynomialBasis;
+using SpectrumFit::polynomialValue;
+
+// Keep the duplicate-correction guard even after combining files. Preserve a
+// single common record verbatim, or the distinct records used by mixed inputs.
+void inheritTransmission(QJsonObject &output, const QJsonObject &input) {
+    for (const auto &key : {"transmission", "wide_transmission"}) {
+        const auto item = input.value(key).toObject();
+        if (!item.value("applied").toBool())
+            continue;
+        const auto previous = output.value(key).toObject();
+        if (!previous.value("applied").toBool()) {
+            output.insert(key, item);
+        } else if (previous != item) {
+            auto records = previous.value("records").toArray();
+            if (records.isEmpty())
+                records.append(previous);
+            if (!records.contains(item))
+                records.append(item);
+            output.insert(key, QJsonObject{{"applied", true}, {"records", records}});
+        }
+    }
 }
-double polynomialValue(const Eigen::VectorXd &coefficients, double x) {
-    double value = 0.;
-    for (auto degree = coefficients.size(); degree > 0; --degree)
-        value = value * x + coefficients[degree - 1];
-    return value;
-}
+
 ProcessedSpectrum readSpectrum(const QString &file, const SpectrumHdfLayout &layout) {
     auto axis = HdfFile::inspect(file, layout.energy);
     if (!axis.numeric || axis.dims.size() != 1 || axis.dims[0] < 2 || axis.dims[0] > maxPoints)
@@ -52,6 +65,27 @@ ProcessedSpectrum readSpectrum(const QString &file, const SpectrumHdfLayout &lay
     out.sources = {file};
     auto unitPath = QString(group) + "intensity_unit";
     out.intensityUnit = hdf.contains(unitPath) ? hdf.text(unitPath) : layout.externalIntensityUnit;
+    const auto metadataPath = QString(group) + "processing_json";
+    if ((layout.intensity == SpectrumHdfLayout{}.intensity || layout.intensity == QString(group) + "corrected" ||
+         layout.intensity == QString(group) + "compton_wide_intensity") && hdf.contains(metadataPath)) {
+        const auto doc = QJsonDocument::fromJson(hdf.text(metadataPath).toUtf8());
+        if (!doc.isObject())
+            fail(QCoreApplication::translate("SpectrumProcessing", "无法解析 processing_json，无法确认透过率校正状态。"));
+        const auto metadata = doc.object();
+        for (const auto &key : {"sample_name", "edge_group"})
+            if (metadata.value(key).isString())
+                out.processing.insert(key, metadata.value(key));
+        for (const auto &key : {"air_background", "wide_air_background"})
+            if (metadata.value(key).isObject())
+                out.processing.insert(key, metadata.value(key));
+        for (const auto &key : {"transmission", "wide_transmission"}) {
+            if (!metadata.contains(key))
+                continue;
+            if (!metadata.value(key).toObject().value("applied").isBool())
+                fail(QCoreApplication::translate("SpectrumProcessing", "无法解析 processing_json，无法确认透过率校正状态。"));
+            out.processing.insert(key, metadata.value(key));
+        }
+    }
     out.intensityUnit = out.intensityUnit.trimmed();
     if (out.intensityUnit.isEmpty())
         fail(QCoreApplication::translate("SpectrumProcessing", "请指定强度单位。"));
@@ -223,6 +257,8 @@ ProcessedSpectrum SpectrumProcessing::fromResult(const SpectrumResult &result, c
                                                  bool normalized) {
     ProcessedSpectrum out;
     out.energyEv = result.energyTransferEv;
+    if (!result.airProcessing.isEmpty())
+        out.processing["air_background"] = result.airProcessing;
     out.intensityUnit = normalized ? "Intensity / |I0|" : "Counts";
     for (qsizetype i = 0; i < result.included.size(); ++i)
         if (result.included[i]) {
@@ -286,6 +322,113 @@ ProcessedSpectrum SpectrumProcessing::load(const QString &path, const SpectrumHd
     return result;
 }
 
+ProcessedSpectrum SpectrumProcessing::applyTransmission(const ProcessedSpectrum &source, const QString &path) {
+    if (path.trimmed().isEmpty())
+        return source;
+    for (const auto &key : {"transmission", "wide_transmission"})
+        if (source.processing.value(key).toObject().value("applied").toBool())
+            fail(QCoreApplication::translate("SpectrumProcessing", "输入谱已做透过率校正，请清空透过率表或重新载入未校正的谱。"));
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        fail(file.errorString());
+    // Hash the original bytes, including any BOM and CRLF, in the same pass as parsing.
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    qsizetype lineNumber = 0;
+    auto readLine = [&]() {
+        const auto bytes = file.readLine(1024 * 1024);
+        ++lineNumber;
+        if (file.error() != QFileDevice::NoError)
+            fail(file.errorString());
+        if (!bytes.isValidUtf8() || bytes.contains('\0') || (!bytes.endsWith('\n') && !file.atEnd()))
+            fail(QCoreApplication::translate("SpectrumProcessing", "请使用 UTF-8 制表符分隔的透过率表。"));
+        digest.addData(bytes);
+        auto line = QString::fromUtf8(bytes);
+        if (line.endsWith('\n'))
+            line.chop(1);
+        if (line.endsWith('\r'))
+            line.chop(1);
+        return line;
+    };
+    const auto header = readLine().split('\t');
+    const auto count = header.size() - 1;
+    if (count < 1 || count > maxCrystals || header.first().trimmed() != "loss_eV")
+        fail(QCoreApplication::translate("SpectrumProcessing", "透过率表首列须为 loss_eV，后接 all 或逐晶体列。"));
+    QMap<QString, qsizetype> columns;
+    for (qsizetype i = 0; i < count; ++i) {
+        const auto label = header.at(i + 1).trimmed();
+        if (label.isEmpty() || label == "loss_eV" || columns.contains(label) || (label == "all" && count != 1))
+            fail(QCoreApplication::translate("SpectrumProcessing", "透过率表列名须唯一且非空，all 不能与晶体列混用。"));
+        columns.insert(label, i);
+    }
+    const bool common = columns.contains("all");
+    QVector<double> axis;
+    QVector<QVector<double>> factors(count);
+    while (!file.atEnd()) {
+        const auto line = readLine();
+        if (line.trimmed().isEmpty())
+            continue;
+        const auto fields = line.split('\t');
+        bool ok = false;
+        const auto loss = fields.first().toDouble(&ok);
+        if (!ok || !std::isfinite(loss) || (!axis.isEmpty() && loss <= axis.last()) ||
+            fields.size() != header.size() || axis.size() >= maxPoints || (axis.size() + 1) * count > maxValues)
+            fail(QCoreApplication::translate("SpectrumProcessing", "透过率表第 %1 行的列数、能损顺序或数据量无效。").arg(lineNumber));
+        axis.append(loss);
+        for (qsizetype i = 0; i < count; ++i) {
+            const auto factor = fields.at(i + 1).toDouble(&ok);
+            if (!ok || !std::isfinite(factor) || factor <= 0.)
+                fail(QCoreApplication::translate("SpectrumProcessing", "透过率表第 %1 行的 %2 须为有限正数。")
+                         .arg(lineNumber).arg(header.at(i + 1)));
+            factors[i].append(factor);
+        }
+    }
+    if (axis.size() < 2)
+        fail(QCoreApplication::translate("SpectrumProcessing", "透过率表至少需要两个严格递增的能损点。"));
+
+    auto out = source;
+    auto correct = [&](QMap<QString, QVector<double>> &spectra) {
+        for (auto it = spectra.begin(); it != spectra.end(); ++it) {
+            const auto &label = it.key();
+            const auto col = common ? 0 : columns.value(label, -1);
+            if (col < 0)
+                fail(QCoreApplication::translate("SpectrumProcessing", "透过率表缺少晶体 %1。").arg(label));
+            const auto &response = factors.at(col);
+            const auto &energy = source.energyForCrystal(label);
+            auto &values = it.value();
+            if (energy.size() != values.size())
+                fail(QCoreApplication::translate("SpectrumProcessing", "晶体 %1 的强度长度与能量轴不一致。").arg(label));
+            for (qsizetype i = 0; i < energy.size(); ++i) {
+                const double x = energy[i];
+                // A decimal endpoint can differ by a few ulps on a generated grid.
+                const double tolerance = 8. * std::numeric_limits<double>::epsilon() * std::max(1., std::abs(x));
+                if (!std::isfinite(x) || x < axis.first() - tolerance || x > axis.last() + tolerance)
+                    fail(QCoreApplication::translate("SpectrumProcessing", "透过率表未覆盖晶体 %1 的能损 %2 eV，禁止外推。")
+                             .arg(label).arg(x, 0, 'g', 12));
+                if (std::isnan(values[i]))
+                    continue;
+                const double loss = std::clamp(x, axis.first(), axis.last());
+                const auto j = std::lower_bound(axis.cbegin(), axis.cend(), loss) - axis.cbegin();
+                double factor = response[j];
+                if (loss != axis[j]) {
+                    const double f = (loss - axis[j - 1]) / (axis[j] - axis[j - 1]);
+                    factor = (1. - f) * response[j - 1] + f * response[j];
+                }
+                values[i] /= factor;
+                if (!std::isfinite(values[i]) || !std::isfinite(factor) || factor <= 0.)
+                    fail(QCoreApplication::translate("SpectrumProcessing", "晶体 %1 的透过率校正结果超出数值范围。").arg(label));
+            }
+        }
+    };
+    correct(out.crystals);
+    correct(out.wideCrystals);
+    out.processing["transmission"] = QJsonObject{
+        {"applied", true}, {"operation", "divide"}, {"path", QFileInfo(file).absoluteFilePath()},
+        {"sha256", QString::fromLatin1(digest.result().toHex())}, {"mode", common ? "all" : "per_crystal"},
+        {"loss_min_eV", axis.first()}, {"loss_max_eV", axis.last()}};
+    return out;
+}
+
 ProcessedSpectrum SpectrumProcessing::loadWideReference(const QString &path, const SpectrumHdfLayout &layout,
                                                         const WideScanCalibration *inputs,
                                                         const std::atomic_bool &stop) {
@@ -318,6 +461,7 @@ ProcessedSpectrum SpectrumProcessing::loadWideReference(const QString &path, con
     ProcessedSpectrum out;
     out.sources = {path};
     out.intensityUnit = settings.normalizeXrs ? "Intensity / |I0|" : "Counts";
+    QJsonArray applied, skipped;
     for (qsizetype i = 0; i < calibration.fits.size(); ++i) {
         checkCancelled(stop);
         const auto &roi = calibration.adjusted.items()[i];
@@ -326,7 +470,9 @@ ProcessedSpectrum SpectrumProcessing::loadWideReference(const QString &path, con
         if (!fit.accepted || settings.excludedCrystals.contains(int(i)) || !settings.modules.contains(module) ||
             (!inputs->labels.isEmpty() && !inputs->labels.contains(roi.label)))
             continue;
-        auto values = settings.useFilter ? scan.filtered[i] : scan.raw[i];
+        auto values = scan.intensity(int(i), settings.useFilter);
+        if (settings.air.enabled())
+            (scan.air[i].applied() ? applied : skipped).append(roi.label);
         auto &energy = out.crystalEnergyEv[roi.label];
         energy.reserve(incident.size());
         for (double sample : incident)
@@ -343,6 +489,15 @@ ProcessedSpectrum SpectrumProcessing::loadWideReference(const QString &path, con
         const double scattering = Spectroscopy::analyzerAngle(roi.label, angle, settings.modulePitchDegrees);
         constexpr double radToDeg = 180. / 3.14159265358979323846;
         out.geometry.insert(roi.label, {q / incident.size(), fit.centerKev, scattering * radToDeg});
+    }
+    if (settings.air.enabled()) {
+        if (applied.isEmpty())
+            fail(QCoreApplication::translate("AirBackground",
+                                             "所选晶体均无可用本底。请核对参照区或关闭空气扣除。"));
+        auto metadata = settings.air.metadata();
+        metadata["applied_crystals"] = applied;
+        metadata["skipped_crystals"] = skipped;
+        out.processing["air_background"] = metadata;
     }
     if (out.crystals.isEmpty())
         fail(QCoreApplication::translate("SpectrumProcessing", "原始宽谱没有通过当前 ROI 和弹性标定的晶体。"));
@@ -490,6 +645,13 @@ ProcessedSpectrum SpectrumProcessing::spliceCompton(const ProcessedSpectrum &wid
     out.sources = {wide.sources.join(" | "), near.sources.join(" | ")};
     out.processing = {{"compton_splice", "near_edge_replaces_overlap_without_interpolation"},
                       {"near_edge_scan_divisor", double(divisor)}};
+    if (near.processing.contains("air_background"))
+        out.processing["air_background"] = near.processing["air_background"];
+    if (wide.processing.contains("air_background"))
+        out.processing["wide_air_background"] = wide.processing["air_background"];
+    inheritTransmission(out.processing, near.processing);
+    inheritTransmission(out.processing, {{"wide_transmission", wide.processing.value("transmission")}});
+    inheritTransmission(out.processing, {{"wide_transmission", wide.processing.value("wide_transmission")}});
     return out;
 }
 
@@ -542,6 +704,7 @@ ProcessedSpectrum SpectrumProcessing::replaceEdges(const ProcessedSpectrum &wide
         }
         if (!replaced)
             fail(QCoreApplication::translate("SpectrumProcessing", "近边文件没有可替换的同名晶体强度。"));
+        inheritTransmission(result.processing, edge.processing);
         result.sources.append(edge.sources.join(" | "));
     }
     return result;
@@ -576,6 +739,7 @@ ProcessedSpectrum SpectrumProcessing::stitch(const QStringList &files, const Spe
         out.intensityUnit = input.intensityUnit;
         out.energyEv += input.energyEv;
         out.sources += input.sources;
+        inheritTransmission(out.processing, input.processing);
         for (const auto &label : input.crystals.keys())
             labels.insert(label);
         inputs.append(std::move(input));
@@ -821,75 +985,10 @@ CrystalBackground SpectrumProcessing::fitPolynomial(const QVector<double> &energ
     return result;
 }
 
-QVector<double> SpectrumProcessing::savitzkyGolay(const QVector<double> &energy, const QVector<double> &intensity,
-                                                 int windowPoints, int order,
-                                                 const QVector<qsizetype> &segmentStarts) {
-    if (energy.size() != intensity.size() || windowPoints < 3 || windowPoints % 2 == 0 ||
-        order < 0 || order >= windowPoints - 1)
-        return intensity;
-
-    auto smoothed = intensity;
-    qsizetype first = 0;
-    while (first < energy.size()) {
-        if (!std::isfinite(intensity[first]) || !std::isfinite(energy[first])) {
-            ++first;
-            continue;
-        }
-        const auto split = std::upper_bound(segmentStarts.cbegin(), segmentStarts.cend(), first);
-        const auto limit = split == segmentStarts.cend() ? energy.size() : std::min(*split, energy.size());
-        auto end = first + 1;
-        while (end < limit && std::isfinite(intensity[end]) && std::isfinite(energy[end]) &&
-               energy[end] > energy[end - 1])
-            ++end;
-        auto window = std::min<qsizetype>(windowPoints, end - first);
-        window -= (window + 1) % 2;
-        if (window > order + 1) {
-            const auto half = window / 2;
-            const double spacing = (energy[end - 1] - energy[first]) / (end - first - 1);
-            bool uniform = true;
-            for (auto i = first + 1; i < end && uniform; ++i)
-                uniform = std::abs((energy[i] - energy[first]) - spacing * (i - first)) <= spacing * 1e-7;
-
-            Eigen::MatrixXd weights;
-            if (uniform) {
-                // The same Savitzky–Golay weights apply to every uniform window.
-                const Eigen::MatrixXd basis = polynomialBasis(energy.constData() + first, window, order,
-                                                               energy[first] + spacing * half, spacing * half);
-                weights = basis * basis.colPivHouseholderQr().solve(Eigen::MatrixXd::Identity(window, window));
-            }
-            auto previousStart = first - 1;
-            Eigen::VectorXd coefficients;
-            double center = 0., scale = 1.;
-            for (auto i = first; i < end; ++i) {
-                const auto start = std::clamp(i - half, first, end - window);
-                const Eigen::Map<const Eigen::VectorXd> samples(intensity.constData() + start, window);
-                if (uniform) {
-                    smoothed[i] = weights.row(i - start).dot(samples);
-                    continue;
-                }
-                if (start != previousStart) {
-                    scale = .5 * (energy[start + window - 1] - energy[start]);
-                    center = energy[start] + scale;
-                    const Eigen::MatrixXd basis = polynomialBasis(energy.constData() + start, window, order,
-                                                                   center, scale);
-                    const auto fit = basis.colPivHouseholderQr();
-                    coefficients.resize(0);
-                    if (fit.rank() == order + 1)
-                        coefficients = fit.solve(samples);
-                    previousStart = start;
-                }
-                if (coefficients.size())
-                    smoothed[i] = polynomialValue(coefficients, (energy[i] - center) / scale);
-            }
-        }
-        first = end;
-    }
-    return smoothed;
-}
-
 void SpectrumProcessing::save(const QString &path, const ProcessedSpectrum &data,
                               const QMap<QString, CrystalBackground> &backgrounds,
-                              const QMap<QString, QMap<QString, QVector<double>>> &components) {
+                              const QMap<QString, QMap<QString, QVector<double>>> &components,
+                              const SpectrumAirExport &air, const ValenceReference *profile) {
     if (data.crystals.isEmpty() || data.energyEv.size() < 2)
         fail(QCoreApplication::translate("SpectrumProcessing", "没有可保存的谱学结果。"));
     FileCommit::commitFile(path, [&](const QString &staged) {
@@ -902,22 +1001,65 @@ void SpectrumProcessing::save(const QString &path, const ProcessedSpectrum &data
         hdf.writeText(QString(group) + "intensity_unit", data.intensityUnit);
         if (!data.sources.isEmpty())
             hdf.writeStrings(QString(group) + "source_files", data.sources);
-        auto matrix = [&](const QString &name,
-                          const std::function<QVector<double>(const QString &)> &row) {
+        auto writeRows = [&](const QString &name, qsizetype columns,
+                             const std::function<QVector<double>(const QString &)> &row) {
             QVector<double> values;
-            values.reserve(labels.size() * n);
+            values.reserve(labels.size() * columns);
             for (const auto &label : labels) {
                 auto next = row(label);
-                if (next.size() != n)
+                if (next.size() != columns)
                     fail(QCoreApplication::translate("SpectrumProcessing", "晶体 %1 的强度长度与能量轴不一致。").arg(label));
                 values += next;
             }
-            hdf.write(QString(group) + name, shape, values.constData());
+            hdf.write(QString(group) + name, {quint64(labels.size()), quint64(columns)}, values.constData());
         };
+        auto matrix = [&](const QString &name, const auto &row) { writeRows(name, n, row); };
         matrix("intensity", [&](const QString &label) { return data.crystals.value(label); });
+        if (!air.rows.isEmpty()) {
+            auto summed = [&](const QString &label) { return air.summed.value(air.rows.value(label, -1)); };
+            matrix("air_background", summed);
+            matrix("intensity_before_air", [&](const QString &label) {
+                auto before = data.crystals.value(label);
+                const auto background = summed(label);
+                for (int i = 0; i < n; ++i)
+                    before[i] += background[i];
+                return before;
+            });
+            // Keep the actual incident axis for each repeat. Dark features common
+            // to a detector can disappear when shifted by different elastic centers.
+            for (int i = 0; i < air.scans.size(); ++i) {
+                const auto &scan = air.scans.at(i);
+                const auto prefix = QString("air_scans/%1/").arg(i + 1);
+                const auto count = scan.energyKev.size();
+                hdf.write(QString(group) + prefix + "incident_energy_kev", {quint64(count)},
+                          scan.energyKev.constData());
+                writeRows(prefix + "intensity_before_air", count, [&](const QString &label) {
+                    return scan.uncorrected(air.rows.value(label), scan.airFiltered);
+                });
+                writeRows(prefix + "air_background", count, [&](const QString &label) {
+                    const auto &estimate = scan.air.at(air.rows.value(label));
+                    return estimate.applied() ? estimate.background : QVector<double>(count, 0.);
+                });
+            }
+        }
         if (!data.wideCrystals.isEmpty())
             matrix("compton_wide_intensity",
                    [&](const QString &label) { return data.wideCrystals.value(label); });
+        if (profile) {
+            const QString prefix = QString(group) + "valence_reference/";
+            const auto count = profile->pz.size();
+            auto vector = [&](const QString &name, const QVector<double> &values) {
+                if (count < 2 || values.size() != count)
+                    fail(QCoreApplication::translate("SpectrumProcessing", "价电子参考轮廓长度与动量轴不一致。"));
+                hdf.write(prefix + name, {quint64(count)}, values.constData());
+            };
+            vector("pz_au", profile->pz);
+            vector("measured_j", profile->measured);
+            vector("symmetric_j", profile->symmetric);
+            vector("odd_j", profile->odd);
+            vector("corrected_j", profile->corrected);
+            hdf.writeStrings(prefix + "crystal_labels", profile->labels);
+        }
         if (!data.processing.isEmpty())
             hdf.writeText(
                 QString(group) + "processing_json",

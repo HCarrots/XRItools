@@ -75,6 +75,7 @@ void drawMeshFaces(QPainter &p, const std::array<QVector<SurfaceTriangle>, 2> &m
         const auto &q = face.projected;
         const auto normal = QVector3D::normal(q[1] - q[0], q[2] - q[0]);
         auto color = blend(dark[face.layer], light[face.layer], std::abs(normal.z()));
+        color.setAlpha(colors[face.layer].alpha());
         if (face.lowResponse)
             color.setAlpha(75);
         p.setBrush(color);
@@ -135,18 +136,28 @@ void BondFigures::setSpectralSection(SpectralStyle style, const QVector<double> 
                                      const QVector<double> &x, const QVector<QVector<double>> &rows,
                                      const QString &energyLabel, const QString &intensityLabel,
                                      const QString &sectionLabel,
-                                     std::optional<std::pair<double, double>> depthRange) {
+                                     std::optional<std::pair<double, double>> depthRange,
+                                     const QVector<bool> &filledRows, const QString &fillLabel) {
     m_kind = Kind::Spectral;
     m_spectralStyle = style;
     m_spectralDepthRange = depthRange;
+    m_filledRows = style == SpectralStyle::Waterfall && filledRows.size() == rows.size() ? filledRows : QVector<bool>{};
+    m_fillLabel = m_filledRows.isEmpty() ? QString{} : fillLabel;
     m_axes = {energy, x};
     m_rows = rows;
     std::tie(m_min, m_max) = spectralLimits(rows);
     m_label = energyLabel;
     m_caption = intensityLabel;
     m_sectionLabel = sectionLabel;
-    setAccessibleDescription(sectionLabel);
+    setAccessibleDescription(m_fillLabel.isEmpty() ? sectionLabel : sectionLabel + '\n' + m_fillLabel);
     setToolTip(tr("左键拖动旋转，滚轮缩放，双击复位"));
+    update();
+}
+
+void BondFigures::setWaterfallView() {
+    m_yaw = .30;
+    m_pitch = .54;
+    m_zoom = 1.;
     update();
 }
 
@@ -208,6 +219,7 @@ QWidget *BondFigures::createMeshControls(const QString &prefix) {
         resetMeshDepthRange();
 
     auto *axes = new QCheckBox(tr("显示坐标系"));
+    m_meshAxes = axes;
     axes->setObjectName(prefix + "ShowAxes");
     axes->setChecked(m_meshAxesVisible);
     form->addRow(axes);
@@ -233,6 +245,15 @@ void BondFigures::setMeshDepthAxis(const QVector<double> &axis) {
 void BondFigures::resetMeshDepthRange() {
     if (m_meshFrom && m_meshDepths.size() >= 2)
         WorkflowUi::resetDepthBounds(m_meshFrom, m_meshTo, m_meshDepths);
+    refreshMeshView();
+}
+
+void BondFigures::setMeshDepthRange(double from, double to) {
+    if (!m_meshFrom || !m_meshTo || !(from < to))
+        return;
+    const QSignalBlocker first(m_meshFrom), last(m_meshTo);
+    m_meshFrom->setValue(from);
+    m_meshTo->setValue(to);
     refreshMeshView();
 }
 
@@ -273,6 +294,38 @@ void BondFigures::refreshMeshView() {
 
 bool BondFigures::hasMesh() const {
     return m_kind == Kind::Mesh && (!m_visibleMesh[0].isEmpty() || !m_visibleMesh[1].isEmpty());
+}
+
+QJsonObject BondFigures::projectView() const {
+    QJsonObject view{{"yaw", m_yaw}, {"pitch", m_pitch}, {"zoom", m_zoom}};
+    if (m_kind == Kind::Mesh && m_meshFrom) {
+        view["from"] = m_meshFrom->value();
+        view["to"] = m_meshTo->value();
+        view["axes"] = m_meshAxesVisible;
+        view["caption"] = m_caption;
+        for (int i = 0; i < 2; ++i)
+            if (m_meshColors[i].isValid())
+                view["color" + QString::number(i)] = m_meshColors[i].name(QColor::HexArgb);
+    }
+    return view;
+}
+
+void BondFigures::restoreProjectView(const QJsonObject &view, const QVector<QVector<double>> &axes,
+                                     const SurfaceLayers &layers) {
+    if (view.isEmpty())
+        return;
+    m_yaw = view["yaw"].toDouble(m_yaw);
+    m_pitch = std::clamp(view["pitch"].toDouble(m_pitch), -1.5, 1.5);
+    m_zoom = std::clamp(view["zoom"].toDouble(m_zoom), .55, 2.7);
+    if (m_meshFrom && axes.size() == 3) {
+        const QSignalBlocker first(m_meshFrom), last(m_meshTo);
+        m_meshFrom->setValue(view["from"].toDouble(m_meshFrom->minimum()));
+        m_meshTo->setValue(std::max(m_meshFrom->value(), view["to"].toDouble(m_meshTo->maximum())));
+        m_meshAxes->setChecked(view["axes"].toBool(true));
+        setMesh(axes, layers[0], layers[1], view["caption"].toString(),
+                {QColor(view["color0"].toString()), QColor(view["color1"].toString())});
+    }
+    update();
 }
 
 void BondFigures::setDepthProfile(const QVector<double> &profile, int index, double threshold) {
@@ -501,6 +554,28 @@ void BondFigures::drawSpectralSection(QPainter &p) {
         for (qsizetype layer = 0; layer < x.size(); ++layer) {
             const auto j = farX > .5 ? x.size() - 1 - layer : layer;
             const auto &row = m_rows[j];
+            if (m_filledRows.value(j)) {
+                // Each finite run has its own baseline. A missing channel must leave a gap.
+                const double base = std::clamp(intensityFraction(0.), 0., 1.);
+                const auto foot = [&](qsizetype i) {
+                    return project(energyFraction(e[i]), positionFraction(x[j]), base).screen;
+                };
+                for (qsizetype i = 0; i < e.size();) {
+                    while (i < e.size() && !std::isfinite(row[i]))
+                        ++i;
+                    const auto begin = i;
+                    while (i < e.size() && std::isfinite(row[i]))
+                        ++i;
+                    if (i - begin < 2)
+                        continue;
+                    QPainterPath area(foot(begin));
+                    for (auto k = begin; k < i; ++k)
+                        area.lineTo(vertex(j, k).screen);
+                    area.lineTo(foot(i - 1));
+                    area.closeSubpath();
+                    p.fillPath(area, QColor(151, 151, 151, 130));
+                }
+            }
             for (qsizetype i = 0; i < e.size(); ++i) {
                 if (!std::isfinite(row[i]))
                     continue;
@@ -559,6 +634,20 @@ void BondFigures::drawSpectralSection(QPainter &p) {
         }
     };
     axis(project(0, 1 - farX, 0).screen, project(1, 1 - farX, 0).screen, et, energyFraction);
+    // Mark just the selected bins along X, including runs hidden by spectra in front.
+    if (!singleDepth && !m_filledRows.isEmpty()) {
+        const auto tick = [&](double depth) {
+            return project(1 - farE, positionFraction(depth), 0.).screen;
+        };
+        p.setPen(QPen(QColor(151, 151, 151), 6., Qt::SolidLine, Qt::FlatCap));
+        for (qsizetype i = 0; i < x.size(); ++i) {
+            if (!m_filledRows[i])
+                continue;
+            const double start = i ? (x[i - 1] + x[i]) * .5 : x[i];
+            const double end = i + 1 < x.size() ? (x[i] + x[i + 1]) * .5 : x[i];
+            p.drawLine(tick(start), tick(end));
+        }
+    }
     axis(project(1 - farE, 0, 0).screen, project(1 - farE, 1, 0).screen, xt, positionFraction, singleDepth);
     const auto left = project(farE, 1 - farX, 0).screen.x() < project(1 - farE, farX, 0).screen.x();
     const double vertE = left ? farE : 1 - farE, vertX = left ? 1 - farX : farX;
@@ -581,6 +670,12 @@ void BondFigures::drawSpectralSection(QPainter &p) {
     }
     p.setPen(Qt::black);
     p.drawText(QRectF(8, 8, width() - 16, 24), Qt::AlignCenter, m_sectionLabel);
+    if (!m_fillLabel.isEmpty()) {
+        const auto label = p.fontMetrics().elidedText(m_fillLabel, Qt::ElideRight, width() - 48);
+        const double keyX = (width() - p.fontMetrics().horizontalAdvance(label) - 21.) / 2.;
+        p.fillRect(QRectF(keyX, 37., 14., 10.), QColor(151, 151, 151));
+        p.drawText(QRectF(keyX + 21., 31., width() - keyX - 24., 22.), Qt::AlignVCenter, label);
+    }
     p.drawText(QRectF(8, height() - 45, width() - 16, 21), Qt::AlignCenter,
                tr("%1 · %2 · %3").arg(m_label, m_depthAxisLabel, m_caption));
 }

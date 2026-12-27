@@ -2,9 +2,14 @@
 
 #include "SpectrumSeries.h"
 #include <QHash>
+#include <QJsonObject>
 
 namespace compare {
-enum class ComparisonMode { Overlay, Waterfall, Ratio };
+enum class ComparisonMode { Overlay, Waterfall, Ratio, Difference };
+
+inline bool usesReference(ComparisonMode mode) {
+    return mode == ComparisonMode::Ratio || mode == ComparisonMode::Difference;
+}
 
 struct Comparison {
     ComparisonMode mode = ComparisonMode::Overlay;
@@ -52,6 +57,12 @@ struct CompareProject {
     EnergyGroup &addGroup();
     static bool load(const QString &path, CompareProject &project, QString &error);
     bool save(const QString &path, QString &error) const;
+    QJsonObject state() const;
+    static bool fromState(const QJsonObject &state, CompareProject &project, QString &error);
+
+private:
+    QJsonObject encode(const QString &path) const;
+    static bool decode(const QJsonObject &value, const QString &path, CompareProject &project, QString &error);
 };
 
 QString newId();

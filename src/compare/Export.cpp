@@ -30,19 +30,43 @@ QString numeric(double value) {
     return std::isfinite(value) ? QString::number(value, 'g', 17) : QString{};
 }
 
+void writeSource(QTextStream &stream, qsizetype number, const SpectrumSeries &series) {
+    const auto flag = [](std::optional<bool> value) {
+        return value ? QString::number(*value ? 1 : 0) : QString{};
+    };
+    const SourceSnapshot empty;
+    const auto &source = series.source ? *series.source : empty;
+    stream << "# source\t" << number
+           << "\tpath\t" << field(series.sourcePath.isEmpty() ? source.path : series.sourcePath)
+           << "\tchannel\t" << field(series.channel)
+           << "\tscans\t" << field(source.scans.join(","))
+           << "\tmodule\t" << field(source.module)
+           << "\tcrystal\t" << field(source.crystal)
+           << "\tq_ave_A^-1\t" << (source.q ? numeric(*source.q) : QString{})
+           << "\tdq_ave_A^-1\t" << (source.dq ? numeric(*source.dq) : QString{})
+           << "\tnormalize_xrs\t" << flag(source.normalizeXrs)
+           << "\tnormalize_elastic\t" << flag(source.normalizeElastic)
+           << "\tid\t" << field(series.id) << '\n';
+}
+
 bool writeData(QIODevice &device, const EnergyGroup &group, const QVector<PreparedSeries> &curves) {
     QTextStream stream(&device);
+    const bool withReference = usesReference(group.comparison.mode);
+    const auto comparison = comparisonKey(group.comparison.mode);
     const auto format = ConfigDoc::info(ConfigDoc::Type::CompareSpectra);
     stream << "# schema\t" << format.name << '\t' << format.version << '\n'
            << "# group\t" << field(group.name) << '\n'
            << "# normalization\t" << modeKey(group.normalization.mode) << '\n'
            << "# window_eV\t" << numeric(group.window.low) << '\t' << numeric(group.window.high) << '\n'
-           << "# columns use the union of native energy points; empty cells indicate unavailable samples\n"
+           << "# comparison\t" << comparison << '\n';
+    if (withReference)
+        stream << "# reference\t" << field(group.comparison.reference) << '\t' << field(referenceLabel(group)) << '\n';
+    stream << "# columns use the union of native energy points; empty cells indicate unavailable samples\n"
            << "# series\tlabel\tchannel\tmode\twindow_min_eV\twindow_max_eV\tarea\tcoverage\tpercent\tstatus\n";
     QVector<double> unionEnergy;
     for (qsizetype i = 0; i < curves.size(); ++i) {
         const auto &curve = curves[i];
-        const auto effective = curve.effective;
+        const auto &effective = curve.effective;
         const bool percent = effective.settings.mode == NormalizationMode::Area && effective.settings.percent;
         stream << "# " << i + 1 << '\t' << field(curve.style.displayName) << '\t' << field(curve.style.channel)
                << '\t' << modeKey(effective.settings.mode) << '\t' << numeric(effective.window.low)
@@ -50,6 +74,23 @@ bool writeData(QIODevice &device, const EnergyGroup &group, const QVector<Prepar
                << (curve.normalized.coverage > 0 ? numeric(curve.normalized.area) : QString())
                << '\t' << numeric(curve.normalized.coverage) << '\t' << (percent ? 1 : 0)
                << '\t' << field(curve.error.isEmpty() ? curve.warnings.join(" / ") : curve.error) << '\n';
+        writeSource(stream, i + 1, curve.style);
+        if (curve.style.energyShiftEv != 0.)
+            stream << "# energy_shift_eV\t" << i + 1 << '\t' << numeric(curve.style.energyShiftEv) << '\n';
+        if (curve.style.smoothingWindow)
+            stream << "# smoothing\t" << i + 1 << "\tSavitzky-Golay\twindow_points\t" << curve.style.smoothingWindow
+                   << "\torder\t" << curve.style.smoothingOrder << "\tbefore_normalization\n";
+        if (effective.settings.mode == NormalizationMode::EdgeJump) {
+            const auto pre = effective.settings.preRange(effective.window);
+            const auto post = effective.settings.postRange(effective.window);
+            stream << "# edge-jump\t" << i + 1
+                   << "\tpre_eV\t" << numeric(pre.low) << '\t' << numeric(pre.high)
+                   << "\tpost_eV\t" << numeric(post.low) << '\t' << numeric(post.high)
+                   << "\tpre_mean\t" << numeric(curve.normalized.preMean)
+                   << "\tpost_mean\t" << numeric(curve.normalized.postMean)
+                   << "\tjump\t" << (curve.normalized.values.isEmpty() ? QString() : numeric(curve.normalized.divisor))
+                   << '\n';
+        }
         unionEnergy += curve.energy;
     }
     std::sort(unionEnergy.begin(), unionEnergy.end());
@@ -57,7 +98,14 @@ bool writeData(QIODevice &device, const EnergyGroup &group, const QVector<Prepar
     stream << "energy";
     for (qsizetype i = 0; i < curves.size(); ++i) {
         const auto label = QString::number(i + 1) + '_' + field(curves[i].style.displayName);
-        stream << '\t' << label << "_raw\t" << label << "_normalized";
+        if (curves[i].style.energyShiftEv != 0.)
+            stream << '\t' << label << "_source_energy_eV";
+        stream << '\t' << label << "_raw";
+        if (curves[i].style.smoothingWindow)
+            stream << '\t' << label << "_smoothed";
+        stream << '\t' << label << "_normalized";
+        if (withReference)
+            stream << '\t' << label << '_' << comparison;
     }
     stream << '\n';
     QVector<qsizetype> indices(curves.size(), 0);
@@ -68,10 +116,21 @@ bool writeData(QIODevice &device, const EnergyGroup &group, const QVector<Prepar
             auto &index = indices[i];
             if (index < curve.energy.size() && curve.energy[index] == e) {
                 const auto value = curve.normalized.values.isEmpty() ? QString() : numeric(curve.normalized.values[index]);
-                stream << '\t' << numeric(curve.raw[index]) << '\t' << value;
+                if (curve.style.energyShiftEv != 0.)
+                    stream << '\t' << numeric(curve.originalEnergy.at(index));
+                stream << '\t' << numeric(curve.raw[index]);
+                if (curve.style.smoothingWindow)
+                    stream << '\t' << (index < curve.smoothed.size() ? numeric(curve.smoothed[index]) : QString{});
+                stream << '\t' << value;
+                if (withReference)
+                    stream << '\t' << (index < curve.compared.size() ? numeric(curve.compared[index]) : QString{});
                 ++index;
             } else {
-                stream << "\t\t";
+                stream << (withReference ? "\t\t\t" : "\t\t");
+                if (curve.style.energyShiftEv != 0.)
+                    stream << '\t';
+                if (curve.style.smoothingWindow)
+                    stream << '\t';
             }
         }
         stream << '\n';

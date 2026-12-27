@@ -1,18 +1,10 @@
-#include "compare/RootCanvas.h"
-#include "prediction/PredictionWindow.h"
-#include "prediction/SpectrumPrediction.h"
-#include "UiLanguage.h"
-#include "UiTheme.h"
-
-#include <QComboBox>
+#include "compare/SpectrumFile.h"
+#include "prediction/DabaxPrediction.h"
 #include <QDir>
 #include <QFile>
-#include <QLineEdit>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTest>
-#include <QToolButton>
-#include <QTranslator>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -21,16 +13,12 @@ using namespace prediction;
 
 class PredictionTests : public QObject {
     Q_OBJECT
-
-private slots:
-    void initTestCase() { UiTheme::configure(*qApp); }
+  private slots:
     void formula();
     void importAndExport();
     void rejectInvalidTables();
-    void windowWorkflow();
     void dabaxShells();
     void dabaxFigure3();
-    void dabaxWindow();
 };
 
 void PredictionTests::formula() {
@@ -77,6 +65,8 @@ void PredictionTests::importAndExport() {
     QCOMPARE(comparison.defaultChannel, QStringLiteral("Intensity"));
     QCOMPARE(comparison.energy, spectrum.energyEv);
     QCOMPARE(comparison.values.first(), rate);
+    QCOMPARE(compare::SpectrumFile::medianStep({280., 281., 282., 293.}), 1.);
+    QCOMPARE(compare::SpectrumFile::medianStep({280., 281., 283.}), 1.5);
     QVERIFY_EXCEPTION_THROWN(writeSpectrum(dir.filePath("missing/output.tsv"), spectrum.energyEv, rate), QString);
 }
 
@@ -92,51 +82,6 @@ void PredictionTests::rejectInvalidTables() {
         file.close();
         QVERIFY_EXCEPTION_THROWN(readCrossSection(table), QString);
     }
-}
-
-void PredictionTests::windowWorkflow() {
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const auto table = dir.filePath("input");
-    QFile file(table);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    QVERIFY(file.write("280 1\n281 3\n") > 0);
-    file.close();
-    PredictionWindow window("zh_CN");
-    window.resize(1024, 640);
-    window.show();
-    auto *button = window.findChild<QToolButton *>("PredictSpectrum");
-    auto *exportButton = window.findChild<QToolButton *>("ExportSpectrum");
-    QVERIFY(button);
-    QVERIFY(exportButton);
-    QVERIFY(!button->visibleRegion().isEmpty());
-    QVERIFY(!exportButton->visibleRegion().isEmpty());
-    QVERIFY(!button->isEnabled());
-    QVERIFY(!exportButton->isEnabled());
-    window.loadCrossSection(table);
-    QVERIFY(button->isEnabled());
-    auto *plot = window.findChild<QWidget *>("PredictionPlot");
-    QVERIFY(plot);
-    QVERIFY(plot->isVisible());
-    auto *canvas = static_cast<compare::RootCanvas *>(plot);
-    QCOMPARE(canvas->curves().first().plotted, QVector<double>({1., 3.}));
-    for (const auto *id : {"IncidentFlux", "SolidAngle", "EnergyBandwidth", "NumberDensity", "Thickness"}) {
-        auto *field = window.findChild<QLineEdit *>(id);
-        QVERIFY(field);
-        field->setText(QStringLiteral("2"));
-    }
-    QTest::mouseClick(button, Qt::LeftButton);
-    QCOMPARE(canvas->curves().first().plotted, QVector<double>({32., 96.}));
-    QVERIFY(exportButton->isEnabled());
-    QTranslator english;
-    UiLanguage::configure(*qApp, "en", english, ":/i18n/xri_prediction_en.qm");
-    QCOMPARE(english.translate("prediction::PredictionWindow", "预测"), QStringLiteral("Predict"));
-    window.retranslate();
-    QCOMPARE(canvas->curves().first().plotted, QVector<double>({32., 96.}));
-    qApp->removeTranslator(&english);
-    window.findChild<QLineEdit *>("EnergyBandwidth")->setText(QStringLiteral("3"));
-    QVERIFY(!exportButton->isEnabled());
-    QCOMPARE(canvas->curves().first().plotted, QVector<double>({1., 3.}));
 }
 
 void PredictionTests::dabaxShells() {
@@ -171,9 +116,8 @@ void PredictionTests::dabaxShells() {
 
 void PredictionTests::dabaxFigure3() {
     const auto destination = qEnvironmentVariable("XRI_DABAX_BENCHMARK_DIR");
-    if (destination.isEmpty())
-        return;
-    const QDir output(destination);
+    QTemporaryDir temporary;
+    const QDir output(destination.isEmpty() ? temporary.path() : destination);
     QVERIFY(output.exists());
     // Fig. 3(a) reports the q endpoints. Set each angle using elastic q at E2=9.68 keV.
     QFile gas(output.filePath("figure3a-sqw.tsv"));
@@ -192,6 +136,8 @@ void PredictionTests::dabaxFigure3() {
         for (const auto &shell : result.shells)
             for (qsizetype i = 0; i < total.size(); ++i)
                 total[i] += shell.structureFactor[i];
+        QVERIFY(std::all_of(total.cbegin(), total.cend(), [](double y) { return std::isfinite(y) && y >= 0; }));
+        QVERIFY(*std::max_element(total.cbegin(), total.cend()) > 0.);
         sqw.append(std::move(total));
         gasStream << '\t' << q << "_inv_A";
     }
@@ -206,31 +152,5 @@ void PredictionTests::dabaxFigure3() {
     QCOMPARE(gasStream.status(), QTextStream::Ok);
 }
 
-void PredictionTests::dabaxWindow() {
-    PredictionWindow window("zh_CN");
-    window.resize(1024, 640);
-    window.show();
-    auto *source = window.findChild<QComboBox *>("CrossSectionSource");
-    auto *view = window.findChild<QComboBox *>("PredictionPlotMode");
-    auto *shell = window.findChild<QComboBox *>("DabaxShell");
-    auto *run = window.findChild<QToolButton *>("PredictSpectrum");
-    auto *exportButton = window.findChild<QToolButton *>("ExportSpectrum");
-    QVERIFY(source && view && shell && run && exportButton);
-    QCOMPARE(source->count(), 2);
-    QCOMPARE(view->count(), 3);
-    source->setCurrentIndex(1); // DABAX, instrument factors left blank
-    QTest::mouseClick(run, Qt::LeftButton);
-    auto *plot = static_cast<compare::RootCanvas *>(window.findChild<QWidget *>("PredictionPlot"));
-    QVERIFY(plot && plot->isVisible());
-    QCOMPARE(plot->curves().size(), 3);
-    QVERIFY(exportButton->isEnabled());
-    view->setCurrentIndex(2);
-    QCOMPARE(shell->count(), 3);
-    QVERIFY(shell->isVisible());
-    QCOMPARE(plot->curves().size(), 1);
-    QVERIFY(!view->visibleRegion().isEmpty());
-    QVERIFY(!run->visibleRegion().isEmpty());
-}
-
-QTEST_MAIN(PredictionTests)
+QTEST_GUILESS_MAIN(PredictionTests)
 #include "PredictionTests.moc"

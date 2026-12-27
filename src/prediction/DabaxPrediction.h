@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ComptonProfileModel.h"
+#include "ComptonProcessing.h"
 #include "SpectrumPrediction.h"
 
 namespace prediction {

@@ -2,6 +2,7 @@
 #include "Imaging.h"
 #include "Isosurface.h"
 #include <QImage>
+#include <QStringList>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -54,6 +55,7 @@ class BondSpectralProcessor {
   public:
     BondSpectralProcessor(const QVector<double> &energy, const QVector<bool> &covered, BondSpectralSettings);
     const QVector<bool> &coverage() const;
+    const BondSpectralSettings &settings() const;
     bool apply(QVector<double> &spectrum) const;
 
   private:
@@ -71,6 +73,10 @@ class BondSpectralMean {
     QVector<bool> coverage(const QVector<BondSpectralProcessor> &processors = {}) const;
     QVector<double> spectrum(const DirectVolume &, qsizetype voxel, const QVector<qsizetype> &indices = {},
                              const QVector<BondSpectralProcessor> &processors = {}) const;
+    // Sample, subtract (second - first), or integrate the same energy-loss spectrum as the voxel view.
+    QVector<double> field(const DirectVolume &, double firstEv, std::optional<double> secondEv, bool integrate,
+                          const QVector<BondSpectralProcessor> &processors = {},
+                          const std::optional<BondSpectralProcessor> &postprocess = {}) const;
 
   private:
     struct Sample {
@@ -111,6 +117,11 @@ struct BondConcentration {
     double floor = 0., maxAbsolute = 0.;
 };
 
+struct BondCarbonContrast {
+    QVector<double> dipPercent, piPercent;
+    QStringList labels;
+};
+
 using BondTriangle = SurfaceTriangle;
 
 namespace BondImaging {
@@ -133,6 +144,8 @@ BondReferenceSlice fitReferenceSlice(const BondVolume &, int z, double analyzerK
                                      const std::atomic_bool &);
 BondConcentration concentration(const BondVolume &, int offChannel, int onChannel, double floor,
                                  const std::atomic_bool &);
+BondCarbonContrast carbonContrast(const DirectVolume &volume, const QVector<qsizetype> &candidates,
+                                  double maxFwhmMm, double minRateHz, double sigmaMm, double supportPercent);
 QVector<double> process(const BondVolume &, const QVector<double> &energy, const BondSpectralSettings &,
                         const std::atomic_bool &);
 QVector<double> energySlice(const BondVolume &, const QVector<double> &values, const QVector<double> &energy,

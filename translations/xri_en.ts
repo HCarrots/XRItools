@@ -49,6 +49,13 @@
     </context>
     <context>
         <name>BondVolume</name>
+        <message><source>碳 K 边衬度参数或晶体选择无效。</source><translation>Invalid carbon K-edge parameters or crystal selection.</translation></message>
+        <message><source>没有符合筛选条件且已标定能量零点的晶体。缺少空间分辨率时，可将最大 FWHM 设为 0。</source><translation>No energy-calibrated crystals match these filters. If resolution is unknown, set the maximum FWHM to 0.</translation></message>
+        <message><source>晶体 %1 的能损范围未覆盖碳 K 边所需的 284.5 至 306 eV。</source><translation>Crystal %1 does not cover the required 284.5–306 eV energy-loss range.</translation></message>
+        <message><source>晶体 %1 的碳 K 边能窗包含未覆盖通道。</source><translation>Crystal %1 has missing channels in the carbon K-edge windows.</translation></message>
+        <message><source>X 轴须等间距，且平滑宽度不能超过测量范围。</source><translation>Use uniformly spaced X coordinates and a smoothing width within the measured range.</translation></message>
+        <message><source>碳 K 边衬度没有有效体素，请检查计数率和强度门槛。</source><translation>No valid carbon K-edge voxels. Check count rates and intensity cutoffs.</translation></message>
+        <message><source>请选择两个不同的能量。</source><translation>Select two distinct energies.</translation></message>
         <message><source>找不到输入文件：%1。</source><translation>Input file not found: %1.</translation></message>
         <message><source>输入文件已变化，请重新校验数据和晶体标定。</source><translation>Input files changed. Validate the data and recalibrate the crystals.</translation></message>
         <message><source>Hz/analyser/voxel (I0 归一, I0_ref=%1)</source><translation>Hz/analyser/voxel (I0 normalized, I0_ref=%1)</translation></message>
@@ -319,6 +326,59 @@
     </context>
     <context>
         <name>BondWorkspace</name>
+        <message>
+            <source>返回衬度分析</source>
+            <translation>Back to IXS</translation>
+        </message>
+        <message>
+            <source>四维结果不可用，已保留标定和结果路径：%1</source>
+            <translation>4D results unavailable. Calibration and result path retained: %1</translation>
+        </message>
+        <message>
+            <source>无法创建四维结果目录：%1</source>
+            <translation>Cannot create a 4D results directory: %1</translation>
+        </message>
+        <message>
+            <source>项目的四维结果无法载入：%1</source>
+            <translation>Cannot load the project's 4D results: %1</translation>
+        </message>
+        <message>
+            <source>已载入四维结果，部分显示参数无法恢复：%1</source>
+            <translation>Loaded 4D results. Some display settings could not be restored: %1</translation>
+        </message>
+        <message><source>碳 K 边双衬度</source><translation>Carbon K-edge contrast</translation></message>
+        <message><source>灰色填充金刚石样谱线</source><translation>Shade diamond-like spectra gray</translation></message>
+        <message><source>按全部晶体筛选后的原始谱定位，沿用第 5 步碳 K 边参数。填充不改变当前谱线。</source><translation>Locate layers using raw spectra filtered from all crystals with step 5 carbon K-edge settings. Shading preserves the displayed spectra.</translation></message>
+        <message><source>302 eV 谷深 ≥</source><translation>302 eV dip ≥</translation></message>
+        <message><source>金刚石样 · 谷深 ≥ %1% · %2 层</source><translation>Diamond-like · dip ≥ %1% · %2 layers</translation></message>
+        <message><source> · X = %1 mm</source><translation> · X = %1 mm</translation></message>
+        <message><source> · X = %1–%2 mm</source><translation> · X = %1–%2 mm</translation></message>
+        <message><source>定位用 %1 个晶体的原始谱
+已填灰 %2 / %3 层</source><translation>Mask from %1 raw spectra
+Shaded %2 of %3 layers</translation></message>
+        <message><source>请检查瀑布图的 Y、Z 索引和 X 范围。</source><translation>Check the waterfall Y and Z indices and X range.</translation></message>
+        <message><source>按 302 eV 谱谷聚焦 X 范围</source><translation>Focus X on the 302 eV dip</translation></message>
+        <message><source>碳 K 边等值面设置已更改，请点击「生成等值面」。</source><translation>Carbon K-edge levels changed. Click Generate isosurface to update.</translation></message>
+        <message><source>原能量设置不适用，已重置为当前能区的默认值。</source><translation>Previous settings unavailable. Restored defaults for this energy range.</translation></message>
+        <message><source>没有达到谷深阈值的体素，X 范围保持不变。</source><translation>No voxels reach the dip threshold. X range unchanged.</translation></message>
+        <message><source>最大 FWHM / mm</source><translation>Max FWHM / mm</translation></message>
+        <message><source>最低计数率 / Hz</source><translation>Min rate / Hz</translation></message>
+        <message><source>X 平滑 σ / mm</source><translation>X smoothing σ / mm</translation></message>
+        <message><source>分母下限 / %</source><translation>Denominator floor / %</translation></message>
+        <message><source>关闭</source><translation>Off</translation></message>
+        <message><source>按能量零点对齐原始计数率，求和后沿 X 平滑。分母下限以各参照强度的峰值为基准。</source><translation>Raw count rates are aligned by the energy zeros, summed, then smoothed along X. The floor is a percentage of each reference intensity maximum.</translation></message>
+        <message><source>原始谱 · 筛选后 %1 个晶体</source><translation>Raw spectra · %1 crystals after filtering</translation></message>
+        <message><source>302 eV 谱谷深度 (%)</source><translation>302 eV dip depth (%)</translation></message>
+        <message><source>橙 · 302 谷深 / %</source><translation>Orange · 302 dip / %</translation></message>
+        <message><source>蓝 · 285/292 / %</source><translation>Blue · 285/292 / %</translation></message>
+        <message><source>橙 · 金刚石样谱谷 %1%</source><translation>Orange · Diamond-like dip %1%</translation></message>
+        <message><source>    蓝 · 石墨样 285/292 比值 %1%</source><translation>    Blue · Graphite-like 285/292 ratio %1%</translation></message>
+        <message><source>能量点</source><translation>Energy point</translation></message>
+        <message><source>能量损失 (eV)</source><translation>Energy loss (eV)</translation></message>
+        <message><source>%1 · %2 至 %3</source><translation>%1 · %2 to %3</translation></message>
+        <message><source>范围 %1 至 %2</source><translation>Range %1 to %2</translation></message>
+        <message><source>有效体素 %1 / %2</source><translation>Valid voxels %1 / %2</translation></message>
+        <message><source>请先选择单晶体。</source><translation>Select an individual crystal first.</translation></message>
         <message><source>上一晶体</source><translation>Previous crystal</translation></message>
         <message><source>下一晶体</source><translation>Next crystal</translation></message>
         <message><source>%1 平均</source><translation>%1 mean</translation></message>
@@ -681,8 +741,8 @@
             <translation>Spectral waterfall</translation>
         </message>
         <message>
-            <source>显示能量转移</source>
-            <translation>Show energy transfer</translation>
+            <source>使用能量损失 (eV)</source>
+            <translation>Use energy loss (eV)</translation>
         </message>
         <message>
             <source>待输入</source>
@@ -691,10 +751,6 @@
         <message>
             <source>分析器参考 / keV</source>
             <translation>Analyzer reference / keV</translation>
-        </message>
-        <message>
-            <source>能量坐标设置</source>
-            <translation>Energy axis settings</translation>
         </message>
         <message>
             <source>逐体素线性扣除</source>
@@ -973,12 +1029,8 @@
             <translation>Integrated area (dimensionless)</translation>
         </message>
         <message>
-            <source>积分强度（相对单位 × keV）</source>
-            <translation>Integrated intensity (relative units × keV)</translation>
-        </message>
-        <message>
-            <source>单能量 %1 · %2%3</source>
-            <translation>Single energy %1 · %2%3</translation>
+            <source>单能量 %1 · %2</source>
+            <translation>Single energy %1 · %2</translation>
         </message>
         <message>
             <source> · 通道未收敛，仅供诊断</source>
@@ -1495,9 +1547,128 @@
         <message><source>从样品读取</source><translation>Read from Sample</translation></message>
         <message><source>散射几何</source><translation>Scattering Geometry</translation></message>
         <message><source>平均 q / Å⁻¹</source><translation>Mean q (Å⁻¹)</translation></message>
+        <message><source>校验并标定</source><translation>Validate and Calibrate</translation></message>
+        <message><source>自动</source><translation>Auto</translation></message>
+        <message><source>薄膜曝光 / s</source><translation>Foil exposure (s)</translation></message>
+        <message><source>薄膜厚度 / mm</source><translation>Foil thickness (mm)</translation></message>
+        <message><source>参数表须包含逐晶体的行、列位移斜率。</source><translation>The table must include row and column displacement slopes for each crystal.</translation></message>
+        <message><source>选择晶体几何 TSV</source><translation>Select Crystal Geometry TSV</translation></message>
+        <message><source>深度原点</source><translation>Depth origin</translation></message>
+        <message><source>显示偏移 / mm</source><translation>Display offset (mm)</translation></message>
+        <message><source>只平移显示坐标，不改变分箱边界。</source><translation>Shifts the displayed coordinates while keeping bin boundaries fixed.</translation></message>
+        <message><source>能量零点（必填）</source><translation>Energy Zero (Required)</translation></message>
+        <message><source>优先使用通过拟合的弹性峰。没有合格峰时，依次使用晶体几何 TSV 中的 analyzer_kev 和备用值。</source><translation>Accepted elastic peak fits take priority. If a fit is unavailable or rejected, XRI uses analyzer_kev from the crystal geometry TSV, then the fallback value.</translation></message>
+        <message><source>选择弹性峰扫描</source><translation>Select Elastic Scan</translation></message>
+        <message><source>参考扫描校验</source><translation>Reference Scan Check</translation></message>
+        <message><source>不校验</source><translation>Skip check</translation></message>
+        <message><source>只比对</source><translation>Compare only</translation></message>
+        <message><source>比对并标定 M</source><translation>Compare and fit M</translation></message>
+        <message><source>用途</source><translation>Use</translation></message>
+        <message><source>分析器斑点宽度；缺省时结果中的分辨率显示为未知。</source><translation>Analyzer spot width. If left blank, the results show the resolution as unknown.</translation></message>
+        <message><source>模组</source><translation>Module</translation></message>
+        <message><source>读回 / °</source><translation>Readback (°)</translation></message>
+        <message><source>覆盖 / °</source><translation>Override (°)</translation></message>
+        <message><source>留空 = 用读回值</source><translation>Blank uses readback</translation></message>
+        <message><source>尚未标定。</source><translation>Calibration pending.</translation></message>
+        <message><source>I0 标定</source><translation>I0 Calibration</translation></message>
+        <message><source>样品分箱使用 I0 归一</source><translation>Normalize sample counts by I0 during binning</translation></message>
+        <message><source>零点 / keV</source><translation>Energy zero (keV)</translation></message>
+        <message><source>q / Å⁻¹</source><translation>q (Å⁻¹)</translation></message>
+        <message><source>分辨率 / mm</source><translation>Resolution (mm)</translation></message>
+        <message><source>校验</source><translation>Check</translation></message>
+        <message><source>零点来源</source><translation>Zero source</translation></message>
+        <message><source>峰位 / keV</source><translation>Peak position (keV)</translation></message>
+        <message><source>拟合</source><translation>Fit</translation></message>
+        <message><source>FWHM / eV</source><translation>FWHM (eV)</translation></message>
+        <message><source>弹性峰拟合</source><translation>Elastic Peak Fit</translation></message>
+        <message><source>I0 监测</source><translation>I0 Monitor</translation></message>
+        <message><source>输入校验</source><translation>Input Validation</translation></message>
+        <message><source>几何参考扫描（必填）</source><translation>Geometry Reference Scan (Required)</translation></message>
+        <message><source>解析几何比对</source><translation>Analytic Geometry Comparison</translation></message>
+        <message><source>请设置能量零点。选择弹性峰扫描、提供含能量的晶体几何 TSV，或填写备用分析器能量。</source><translation>Set the energy zero. Select an elastic scan, provide a crystal geometry TSV with analyzer energies, or enter a fallback analyzer energy.</translation></message>
+        <message><source>标定 M 需要选择几何参考扫描。</source><translation>Select a geometry reference scan to fit M.</translation></message>
+        <message><source>请先在第 1 步校验数据并完成标定。</source><translation>Validate the data and complete calibration in Step 1 first.</translation></message>
+        <message><source>请至少采用一个具有有效能量零点的晶体。</source><translation>Select at least one crystal with a valid energy zero.</translation></message>
+        <message><source>分析器能量</source><translation>Analyzer energy</translation></message>
+        <message><source>正在校验扫描、标定晶体几何与能量零点…</source><translation>Validating scans and calibrating crystal geometry and energy zeros…</translation></message>
+        <message><source>标定完成。请核对能量零点、I0 和采用的晶体。</source><translation>Calibration complete. Check the energy zeros, I0, and selected crystals.</translation></message>
+        <message><source>从样品文件读取</source><translation>Read from the sample file</translation></message>
+        <message><source>样品文件没有该模组的读回值，请填写覆盖值</source><translation>The sample file has no readback for this module. Enter an override.</translation></message>
+        <message><source>能量零点：未标定</source><translation>Energy zero uncalibrated</translation></message>
+        <message><source>弹性峰</source><translation>Elastic peak</translation></message>
+        <message><source>备用值</source><translation>Fallback</translation></message>
+        <message><source>缺失</source><translation>Missing</translation></message>
+        <message><source>未拟合</source><translation>No fit</translation></message>
+        <message><source>通过</source><translation>Accepted</translation></message>
+        <message><source>未通过</source><translation>Rejected</translation></message>
+        <message><source>尺度 %1 mm/px</source><translation>Scale %1 mm/px</translation></message>
+        <message><source>缺少有效能量零点，不能参与分箱。</source><translation>Binning requires a valid energy zero.</translation></message>
+        <message><source>轨迹 RMS %1 像素</source><translation>Track RMS %1 pixels</translation></message>
+        <message><source>参考扫描截距</source><translation>Reference scan intercept</translation></message>
+        <message><source>x 语义：绝对（参考扫描）</source><translation>Absolute x (reference scan)</translation></message>
+        <message><source>x 语义：相对（锚点 %1）</source><translation>Relative x (anchor %1)</translation></message>
+        <message><source>标尺 %1 px/mm / %2 mm/px · 分辨率 %3</source><translation>Scale %1 px/mm (%2 mm/px) · Resolution %3</translation></message>
+        <message><source>%1 mm</source><translation>%1 mm</translation></message>
+        <message><source>未知（未提供 fwhm_px）</source><translation>unknown (missing fwhm_px)</translation></message>
+        <message><source>标尺：不可用</source><translation>Scale unavailable</translation></message>
+        <message><source>⚠ ROI 投影的深度范围超出参考扫描实测范围。</source><translation>⚠ The projected ROI extends beyond the measured depth range of the reference scan.</translation></message>
+        <message><source>⚠ 部分晶体的几何与参考扫描不一致。</source><translation>⚠ The geometry of some crystals differs from the reference scan. </translation></message>
+        <message><source>⚠ 参考比对没有可比对的晶体。</source><translation>⚠ No crystals are available for comparison with the reference scan. </translation></message>
+        <message><source>混合模式 M=%1</source><translation>Hybrid mode M=%1</translation></message>
+        <message><source>解析几何 M=%1 α=%2°</source><translation>Analytic geometry M=%1 α=%2°</translation></message>
+        <message><source>几何来源：%1</source><translation>Geometry source · %1</translation></message>
+        <message><source>有效能量零点 %1 / %2</source><translation>Valid energy zeros %1 / %2</translation></message>
+        <message><source>&#10;弹性峰拟合通过 %1 / %2</source><translation>&#10;Accepted elastic peak fits %1 / %2</translation></message>
+        <message><source>&#10;已排除 %1 个缺少零点的晶体。</source><translation>&#10;Crystals excluded for missing energy zeros · %1</translation></message>
+        <message><source>校验：未进行</source><translation>Check skipped</translation></message>
+        <message><source>校验：%1 · %2 晶体 · 比值 %3–%4 · %5</source><translation>Check · %1 · %2 crystals · Ratio %3–%4 · %5</translation></message>
+        <message><source>符号一致</source><translation>Signs match</translation></message>
+        <message><source>符号不一致</source><translation>Signs differ</translation></message>
+        <message><source>采用零点 %1 keV（%2）</source><translation>Energy zero %1 keV (%2)</translation></message>
+        <message><source>拟合通过</source><translation>Fit accepted</translation></message>
+        <message><source>拟合未通过 · %1</source><translation>Fit rejected · %1</translation></message>
+        <message><source>实测</source><translation>Measured</translation></message>
+        <message><source>拟合峰位</source><translation>Fitted peak position</translation></message>
+        <message><source>%1 · 弹性峰</source><translation>%1 · Elastic peak</translation></message>
+        <message><source>计数 / I0</source><translation>Counts / I0</translation></message>
+        <message><source>样品 I0</source><translation>Sample I0</translation></message>
+        <message><source>样品逐帧 I0</source><translation>Sample I0 by Frame</translation></message>
+        <message><source>帧号</source><translation>Frame number</translation></message>
+        <message><source>样品 I0 %1</source><translation>Sample I0 %1</translation></message>
+        <message><source>中位数 I0_ref = %1</source><translation>Median I0_ref = %1</translation></message>
+        <message><source>弹性扫描 I0</source><translation>Elastic scan I0</translation></message>
+        <message><source>弹性扫描 I0 %1</source><translation>Elastic scan I0 %1</translation></message>
+        <message><source>弹性峰已按逐帧 I0 归一。</source><translation>Elastic peak counts are normalized by I0 for each frame.</translation></message>
+        <message><source>弹性扫描无 I0 通道，按原始计数拟合。</source><translation>The elastic scan has no I0 channel. The fit uses raw counts.</translation></message>
+        <message><source>nx=%1 · 覆盖 %2…%3 mm · 结果 %4 · 预计峰值 %5</source><translation>nx=%1 · Range %2 to %3 mm · Result %4 · Estimated peak %5</translation></message>
+        <message><source>分辨率 %1 mm</source><translation>Resolution %1 mm</translation></message>
+        <message><source>分辨率未知（未提供 fwhm_px）</source><translation>Resolution unknown (missing fwhm_px)</translation></message>
+        <message><source>采用 %1/%2 · 中位 %3 mm/px · %4</source><translation>Selected %1/%2 · Median %3 mm/px · %4</translation></message>
+        <message><source>Y (mm)</source><translation>Y (mm)</translation></message>
+        <message><source>X (mm)</source><translation>X (mm)</translation></message>
+        <message>
+            <source>数据与 ROI</source>
+            <translation>Data + ROI</translation>
+        </message>
+        <message>
+            <source>标定</source>
+            <translation>Calibration</translation>
+        </message>
+        <message>
+            <source>晶体分箱</source>
+            <translation>Binning</translation>
+        </message>
+        <message>
+            <source>三维结果</source>
+            <translation>3D results</translation>
+        </message>
     </context>
     <context>
         <name>ComptonProcessing</name>
+        <message>
+            <source>能损超出 DABAX 轮廓范围。</source>
+            <translation>Energy loss is outside the DABAX profile range.</translation>
+        </message>
         <message>
             <source>保护能区</source>
             <translation>Protected energy ranges</translation>
@@ -1697,6 +1868,78 @@
         <message>
             <source>重建通道的康普顿截面修正无效。</source>
             <translation>Invalid Compton cross-section correction for a reconstruction channel.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 缺少同名实测谱或能量轴不匹配。</source>
+            <translation>Crystal %1 has no matching measured spectrum or its energy axis does not match.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的能量轴或强度无效。</source>
+            <translation>Invalid energy axis or intensity for crystal %1.</translation>
+        </message>
+        <message>
+            <source>洁净区内可配对的 ±pz 实测点不足。请扩大参考能区，确保覆盖康普顿峰两侧。</source>
+            <translation>Too few measured ±pz pairs in the clean ranges. Extend the reference range to cover both sides of the Compton peak.</translation>
+        </message>
+        <message>
+            <source>有效配对点不能约束奇函数。请检查参考洁净区和奇函数宽度。</source>
+            <translation>The valid pairs do not constrain the odd component. Check the clean reference ranges and both width parameters.</translation>
+        </message>
+        <message>
+            <source>参考洁净区</source>
+            <translation>Clean reference ranges</translation>
+        </message>
+        <message>
+            <source>请选择参考晶体并确认宽谱强度单位。</source>
+            <translation>Select reference crystals and check the intensity unit of the wide-range spectrum.</translation>
+        </message>
+        <message>
+            <source>请检查单一 HF 归一化区间、芯谱比例和价电子截止能。</source>
+            <translation>Specify one HF normalization range and check the core scale and valence cutoff energy.</translation>
+        </message>
+        <message>
+            <source>平滑宽度须非负，奇函数两个宽度须为有限正数。</source>
+            <translation>The smoothing width must be nonnegative. Both widths of the odd component must be finite and positive.</translation>
+        </message>
+        <message>
+            <source>重复选择了参考晶体 %1。</source>
+            <translation>Reference crystal %1 was selected more than once.</translation>
+        </message>
+        <message>
+            <source>参考晶体 %1 的宽谱未覆盖 pz = 0 两侧。</source>
+            <translation>The wide-range scan of reference crystal %1 does not cover both sides of pz = 0.</translation>
+        </message>
+        <message>
+            <source>第 6 步价电子参考轮廓缺失或无效。</source>
+            <translation>The valence reference profile from step 6 is missing or invalid.</translation>
+        </message>
+        <message>
+            <source>宽谱来源或参考参数已改变，请重新构建价电子轮廓。</source>
+            <translation>The wide-range source or reference settings have changed. Rebuild the valence profile.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的宽谱与目标谱分析器能量或散射角不匹配。</source>
+            <translation>The analyzer energy or scattering angle differs between the wide-range and target scans of crystal %1.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的目标谱与同名宽谱、实测参考动量区间没有共同覆盖。</source>
+            <translation>The target and wide-range scans of crystal %1 have no common coverage within the measured reference momentum range.</translation>
+        </message>
+        <message>
+            <source>参考晶体 %1 的洁净区在 pz = 0 每侧至少需两个实测点，请调整拟合窗口。</source>
+            <translation>Adjust the fit windows for reference crystal %1. The clean ranges need at least two measured points on each side of pz = 0.</translation>
+        </message>
+        <message>
+            <source>请指定一个连续的 HF 归一化区间。</source>
+            <translation>Specify a single continuous HF normalization range.</translation>
+        </message>
+        <message>
+            <source>宽谱未完整覆盖 HF 归一化区间，禁止外推。</source>
+            <translation>The wide-range scan must span the entire HF normalization range. Extrapolation is disabled.</translation>
+        </message>
+        <message>
+            <source>HF 归一化区间内有缺失的实测点或模型点。</source>
+            <translation>Measured or modeled values are missing within the HF normalization range.</translation>
         </message>
     </context>
     <context>
@@ -2104,6 +2347,10 @@ Settings (outer to inner): %4</translation>
     </context>
     <context>
         <name>ImagingDialog</name>
+        <message>
+            <source>成像结果不可用，已保留参数和结果路径：%1</source>
+            <translation>Imaging results unavailable. Settings and result path retained: %1</translation>
+        </message>
         <message><source>高级</source><translation>Advanced</translation></message>
         <message><source>计算线程</source><translation>Compute threads</translation></message>
         <message><source>复算边界</source><translation>Recompute Bounds</translation></message>
@@ -3036,6 +3283,30 @@ Settings (outer to inner): %4</translation>
             <translation>3D imaging needs a foil calibration scan. Select a foil NeXus file.</translation>
         </message>
         <message><source>按当前 X 范围导出白底模型，绕 Z 轴旋转。</source><translation>Export the current X range on a white background, rotating about Z.</translation></message>
+        <message>
+            <source>数据与 ROI</source>
+            <translation>Data + ROI</translation>
+        </message>
+        <message>
+            <source>重建参数</source>
+            <translation>Reconstruction</translation>
+        </message>
+        <message>
+            <source>标定检查</source>
+            <translation>Input checks</translation>
+        </message>
+        <message>
+            <source>剖面</source>
+            <translation>Profiles</translation>
+        </message>
+        <message>
+            <source>三维模型</source>
+            <translation>3D model</translation>
+        </message>
+        <message>
+            <source>日志</source>
+            <translation>Log</translation>
+        </message>
     </context>
     <context>
         <name>ImagingIO</name>
@@ -3090,6 +3361,489 @@ Settings (outer to inner): %4</translation>
     </context>
     <context>
         <name>MainWindow</name>
+        <message>
+            <source>谱预测</source>
+            <translation>Spectrum Prediction</translation>
+        </message>
+        <message>
+            <source>用 DABAX 或截面文件预测谱线和计数率</source>
+            <translation>Predict spectra and count rates from DABAX or a cross-section file</translation>
+        </message>
+        <message>
+            <source>谱预测 · %1</source>
+            <translation>Spectrum prediction · %1</translation>
+        </message>
+        <message>
+            <source>预测谱加入数据比较 · %1</source>
+            <translation>Added predicted spectrum to comparison · %1</translation>
+        </message>
+        <message>
+            <source>返回 IXS 衬度</source>
+            <translation>Back to IXS Contrast</translation>
+        </message>
+        <message>
+            <source>IXS 衬度</source>
+            <translation>IXS Contrast</translation>
+        </message>
+        <message>
+            <source>工作区切换</source>
+            <translation>Workspace navigation</translation>
+        </message>
+        <message>
+            <source>返回分析</source>
+            <translation>Back to analysis</translation>
+        </message>
+        <message>
+            <source>返回%1</source>
+            <translation>Back to %1</translation>
+        </message>
+        <message>
+            <source>ROI 扫描文件离线：%1</source>
+            <translation>ROI scan is offline: %1</translation>
+        </message>
+        <message>
+            <source>XRI 项目</source>
+            <translation>XRI project</translation>
+        </message>
+        <message>
+            <source>导入扫描…</source>
+            <translation>Import scans…</translation>
+        </message>
+        <message>
+            <source>当前样品 · %1   /   共 %2 个样品</source>
+            <translation>Current sample · %1   /   %2 samples</translation>
+        </message>
+        <message>
+            <source>第 %1 步 · </source>
+            <translation>Step %1 · </translation>
+        </message>
+        <message>
+            <source>结果文件离线</source>
+            <translation>Result file offline</translation>
+        </message>
+        <message>
+            <source>已分箱，随项目保存</source>
+            <translation>Binned, pending project save</translation>
+        </message>
+        <message>
+            <source>已记录输入校验</source>
+            <translation>Input checks saved</translation>
+        </message>
+        <message>
+            <source>新建项目</source>
+            <translation>New project</translation>
+        </message>
+        <message>
+            <source>新项目.xri</source>
+            <translation>New project.xri</translation>
+        </message>
+        <message>
+            <source>新建项目 %1</source>
+            <translation>Created project %1</translation>
+        </message>
+        <message>
+            <source>尚未保存 · Ctrl+S 保存整个项目</source>
+            <translation>Unsaved · Ctrl+S saves the entire project</translation>
+        </message>
+        <message>
+            <source>项目内容</source>
+            <translation>Project contents</translation>
+        </message>
+        <message>
+            <source>数据与进度</source>
+            <translation>Data and progress</translation>
+        </message>
+        <message>
+            <source>项目日志 · %1 条</source>
+            <translation>Project log · %1 entries</translation>
+        </message>
+        <message>
+            <source>未开始</source>
+            <translation>Not started</translation>
+        </message>
+        <message>
+            <source>已记录参数</source>
+            <translation>Settings saved</translation>
+        </message>
+        <message>
+            <source>已记录参数与结果</source>
+            <translation>Settings and results saved</translation>
+        </message>
+        <message>
+            <source>%1 个扫描文件 · %2 项测量</source>
+            <translation>%1 scan files · %2 measurements</translation>
+        </message>
+        <message>
+            <source>未添加测量</source>
+            <translation>No measurements</translation>
+        </message>
+        <message>
+            <source>%1 项测量</source>
+            <translation>%1 measurements</translation>
+        </message>
+        <message>
+            <source>%1 个扫描</source>
+            <translation>%1 scans</translation>
+        </message>
+        <message>
+            <source>原始谱</source>
+            <translation>Original spectrum</translation>
+        </message>
+        <message>
+            <source>扣背景谱</source>
+            <translation>Background-subtracted spectrum</translation>
+        </message>
+        <message>
+            <source>%1 条谱线</source>
+            <translation>%1 spectra</translation>
+        </message>
+        <message>
+            <source>打开所选</source>
+            <translation>Open selection</translation>
+        </message>
+        <message>
+            <source>IXS · %1</source>
+            <translation>IXS · %1</translation>
+        </message>
+        <message>
+            <source>未命名项目</source>
+            <translation>Untitled project</translation>
+        </message>
+        <message>
+            <source>项目(&amp;P)</source>
+            <translation>&amp;Project</translation>
+        </message>
+        <message>
+            <source>新建项目…</source>
+            <translation>New project…</translation>
+        </message>
+        <message>
+            <source>打开项目…</source>
+            <translation>Open project…</translation>
+        </message>
+        <message>
+            <source>打开项目</source>
+            <translation>Open project</translation>
+        </message>
+        <message>
+            <source>XRI 项目 (*.xri);;旧版工作区与样品 (*.workspace.json *.sample.json);;JSON (*.json)</source>
+            <translation>XRI projects (*.xri);;Legacy workspaces and samples (*.workspace.json *.sample.json);;JSON (*.json)</translation>
+        </message>
+        <message>
+            <source>打开项目工作区</source>
+            <translation>Open project folder</translation>
+        </message>
+        <message>
+            <source>项目工作区不可用：%1</source>
+            <translation>Project workspace unavailable: %1</translation>
+        </message>
+        <message>
+            <source>导入扫描(&amp;I)…</source>
+            <translation>&amp;Import scans…</translation>
+        </message>
+        <message>
+            <source>保存项目</source>
+            <translation>Save project</translation>
+        </message>
+        <message>
+            <source>工作区</source>
+            <translation>Workspace</translation>
+        </message>
+        <message>
+            <source>新建或打开项目，也可以直接拖入扫描文件。保存项目时会保留各样品的分析进度。</source>
+            <translation>Create or open a project, or drop scan files here. Saving the project preserves the analysis progress of every sample.</translation>
+        </message>
+        <message>
+            <source>更新数据比较</source>
+            <translation>Updated data comparison</translation>
+        </message>
+        <message>
+            <source>载入扫描 %1</source>
+            <translation>Loaded scan %1</translation>
+        </message>
+        <message>
+            <source>项目另存为…</source>
+            <translation>Save project as…</translation>
+        </message>
+        <message>
+            <source>项目概览…</source>
+            <translation>Project overview…</translation>
+        </message>
+        <message>
+            <source>项目日志…</source>
+            <translation>Project log…</translation>
+        </message>
+        <message>
+            <source>添加样品…</source>
+            <translation>Add sample…</translation>
+        </message>
+        <message>
+            <source>导入旧版样品…</source>
+            <translation>Import legacy sample…</translation>
+        </message>
+        <message>
+            <source>项目概览</source>
+            <translation>Project overview</translation>
+        </message>
+        <message>
+            <source>保存项目中的全部样品、工作区、分析结果、数据比较和日志</source>
+            <translation>Save all samples, the workspace, analysis results, spectrum comparisons and log</translation>
+        </message>
+        <message>
+            <source>项目 · %1</source>
+            <translation>Project · %1</translation>
+        </message>
+        <message>
+            <source>项目概览 · %1 个样品</source>
+            <translation>Project overview · %1 samples</translation>
+        </message>
+        <message>
+            <source>添加样品</source>
+            <translation>Add sample</translation>
+        </message>
+        <message>
+            <source>将样品 %1 重命名为 %2</source>
+            <translation>Renamed sample %1 to %2</translation>
+        </message>
+        <message>
+            <source>添加样品 %1</source>
+            <translation>Added sample %1</translation>
+        </message>
+        <message>
+            <source>切换到样品 %1</source>
+            <translation>Switched to sample %1</translation>
+        </message>
+        <message>
+            <source>导入的项目</source>
+            <translation>Imported project</translation>
+        </message>
+        <message>
+            <source>导入旧版数据 %1</source>
+            <translation>Imported legacy data from %1</translation>
+        </message>
+        <message>
+            <source>已载入旧版数据。保存时将创建 .xri 项目，保留原文件。</source>
+            <translation>Legacy data loaded. Saving creates an .xri project and keeps your original files intact.</translation>
+        </message>
+        <message>
+            <source>打开项目 %1</source>
+            <translation>Opened project %1</translation>
+        </message>
+        <message>
+            <source>请选择未被原始数据使用的 .xri 项目文件名。</source>
+            <translation>Choose an .xri project filename that is not in use by a source data file.</translation>
+        </message>
+        <message>
+            <source>项目另存为</source>
+            <translation>Save project as</translation>
+        </message>
+        <message>
+            <source>XRI 项目 (*.xri)</source>
+            <translation>XRI projects (*.xri)</translation>
+        </message>
+        <message>
+            <source>已保存项目 %1 · %2 个样品</source>
+            <translation>Saved project %1 · %2 samples</translation>
+        </message>
+        <message>
+            <source>是否保存项目「%1」的修改？项目包含全部 %2 个样品及分析状态。</source>
+            <translation>Save changes to project “%1”? It contains all %2 samples and their analysis state.</translation>
+        </message>
+        <message>
+            <source>谱学 · %1</source>
+            <translation>Spectroscopy · %1</translation>
+        </message>
+        <message>
+            <source>成像 · %1</source>
+            <translation>Imaging · %1</translation>
+        </message>
+        <message>
+            <source>保存整个项目  (Ctrl+S)</source>
+            <translation>Save entire project  (Ctrl+S)</translation>
+        </message>
+        <message>
+            <source>工作区 · %1</source>
+            <translation>Workspace · %1</translation>
+        </message>
+        <message>
+            <source>重命名当前样品…</source>
+            <translation>Rename current sample…</translation>
+        </message>
+        <message>
+            <source>切换样品</source>
+            <translation>Switch sample</translation>
+        </message>
+        <message>
+            <source>保存所有样品和工作区中的数据比较</source>
+            <translation>Save each sample and the workspace comparison</translation>
+        </message>
+        <message>
+            <source>保存当前样品和数据比较</source>
+            <translation>Save the current sample and comparison</translation>
+        </message>
+        <message>
+            <source>工作区 · %1 个样品</source>
+            <translation>Workspace · %1 samples</translation>
+        </message>
+        <message>
+            <source>新建样品</source>
+            <translation>New sample</translation>
+        </message>
+        <message>
+            <source>重命名当前样品</source>
+            <translation>Rename current sample</translation>
+        </message>
+        <message>
+            <source>样品 %1</source>
+            <translation>Sample %1</translation>
+        </message>
+        <message>
+            <source>样品名称</source>
+            <translation>Sample name</translation>
+        </message>
+        <message>
+            <source>请填写一个未被使用的样品名称。</source>
+            <translation>Enter an unused sample name.</translation>
+        </message>
+        <message>
+            <source>添加已有样品</source>
+            <translation>Add existing sample</translation>
+        </message>
+        <message>
+            <source>XRI 样品 (*.sample.json);;JSON (*.json)</source>
+            <translation>XRI sample (*.sample.json);;JSON (*.json)</translation>
+        </message>
+        <message>
+            <source>请选择单个样品文件。</source>
+            <translation>Choose a single sample file.</translation>
+        </message>
+        <message>
+            <source>请等待当前处理完成再切换样品或保存。</source>
+            <translation>Wait for processing to finish before switching samples or saving.</translation>
+        </message>
+        <message>
+            <source>该样品已存在或名称无效。请使用不同的样品名称。</source>
+            <translation>The sample already exists or the name is invalid. Choose another name.</translation>
+        </message>
+        <message>
+            <source>请选择有效的样品。</source>
+            <translation>Select a valid sample.</translation>
+        </message>
+        <message>
+            <source>打开样品或工作区</source>
+            <translation>Open sample or workspace</translation>
+        </message>
+        <message>
+            <source>已从旧工作区载入扫描。保存时将新建样品文件，保留原工作区。</source>
+            <translation>Loaded scans from a legacy workspace. Saving creates a new sample file and preserves the original workspace.</translation>
+        </message>
+        <message>
+            <source>请选择未被原始数据使用的 JSON 文件名。</source>
+            <translation>Choose a JSON file name that is not used by the source data.</translation>
+        </message>
+        <message>
+            <source>已保存，无法记住工作区目录</source>
+            <translation>Saved, but the workspace directory could not be remembered</translation>
+        </message>
+        <message>
+            <source>XRI 工作区 (*.workspace.json)</source>
+            <translation>XRI workspace (*.workspace.json)</translation>
+        </message>
+        <message>
+            <source>XRI 样品 (*.sample.json)</source>
+            <translation>XRI sample (*.sample.json)</translation>
+        </message>
+        <message>
+            <source>已另存当前样品：%1</source>
+            <translation>Saved a separate copy of the sample to %1</translation>
+        </message>
+        <message>
+            <source>已保存：%1</source>
+            <translation>Saved to %1</translation>
+        </message>
+        <message>
+            <source>保存修改</source>
+            <translation>Save changes</translation>
+        </message>
+        <message>
+            <source>是否保存工作区中的样品和数据比较？</source>
+            <translation>Save the samples and comparison in this workspace?</translation>
+        </message>
+        <message>
+            <source>是否保存样品「%1」及数据比较？</source>
+            <translation>Save sample “%1” and its comparison?</translation>
+        </message>
+        <message>
+            <source>请等待当前比较完成，再从样品中选择已保存的谱线。</source>
+            <translation>Wait for the current comparison to finish, then select the saved spectrum from the sample browser.</translation>
+        </message>
+        <message>
+            <source>将本页参数单独导出为配置文件</source>
+            <translation>Export this page’s parameters to a separate configuration file</translation>
+        </message>
+        <message>
+            <source>保存当前样品和工作区  (Ctrl+S)</source>
+            <translation>Save current sample and workspace  (Ctrl+S)</translation>
+        </message>
+        <message>
+            <source>指定工作区目录…</source>
+            <translation>Set workspace directory…</translation>
+        </message>
+        <message>
+            <source>XRI 样品和工作区 (*.sample.json *.workspace.json);;JSON (*.json)</source>
+            <translation>XRI samples and workspaces (*.sample.json *.workspace.json);;JSON (*.json)</translation>
+        </message>
+        <message>
+            <source>打开样品</source>
+            <translation>Open sample</translation>
+        </message>
+        <message>
+            <source>保存样品</source>
+            <translation>Save sample</translation>
+        </message>
+        <message>
+            <source>导出配置…</source>
+            <translation>Export configuration…</translation>
+        </message>
+        <message>
+            <source>导出配置</source>
+            <translation>Export configuration</translation>
+        </message>
+        <message>
+            <source>样品 1</source>
+            <translation>Sample 1</translation>
+        </message>
+        <message>
+            <source>样品</source>
+            <translation>Sample</translation>
+        </message>
+        <message>
+            <source>当前样品</source>
+            <translation>Current sample</translation>
+        </message>
+        <message>
+            <source>新建样品…</source>
+            <translation>New sample…</translation>
+        </message>
+        <message>
+            <source>另存当前样品…</source>
+            <translation>Save current sample as…</translation>
+        </message>
+        <message>
+            <source>打开样品或工作区…</source>
+            <translation>Open sample or workspace…</translation>
+        </message>
+        <message>
+            <source>添加已有样品…</source>
+            <translation>Add existing sample…</translation>
+        </message>
+        <message>
+            <source>保存</source>
+            <translation>Save</translation>
+        </message>
+        <message><source>工具(&amp;T)</source><translation>&amp;Tools</translation></message>
+        <message><source>数据比较</source><translation>Data Comparison</translation></message>
+        <message><source>在主窗口中导入、归一化和比较谱线</source><translation>Import, normalize and compare spectra in the main window</translation></message>
         <message><source>分析(&amp;A)</source><translation>&amp;Analysis</translation></message>
         <message><source>谱学</source><translation>Spectroscopy</translation></message>
         <message><source>成像</source><translation>Imaging</translation></message>
@@ -3644,6 +4398,318 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <source>切片已加载 · 滚轮缩放，双击复位</source>
             <translation>Slice loaded · Scroll to zoom · Double-click to reset</translation>
         </message>
+        <message>
+            <source>批量导入…</source>
+            <translation>Batch import…</translation>
+        </message>
+        <message>
+            <source>操作与快捷键…</source>
+            <translation>Controls and shortcuts…</translation>
+        </message>
+        <message>
+            <source>同一通道</source>
+            <translation>Link channel</translation>
+        </message>
+        <message>
+            <source>切换文件时保持数据集、坐标轴、帧和视图类型。超过范围的索引取末帧。</source>
+            <translation>Keep the dataset, axes, frame and display mode across files. Out-of-range indices use the last frame.</translation>
+        </message>
+        <message>
+            <source>上一个文件</source>
+            <translation>Previous file</translation>
+        </message>
+        <message>
+            <source>下一个文件</source>
+            <translation>Next file</translation>
+        </message>
+        <message>
+            <source>筛选已加载的节点</source>
+            <translation>Filter loaded nodes</translation>
+        </message>
+        <message>
+            <source>已加载的节点中没有匹配项。</source>
+            <translation>No matches among loaded nodes.</translation>
+        </message>
+        <message>
+            <source>在谱学列表中定位此扫描</source>
+            <translation>Locate scan in spectroscopy</translation>
+        </message>
+        <message>
+            <source>复制节点路径</source>
+            <translation>Copy node path</translation>
+        </message>
+        <message>
+            <source>复制文件路径</source>
+            <translation>Copy file path</translation>
+        </message>
+        <message>
+            <source>交换 X 和 Y 轴</source>
+            <translation>Swap X and Y axes</translation>
+        </message>
+        <message>
+            <source>色表</source>
+            <translation>Color map</translation>
+        </message>
+        <message>
+            <source>曲线样式</source>
+            <translation>Curve style</translation>
+        </message>
+        <message>
+            <source>连线</source>
+            <translation>Line</translation>
+        </message>
+        <message>
+            <source>散点</source>
+            <translation>Points</translation>
+        </message>
+        <message>
+            <source>自动模式在每像素超过两个样点时显示散点，放大后恢复连线。</source>
+            <translation>Auto shows points above two samples per pixel and lines when zoomed in.</translation>
+        </message>
+        <message>
+            <source>双击数值返回图形并标出该采样点。</source>
+            <translation>Double-click a value to mark it on the plot.</translation>
+        </message>
+        <message>
+            <source>Ctrl 单击查看表格数值，拖动放大，Shift 拖动平移，双击复位。</source>
+            <translation>Ctrl+click for the table value. Drag to zoom, Shift+drag to pan, double-click to reset.</translation>
+        </message>
+        <message>
+            <source>选中值 %1    双击图形清除标记并复位。</source>
+            <translation>Value %1    Double-click the plot to clear the marker and reset.</translation>
+        </message>
+        <message>
+            <source>复制选区 (Ctrl+C)，右键可选附带行列索引。</source>
+            <translation>Copy selection (Ctrl+C). Right-click the table to include headers.</translation>
+        </message>
+        <message>
+            <source>切片维度</source>
+            <translation>Slice dimension</translation>
+        </message>
+        <message>
+            <source>选择滑块控制的维度，其他索引保持不变</source>
+            <translation>Choose which dimension the slider controls. Other indices stay fixed.</translation>
+        </message>
+        <message>
+            <source>上一帧</source>
+            <translation>Previous frame</translation>
+        </message>
+        <message>
+            <source>下一帧</source>
+            <translation>Next frame</translation>
+        </message>
+        <message>
+            <source>最大索引，从 0 开始</source>
+            <translation>Last index, starting at zero</translation>
+        </message>
+        <message>
+            <source>固定色标</source>
+            <translation>Lock scale</translation>
+        </message>
+        <message>
+            <source>用当前帧的最小值和最大值对比后续帧。超出范围的颜色饱和，原始数值不变。</source>
+            <translation>Compare frames using this frame’s minimum and maximum. Colors saturate outside that range. Data values stay unchanged.</translation>
+        </message>
+        <message>
+            <source>数据浏览</source>
+            <translation>Data browser</translation>
+        </message>
+        <message>
+            <source>批量导入</source>
+            <translation>Batch import</translation>
+        </message>
+        <message>
+            <source>恢复</source>
+            <translation>Restore</translation>
+        </message>
+        <message>
+            <source>手动 ROI</source>
+            <translation>Manual ROI</translation>
+        </message>
+        <message>
+            <source>自动 ROI</source>
+            <translation>Auto ROI</translation>
+        </message>
+        <message>
+            <source>输出目录</source>
+            <translation>Output folder</translation>
+        </message>
+        <message>
+            <source>文件树</source>
+            <translation>File tree</translation>
+        </message>
+        <message>
+            <source>显示或隐藏文件树</source>
+            <translation>Show or hide the file tree</translation>
+        </message>
+        <message>
+            <source>打开 HDF5 / NeXus 数据</source>
+            <translation>Open HDF5 / NeXus data</translation>
+        </message>
+        <message>
+            <source>拖入扫描文件，或从磁盘、数据库和已有工作区开始。</source>
+            <translation>Drop scans here, import local or database files, or restore a workspace.</translation>
+        </message>
+        <message>
+            <source>本地文件…</source>
+            <translation>Local files…</translation>
+        </message>
+        <message>
+            <source>数据集</source>
+            <translation>Dataset</translation>
+        </message>
+        <message>
+            <source>输入数据集路径，按 Enter 跳转</source>
+            <translation>Enter a dataset path and press Enter</translation>
+        </message>
+        <message>
+            <source>数据集路径</source>
+            <translation>Dataset path</translation>
+        </message>
+        <message>
+            <source>能量</source>
+            <translation>Energy</translation>
+        </message>
+        <message>
+            <source>能量回读值</source>
+            <translation>Energy readback</translation>
+        </message>
+        <message>
+            <source>能量设定值</source>
+            <translation>Energy setpoint</translation>
+        </message>
+        <message>
+            <source>优先显示回读值。下拉菜单可指定回读、设定或原始能量通道。</source>
+            <translation>Prefer readback. Use the menu to specify readback, setpoint or the original energy channel.</translation>
+        </message>
+        <message>
+            <source>能量 · 设定</source>
+            <translation>Setpoint</translation>
+        </message>
+        <message>
+            <source>能量 · 回读</source>
+            <translation>Readback</translation>
+        </message>
+        <message>
+            <source>正在定位 %1</source>
+            <translation>Locating %1</translation>
+        </message>
+        <message>
+            <source>当前文件中未找到 %1</source>
+            <translation>No such path in this file — %1</translation>
+        </message>
+        <message>
+            <source>%1 点</source>
+            <translation>%1 points</translation>
+        </message>
+        <message>
+            <source>%1    最小 %2    最大 %3    平均 %4    总和 %5</source>
+            <translation>%1    Min %2    Max %3    Mean %4    Sum %5</translation>
+        </message>
+        <message>
+            <source>展开左侧文件树，或单击上方通道查看数据。可在路径栏输入完整路径并按 Enter。</source>
+            <translation>Expand the file tree or select a channel above. To jump directly to a dataset, enter its path and press Enter.</translation>
+        </message>
+        <message>
+            <source>保存通用 ROI · %1</source>
+            <translation>Saved shared ROI · %1</translation>
+        </message>
+        <message>
+            <source>请等待谱学计算完成，再载入 ROI。</source>
+            <translation>Wait for spectroscopy to finish before loading the ROI.</translation>
+        </message>
+        <message>
+            <source>谱学载入通用 ROI · %1</source>
+            <translation>Loaded shared ROI in spectroscopy · %1</translation>
+        </message>
+        <message>
+            <source>取消并返回单帧</source>
+            <translation>Cancel and return to single frame</translation>
+        </message>
+        <message>
+            <source>单帧</source>
+            <translation>Single</translation>
+        </message>
+        <message>
+            <source>返回上次查看的单帧。</source>
+            <translation>Return to the previous frame.</translation>
+        </message>
+        <message>
+            <source>Σ 帧求和</source>
+            <translation>Σ Sum frames</translation>
+        </message>
+        <message>
+            <source>沿第 0 维逐像素累加原始计数。默认使用全部帧，也可指定首帧和末帧。</source>
+            <translation>Sum raw counts at each pixel along dimension 0. Use all frames or specify a range.</translation>
+        </message>
+        <message>
+            <source>从第 0 帧开始编号，含首帧和末帧。</source>
+            <translation>Frame numbers start at 0. Both endpoints are included.</translation>
+        </message>
+        <message>
+            <source>首帧</source>
+            <translation>First</translation>
+        </message>
+        <message>
+            <source>末帧</source>
+            <translation>Last</translation>
+        </message>
+        <message>
+            <source>全部帧</source>
+            <translation>All frames</translation>
+        </message>
+        <message>
+            <source>将求和范围恢复为整个扫描。</source>
+            <translation>Reset the range to the entire scan.</translation>
+        </message>
+        <message>
+            <source>共 %1 帧</source>
+            <translation>Frames · %1</translation>
+        </message>
+        <message>
+            <source>所选范围超出当前扫描，已返回单帧。</source>
+            <translation>The range exceeds this scan. Switched to a single frame.</translation>
+        </message>
+        <message>
+            <source>第 %1–%2 帧求和 · 共 %3 帧</source>
+            <translation>Sum of frames %1–%2 · %3 total</translation>
+        </message>
+        <message>
+            <source>%1 · 正在累加第 %2–%3 帧</source>
+            <translation>%1 · Summing frames %2–%3</translation>
+        </message>
+        <message>
+            <source>正在逐像素累加原始计数…</source>
+            <translation>Summing raw counts at each pixel…</translation>
+        </message>
+        <message>
+            <source>低q全场空气散射</source>
+            <translation>Low-q Full-field Air Scattering</translation>
+        </message>
+        <message>
+            <source>按当前测量估计或扣除空气散射，检查参照区和扣前扣后谱线。</source>
+            <translation>Estimate or subtract air scattering for the current measurement and review reference regions and spectra.</translation>
+        </message>
+        <message>
+            <source>%1 项测量已启用扣除</source>
+            <translation>Measurements with subtraction enabled · %1</translation>
+        </message>
+        <message>
+            <source>从探测器图像估计弥散本底，对照原图、扣除图和光斑增强预览。</source>
+            <translation>Estimate a diffuse background and compare raw, corrected and enhanced detector images.</translation>
+        </message>
+        <message>
+            <source>逐晶体谱本底</source>
+            <translation>Per-crystal Spectrum Background</translation>
+        </message>
+        <message>
+            <source>导出全场图像 %1</source>
+            <translation>Exported full-field images to %1</translation>
+        </message>
+        <message>
+            <source>选择探测器图像</source>
+            <translation>Select a detector image</translation>
+        </message>
     </context>
     <context>
         <name>QObject</name>
@@ -3795,6 +4861,42 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
     <context>
         <name>RoiDetectionDialog</name>
         <message>
+            <source>全图</source>
+            <translation>Full image</translation>
+        </message>
+        <message>
+            <source>光斑区域</source>
+            <translation>Fit spots</translation>
+        </message>
+        <message>
+            <source>滚轮缩放，拖动平移。点击光斑或编号可定位表格中的测量值。</source>
+            <translation>Scroll to zoom and drag to pan. Click a spot or number to select its measurements.</translation>
+        </message>
+        <message>
+            <source>Mask R-CNN · C++ / CPU</source>
+            <translation>Mask R-CNN · C++ / CPU</translation>
+        </message>
+        <message>
+            <source>XRI Mask R-CNN (*.safetensors)</source>
+            <translation>XRI Mask R-CNN (*.safetensors)</translation>
+        </message>
+        <message>
+            <source>请在识别参数中选择 XRI 的 .safetensors 权重。</source>
+            <translation>Select XRI .safetensors weights in Detection Settings.</translation>
+        </message>
+        <message>
+            <source>无法启动 C++ 识别程序。请检查便携包是否解压完整。%1</source>
+            <translation>Cannot start the native detector. Check that the entire package was extracted. %1</translation>
+        </message>
+        <message>
+            <source>未找到 XRISpot，请完整解压 C++ 便携包。</source>
+            <translation>XRISpot is missing. Extract the complete C++ package.</translation>
+        </message>
+        <message>
+            <source>请检查 C++ 运行库和模型是否完整（退出码 %1）。</source>
+            <translation>Check the native runtime and model (exit code %1).</translation>
+        </message>
+        <message>
             <source>自动识别光斑 ROI</source>
             <translation>Automatic Spot ROI Detection</translation>
         </message>
@@ -3803,28 +4905,8 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Browse…</translation>
         </message>
         <message>
-            <source>扫描文件</source>
-            <translation>Scan file</translation>
-        </message>
-        <message>
-            <source>NeXus / HDF5 (*.nxs *.h5 *.hdf5);;所有文件 (*)</source>
-            <translation>NeXus / HDF5 (*.nxs *.h5 *.hdf5);;All files (*)</translation>
-        </message>
-        <message>
-            <source>Python 环境</source>
-            <translation>Python environment</translation>
-        </message>
-        <message>
-            <source>所有文件 (*)</source>
-            <translation>All files (*)</translation>
-        </message>
-        <message>
             <source>模型权重</source>
             <translation>Model weights</translation>
-        </message>
-        <message>
-            <source>XRI Mask R-CNN (*.pt);;所有文件 (*)</source>
-            <translation>XRI Mask R-CNN (*.pt);;All files (*)</translation>
         </message>
         <message>
             <source>全部帧求和</source>
@@ -3903,18 +4985,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Angle / °</translation>
         </message>
         <message>
-            <source>识别光斑</source>
-            <translation>Detect Spots</translation>
-        </message>
-        <message>
-            <source>取消</source>
-            <translation>Cancel</translation>
-        </message>
-        <message>
-            <source>导出掩膜与参数…</source>
-            <translation>Export Masks and Measurements…</translation>
-        </message>
-        <message>
             <source>取消识别</source>
             <translation>Cancel Detection</translation>
         </message>
@@ -3923,68 +4993,16 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Match Crystals</translation>
         </message>
         <message>
-            <source>载入识别结果…</source>
-            <translation>Load Saved Detection Results…</translation>
-        </message>
-        <message>
-            <source>无法启动 Python。请核对环境路径。%1</source>
-            <translation>Could not start Python. Check the environment path. %1</translation>
-        </message>
-        <message>
-            <source>正在读取探测器数据…</source>
-            <translation>Reading detector data…</translation>
-        </message>
-        <message>
-            <source>正在识别光斑掩膜…</source>
-            <translation>Detecting spot masks…</translation>
-        </message>
-        <message>
             <source>选择探测器和帧范围后运行识别。</source>
             <translation>Select a detector and frame range, then run detection.</translation>
-        </message>
-        <message>
-            <source>请选择含 LAMBDA 或 MINIPIX 探测器数据的扫描文件。</source>
-            <translation>Select a scan containing LAMBDA or MINIPIX detector data.</translation>
-        </message>
-        <message>
-            <source>请指定含 PyTorch 和 torchvision 的 Python 环境及已训练的 XRI 模型。</source>
-            <translation>Select a Python environment with PyTorch and torchvision and a trained XRI model.</translation>
         </message>
         <message>
             <source>无法建立识别工作目录。</source>
             <translation>Could not create the detection working directory.</translation>
         </message>
         <message>
-            <source>无法载入 Mask R-CNN 推理脚本。</source>
-            <translation>Could not load the Mask R-CNN inference script.</translation>
-        </message>
-        <message>
-            <source>无法载入 Mask R-CNN 推理脚本：%1</source>
-            <translation>Could not load the Mask R-CNN inference script: %1</translation>
-        </message>
-        <message>
-            <source>正在生成掩膜…</source>
-            <translation>Generating masks…</translation>
-        </message>
-        <message>
-            <source>正在启动 Mask R-CNN…</source>
-            <translation>Starting Mask R-CNN…</translation>
-        </message>
-        <message>
-            <source>识别已取消</source>
-            <translation>Detection canceled</translation>
-        </message>
-        <message>
             <source>识别已取消。</source>
             <translation>Detection canceled.</translation>
-        </message>
-        <message>
-            <source>未生成掩膜</source>
-            <translation>No masks generated</translation>
-        </message>
-        <message>
-            <source>识别失败。%1</source>
-            <translation>Detection failed. %1</translation>
         </message>
         <message>
             <source>无法读取识别结果。</source>
@@ -3999,20 +5017,8 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Frame %1</translation>
         </message>
         <message>
-            <source>导出掩膜与参数</source>
-            <translation>Export Masks and Measurements</translation>
-        </message>
-        <message>
             <source>JSON (*.json)</source>
             <translation>JSON (*.json)</translation>
-        </message>
-        <message>
-            <source>已保存掩膜与参数到 %1</source>
-            <translation>Saved masks and measurements to %1</translation>
-        </message>
-        <message>
-            <source>保存失败。%1</source>
-            <translation>Could not save. %1</translation>
         </message>
         <message>
             <source>载入自动识别结果</source>
@@ -4021,22 +5027,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>无法读取识别结果。%1</source>
             <translation>Could not read detection results. %1</translation>
-        </message>
-        <message>
-            <source>请选择含有效光斑的自动识别结果。</source>
-            <translation>Select a detection result with valid spots.</translation>
-        </message>
-        <message>
-            <source>识别结果的探测器尺寸无效。</source>
-            <translation>The detector dimensions in the detection result are invalid.</translation>
-        </message>
-        <message>
-            <source>识别结果的尺寸与原始扫描不一致。</source>
-            <translation>The detection result dimensions do not match the original scan.</translation>
-        </message>
-        <message>
-            <source>识别结果中的光斑编号、质心或掩膜无效。</source>
-            <translation>The detection results contain an invalid spot ID, centroid, or mask.</translation>
         </message>
         <message>
             <source>返回识别结果</source>
@@ -4059,10 +5049,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Spot ID</translation>
         </message>
         <message>
-            <source>载入已有方案…</source>
-            <translation>Load Existing Scheme…</translation>
-        </message>
-        <message>
             <source>标记失效</source>
             <translation>Mark Invalid</translation>
         </message>
@@ -4076,11 +5062,7 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         </message>
         <message>
             <source>设置后跳到下一个未设置晶体</source>
-            <translation>Advance to the next unassigned crystal</translation>
-        </message>
-        <message>
-            <source>保存ROI 方案…</source>
-            <translation>Save Shared ROI Scheme…</translation>
+            <translation>Auto-advance</translation>
         </message>
         <message>
             <source>未设置</source>
@@ -4111,24 +5093,8 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Spot %1</translation>
         </message>
         <message>
-            <source>光斑 %1 已匹配 %2。请先清除该晶体的匹配。</source>
-            <translation>Spot %1 is already assigned to %2. Clear that crystal's assignment first.</translation>
-        </message>
-        <message>
             <source>%1 已匹配光斑 %2。</source>
             <translation>Assigned spot %2 to %1.</translation>
-        </message>
-        <message>
-            <source>载入已有方案</source>
-            <translation>Load Existing Scheme</translation>
-        </message>
-        <message>
-            <source>载入会替换本窗口尚未保存的匹配。继续吗？</source>
-            <translation>Loading will replace unsaved assignments in this window. Continue?</translation>
-        </message>
-        <message>
-            <source>载入已有 ROI 方案</source>
-            <translation>Load Existing ROI Scheme</translation>
         </message>
         <message>
             <source>XRI ROI (*.roi.json *.json)</source>
@@ -4137,14 +5103,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>无法读取方案。%1</source>
             <translation>Could not read the scheme. %1</translation>
-        </message>
-        <message>
-            <source>晶体 %1 和 %2 共享探测器像素。请调整匹配或标记其中一个失效。</source>
-            <translation>Crystals %1 and %2 share detector pixels. Change an assignment or mark one crystal invalid.</translation>
-        </message>
-        <message>
-            <source>保存ROI 方案</source>
-            <translation>Save Shared ROI Scheme</translation>
         </message>
         <message>
             <source>XRI ROI (*.roi.json)</source>
@@ -4159,20 +5117,172 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Could not save the scheme. %1</translation>
         </message>
         <message>
-            <source>已保存ROI 方案：%1（手动匹配 %2 个，待设置 %3 个）</source>
-            <translation>Shared ROI scheme saved: %1 (%2 manually matched, %3 unassigned)</translation>
-        </message>
-        <message>
-            <source>已载入原方案。</source>
-            <translation>Existing ROI scheme loaded.</translation>
-        </message>
-        <message>
             <source>请选择含 LAMBDA 或 MINIPIX 数据的文件。</source>
             <translation>Select a file with LAMBDA or MINIPIX data.</translation>
         </message>
         <message>
             <source>选择晶体后，点击对应光斑。</source>
             <translation>Select a crystal, then click its spot.</translation>
+        </message>
+        <message>
+            <source>已确认 %v / %m</source>
+            <translation>%v / %m confirmed</translation>
+        </message>
+        <message>
+            <source>保存通用 ROI…</source>
+            <translation>Save shared ROI…</translation>
+        </message>
+        <message>
+            <source>用于谱学</source>
+            <translation>Use in spectroscopy</translation>
+        </message>
+        <message>
+            <source>识别范围</source>
+            <translation>Frames</translation>
+        </message>
+        <message>
+            <source>识别当前探测器</source>
+            <translation>Detect current</translation>
+        </message>
+        <message>
+            <source>识别两台探测器</source>
+            <translation>Detect both</translation>
+        </message>
+        <message>
+            <source>载入光斑结果…</source>
+            <translation>Load detections…</translation>
+        </message>
+        <message>
+            <source>可同时选择同一扫描的两份旧识别结果。</source>
+            <translation>Select one or both detector reports from the same scan.</translation>
+        </message>
+        <message>
+            <source>合并已有 ROI…</source>
+            <translation>Merge ROI files…</translation>
+        </message>
+        <message>
+            <source>可选择一份或多份兼容的 ROI 方案，补齐未设置的晶体。</source>
+            <translation>Select compatible ROI files to fill unassigned crystals.</translation>
+        </message>
+        <message>
+            <source>请先保存当前通用 ROI。</source>
+            <translation>Save the current shared ROI first.</translation>
+        </message>
+        <message>
+            <source>%1 · 识别光斑 · 图块 %2</source>
+            <translation>%1 · Detecting spots · Tile %2</translation>
+        </message>
+        <message>
+            <source>LAMBDA %1/60   ·   MINIPIX %2/15</source>
+            <translation>LAMBDA %1/60   ·   MINIPIX %2/15</translation>
+        </message>
+        <message>
+            <source>有效 %1 · 失效 %2</source>
+            <translation>Valid %1 · Invalid %2</translation>
+        </message>
+        <message>
+            <source>可以保存一份通用 ROI，供谱学、成像和 IXS 使用。</source>
+            <translation>Ready to save one ROI file for spectroscopy, imaging and IXS.</translation>
+        </message>
+        <message>
+            <source>%1 · 正在生成掩膜…</source>
+            <translation>%1 · Generating masks…</translation>
+        </message>
+        <message>
+            <source>%1 · 正在启动识别…</source>
+            <translation>%1 · Starting detection…</translation>
+        </message>
+        <message>
+            <source>%1 识别失败。%2</source>
+            <translation>Detection failed on %1. %2</translation>
+        </message>
+        <message>
+            <source>   ·   %1 已识别 %2 个</source>
+            <translation>   ·   %1 detected %2 spots</translation>
+        </message>
+        <message>
+            <source>每台探测器请选择一份光斑结果。</source>
+            <translation>Select one detection report per detector.</translation>
+        </message>
+        <message>
+            <source>合并已有 ROI 方案</source>
+            <translation>Merge existing ROI files</translation>
+        </message>
+        <message>
+            <source>已合并 %1 份 ROI 方案。</source>
+            <translation>Merged %1 ROI files.</translation>
+        </message>
+        <message>
+            <source>保存通用 ROI</source>
+            <translation>Save shared ROI</translation>
+        </message>
+        <message>
+            <source>扫描的探测器尺寸已改变，请重新核对。</source>
+            <translation>Detector dimensions have changed. Check the scan again.</translation>
+        </message>
+        <message>
+            <source>已保存通用 ROI · %1</source>
+            <translation>Saved shared ROI · %1</translation>
+        </message>
+        <message>
+            <source>选中未设置</source>
+            <translation>Select pending</translation>
+        </message>
+        <message>
+            <source>只选中当前探测器尚未确认的晶体，不改变其状态。</source>
+            <translation>Select unconfirmed crystals on this detector without changing their status.</translation>
+        </message>
+        <message>
+            <source>切换到 %1</source>
+            <translation>Switch to %1</translation>
+        </message>
+        <message>
+            <source>尚未识别该探测器，可直接识别或载入已有记录。</source>
+            <translation>No detection for this detector. Run detection or load existing data.</translation>
+        </message>
+        <message>
+            <source>选中一个晶体，再点击光斑或编号。绿色为已匹配，黄色为保留的原 ROI。</source>
+            <translation>Select a crystal, then click a spot or number. Green shows matches and yellow shows retained ROIs.</translation>
+        </message>
+        <message>
+            <source>保留掩膜</source>
+            <translation>Retained mask</translation>
+        </message>
+        <message>
+            <source>已标记 %1 个晶体失效。</source>
+            <translation>Crystals marked invalid · %1</translation>
+        </message>
+        <message>
+            <source>已清除 %1 个晶体的设置。</source>
+            <translation>Crystals cleared · %1</translation>
+        </message>
+        <message>
+            <source>补画矩形</source>
+            <translation>Draw ROI</translation>
+        </message>
+        <message>
+            <source>先选一个晶体，再拖动框选漏检的光斑。</source>
+            <translation>Select a crystal, then drag a rectangle around the missing spot.</translation>
+        </message>
+        <message>
+            <source>请先识别当前探测器，获取底图后再补框。</source>
+            <translation>Run detection on this detector to display the scan before drawing.</translation>
+        </message>
+        <message>
+            <source>未检测到光斑。请补画矩形、合并已有 ROI 或核对后标记失效。</source>
+            <translation>No spots found. Draw missing ROIs, merge saved ROIs or review and mark invalid crystals.</translation>
+        </message>
+        <message>
+            <source>在探测器图上拖动框选。松开后自动返回光斑匹配。</source>
+            <translation>Drag to draw on the detector. Release to return to spot matching.</translation>
+        </message>
+        <message>
+            <source>%1 已补画矩形 ROI · %2 × %3 px</source>
+            <translation>%1 · Added rectangular ROI · %2 × %3 px</translation>
+        </message>
+        <message>
+            <source>像素数</source>
+            <translation>Pixels</translation>
         </message>
     </context>
     <context>
@@ -4195,11 +5305,11 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         </message>
         <message>
             <source>全部帧叠加（原始计数）</source>
-            <translation>Sum all frames (raw counts)</translation>
+            <translation>Sum (raw counts)</translation>
         </message>
         <message>
             <source>单帧（原始计数）</source>
-            <translation>Single frame (raw counts)</translation>
+            <translation>Frame (raw counts)</translation>
         </message>
         <message>
             <source>帧</source>
@@ -4211,7 +5321,7 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         </message>
         <message>
             <source>设置后跳到下一个未设置晶体</source>
-            <translation>Advance to the next unassigned crystal</translation>
+            <translation>Auto-advance</translation>
         </message>
         <message>
             <source>显示 X/Y 剖面图</source>
@@ -4361,18 +5471,30 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <source>正在读取探测器图像…</source>
             <translation>Reading detector images…</translation>
         </message>
-    </context>
-    <context>
-        <name>PlotUi</name>
-        <message><source>保存图片</source><translation>Save Image</translation></message>
-        <message><source>PNG 图像 (*.png)</source><translation>PNG image (*.png)</translation></message>
-        <message><source>图片文件名须以 .png 结尾。</source><translation>The image filename must end in .png.</translation></message>
-        <message><source>无法保存图片到 %1。</source><translation>Could not save the image to %1.</translation></message>
+        <message>
+            <source>仅当前探测器</source>
+            <translation>Active detector only</translation>
+        </message>
+        <message>
+            <source>随晶体表切换探测器，放大显示当前一幅图。</source>
+            <translation>Show the selected crystal's detector at full width.</translation>
+        </message>
+        <message>
+            <source>单击已有框定位晶体，拖动绘制 ROI，滚轮缩放。</source>
+            <translation>Click a box to locate its crystal. Drag to draw an ROI. Scroll to zoom.</translation>
+        </message>
+        <message>
+            <source>ROI 中心</source>
+            <translation>ROI center</translation>
+        </message>
+        <message>
+            <source>对数</source>
+            <translation>Log</translation>
+        </message>
     </context>
     <context>
         <name>ScientificPlot</name>
         <message><source>左键框选放大</source><translation>Drag to Zoom</translation></message>
-        <message><source>左键框选放大 · 滚轮缩放 · 双击复位</source><translation>Drag to zoom · Scroll to zoom · Double-click to reset</translation></message>
         <message><source>复位</source><translation>Reset</translation></message>
         <message><source>网格</source><translation>Grid</translation></message>
         <message>
@@ -4394,6 +5516,10 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>次刻度</source>
             <translation>Minor Ticks</translation>
+        </message>
+        <message>
+            <source>拖动框选放大 · Shift 拖动平移 · 双击复位 · Esc 取消</source>
+            <translation>Drag to zoom · Shift-drag to pan · Double-click to reset · Esc to cancel</translation>
         </message>
     </context>
     <context>
@@ -4622,8 +5748,226 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>SpectroscopyDialog</name>
-        <message><source>留空时使用弹性扫描编号</source><translation>Defaults to the elastic scan number</translation></message>
-        <message><source>请拟合并扣除当前谱，或应用已有背景。</source><translation>Fit and subtract the current spectrum, or apply a saved background.</translation></message>
+        <message>
+            <source>在右侧确认修改，或按 Ctrl+W 取消。</source>
+            <translation>Confirm on the right or press Ctrl+W to cancel.</translation>
+        </message>
+        <message>
+            <source>切换或添加项目中的样品</source>
+            <translation>Switch or add a sample in this project</translation>
+        </message>
+        <message>
+            <source>XRI 项目与配置 (*.xri *.json)</source>
+            <translation>XRI projects and configurations (*.xri *.json)</translation>
+        </message>
+        <message>
+            <source>谱学结果快照无效。</source>
+            <translation>Invalid saved spectroscopy results.</translation>
+        </message>
+        <message>
+            <source>已恢复「%1」的谱线及分析进度。</source>
+            <translation>Restored spectra and analysis progress for %1.</translation>
+        </message>
+        <message>
+            <source>保存项目</source>
+            <translation>Save project</translation>
+        </message>
+        <message>
+            <source>保存整个项目，包括所有样品、吸收边、原始谱与处理结果。</source>
+            <translation>Save the entire project, including all samples, absorption edges, original spectra and processed results.</translation>
+        </message>
+        <message>
+            <source>当前测量</source>
+            <translation>Current measurement</translation>
+        </message>
+        <message>
+            <source>选择测量</source>
+            <translation>Select a measurement</translation>
+        </message>
+        <message>
+            <source>样品与测量</source>
+            <translation>Sample and measurements</translation>
+        </message>
+        <message>
+            <source>切换或新建样品</source>
+            <translation>Switch or create a sample</translation>
+        </message>
+        <message>
+            <source>测量</source>
+            <translation>Measurement</translation>
+        </message>
+        <message>
+            <source>添加测量…</source>
+            <translation>Add measurement…</translation>
+        </message>
+        <message>
+            <source>删除测量…</source>
+            <translation>Delete measurement…</translation>
+        </message>
+        <message>
+            <source>重命名测量</source>
+            <translation>Rename measurement</translation>
+        </message>
+        <message>
+            <source>测量名称</source>
+            <translation>Measurement name</translation>
+        </message>
+        <message>
+            <source>请使用非空且未重复的测量名称。</source>
+            <translation>Enter a unique, nonempty measurement name.</translation>
+        </message>
+        <message>
+            <source>删除测量</source>
+            <translation>Delete measurement</translation>
+        </message>
+        <message>
+            <source>删除样品中的测量「%1」及其扫描配置？扫描和已保存的结果文件会保留。</source>
+            <translation>Remove measurement “%1” and its scan settings from the sample? Scan files and saved results will be kept.</translation>
+        </message>
+        <message>
+            <source>当前测量的扣除壳层</source>
+            <translation>Shells to subtract for this measurement</translation>
+        </message>
+        <message>
+            <source>保存当前总谱，在数据比较中确认要导入的列。</source>
+            <translation>Save the total spectrum and confirm its columns in Data Comparison.</translation>
+        </message>
+        <message>
+            <source>请等待谱学处理完成。</source>
+            <translation>Wait for spectroscopy processing to finish.</translation>
+        </message>
+        <message>
+            <source>样品中的谱学设置无效。</source>
+            <translation>Invalid spectroscopy settings in the sample.</translation>
+        </message>
+        <message>
+            <source>已载入 %1 项测量：%2。</source>
+            <translation>Loaded %1 measurements from %2.</translation>
+        </message>
+        <message>
+            <source>谱学方案中的测量无效。</source>
+            <translation>Invalid measurements in the spectroscopy configuration.</translation>
+        </message>
+        <message>
+            <source>添加测量</source>
+            <translation>Add measurement</translation>
+        </message>
+        <message>
+            <source>已添加测量「%1」，请为它添加扫描。</source>
+            <translation>Added “%1”. Add scans for this measurement.</translation>
+        </message>
+        <message>
+            <source>当前测量「%1」。点击下一步按该测量的方案计算。</source>
+            <translation>Current measurement “%1”. Click Next to run with its settings.</translation>
+        </message>
+        <message>
+            <source>请先添加扫描或选择测量。</source>
+            <translation>Add a scan or select a measurement first.</translation>
+        </message>
+        <message>
+            <source>记录上次处理状态。切换测量或重新载入方案后，可按该测量的配置重新计算。</source>
+            <translation>Shows the previous processing status. After switching measurements or reloading the file, you can rerun using the stored settings.</translation>
+        </message>
+        <message>
+            <source>切换测量将返回第 1 步，保留各项测量的设置。</source>
+            <translation>Switching returns to step 1 and keeps the settings of each measurement.</translation>
+        </message>
+        <message>
+            <source>正在处理当前测量…</source>
+            <translation>Processing the current measurement…</translation>
+        </message>
+        <message>
+            <source>直接添加扫描，也可以指定吸收边和测量类型。</source>
+            <translation>Add scans directly or specify the absorption edge and measurement type.</translation>
+        </message>
+        <message>
+            <source>已在当前测量</source>
+            <translation>Already in this measurement</translation>
+        </message>
+        <message>
+            <source>导入扫描后可在此选择。网格扫描用于成像，不列在这里。</source>
+            <translation>Choose imported scans here. Grid scans are available in Imaging.</translation>
+        </message>
+        <message>
+            <source>选中 %1 个，已在当前测量 %2 个，可添加 %3 个。</source>
+            <translation>%1 selected, %2 already included, %3 available to add.</translation>
+        </message>
+        <message>
+            <source>单选可设为弹性参考。按 Ctrl 或 Shift 多选后添加。</source>
+            <translation>Select one elastic reference, or use Ctrl or Shift to select multiple scans.</translation>
+        </message>
+        <message>
+            <source>测量 %1</source>
+            <translation>Measurement %1</translation>
+        </message>
+        <message>
+            <source>请为当前测量添加并勾选扫描。</source>
+            <translation>Add and check scans for the current measurement.</translation>
+        </message>
+        <message>
+            <source>用主程序的保存位置记录当前样品的所有测量与处理设置。</source>
+            <translation>Save all measurements and settings of this sample at the location managed by XRI.</translation>
+        </message>
+        <message>
+            <source>保存样品</source>
+            <translation>Save sample</translation>
+        </message>
+        <message>
+            <source>保存并比较</source>
+            <translation>Save and compare</translation>
+        </message>
+        <message>
+            <source>空气本底已扣 %1 / %2</source>
+            <translation>Air subtracted for %1 / %2</translation>
+        </message>
+        <message>
+            <source> 等 %1 个</source>
+            <translation> (%1 total)</translation>
+        </message>
+        <message>
+            <source>保留原谱 %1</source>
+            <translation>Uncorrected %1</translation>
+        </message>
+        <message>
+            <source>均值为负 %1</source>
+            <translation>Negative mean %1</translation>
+        </message>
+        <message>
+            <source> 空气本底已扣 %1 个，保留原谱 %2 个。</source>
+            <translation> Air subtracted for %1 crystals. Original retained for %2.</translation>
+        </message>
+        <message>
+            <source> %1 个晶体扣后均值为负，请检查纳入表。</source>
+            <translation> %1 crystals have negative means. Check the inclusion table.</translation>
+        </message>
+        <message>
+            <source>选择独立空气空白扫描</source>
+            <translation>Select a separate air blank scan</translation>
+        </message>
+        <message>
+            <source>扫描文件 (*.nxs *.h5 *.hdf5);;所有文件 (*)</source>
+            <translation>Scan files (*.nxs *.h5 *.hdf5);;All files (*)</translation>
+        </message>
+        <message>
+            <source>扣前</source>
+            <translation>Before</translation>
+        </message>
+        <message>
+            <source>保留原谱</source>
+            <translation>Original retained</translation>
+        </message>
+        <message>
+            <source>空气本底</source>
+            <translation>Air background</translation>
+        </message>
+        <message>
+            <source>扣后</source>
+            <translation>After</translation>
+        </message>
+        <message>
+            <source>空气扣除对比（总谱）</source>
+            <translation>Air subtraction (total)</translation>
+        </message>
         <message><source>取消</source><translation>Cancel</translation></message>
         <message><source>4 IXS 与 I0</source><translation>4 IXS and I0</translation></message>
         <message><source>IXS 扫描</source><translation>IXS Scans</translation></message>
@@ -5475,8 +6819,6 @@ Incomplete output directory: </translation>
         </message>
         <message><source>各模组谱</source><translation>All module spectra</translation></message>
         <message><source>%1 模组谱</source><translation>%1 module spectrum</translation></message>
-        <message><source>%1 模组单晶体谱</source><translation>%1 individual crystal spectra</translation></message>
-        <message><source>%1（失效）</source><translation>%1 (inactive)</translation></message>
         <message><source>上一条谱</source><translation>Previous spectrum</translation></message>
         <message><source>下一条谱</source><translation>Next spectrum</translation></message>
         <message>
@@ -5503,9 +6845,389 @@ Incomplete output directory: </translation>
             <source>能量轴须严格单调。</source>
             <translation>The energy axis must be strictly monotonic.</translation>
         </message>
+        <message>
+            <source>Compton 设置已修改。请重新提取参考，或应用 Full Scan / 拼接宽谱。</source>
+            <translation>Compton settings changed. Extract the reference again, apply Full Scan, or splice the wide-range scan.</translation>
+        </message>
+        <message>
+            <source>当前组</source>
+            <translation>Group</translation>
+        </message>
+        <message>
+            <source>选择分组</source>
+            <translation>Choose group</translation>
+        </message>
+        <message>
+            <source>切换预览谱时保留相同单位的横轴范围</source>
+            <translation>Keep the horizontal range when switching spectra with the same X units</translation>
+        </message>
+        <message>
+            <source>固定横轴</source>
+            <translation>Lock X</translation>
+        </message>
+        <message>
+            <source>复位当前页的图谱范围</source>
+            <translation>Reset all plots on this page</translation>
+        </message>
+        <message>
+            <source>复位</source>
+            <translation>Reset</translation>
+        </message>
+        <message>
+            <source>操作与快捷键…</source>
+            <translation>Controls and shortcuts…</translation>
+        </message>
+        <message>
+            <source>数据与 ROI</source>
+            <translation>Data + ROI</translation>
+        </message>
+        <message>
+            <source>掩膜</source>
+            <translation>Masks</translation>
+        </message>
+        <message>
+            <source>弹性标定</source>
+            <translation>Elastic</translation>
+        </message>
+        <message>
+            <source>原始谱</source>
+            <translation>Raw spectra</translation>
+        </message>
+        <message>
+            <source>背景</source>
+            <translation>Background</translation>
+        </message>
+        <message>
+            <source>近边结构</source>
+            <translation>Near edge</translation>
+        </message>
+        <message>
+            <source>选择弹性参考扫描</source>
+            <translation>Choose an elastic reference</translation>
+        </message>
+        <message>
+            <source>载入方案或选取 ROI</source>
+            <translation>Load or select ROIs</translation>
+        </message>
+        <message>
+            <source>数据浏览器中的扫描</source>
+            <translation>Scans in the data browser</translation>
+        </message>
+        <message>
+            <source>按文件名筛选扫描</source>
+            <translation>Filter scans by filename</translation>
+        </message>
+        <message>
+            <source>单选可设为弹性参考。按 Ctrl 或 Shift 多选后添加到当前组。</source>
+            <translation>Pick one elastic reference, or use Ctrl or Shift to add several scans to the group.</translation>
+        </message>
+        <message>
+            <source>设为弹性参考</source>
+            <translation>Set elastic reference</translation>
+        </message>
+        <message>
+            <source>返回数据浏览器并保留当前谱学会话</source>
+            <translation>Return to the data browser and keep this spectroscopy session</translation>
+        </message>
+        <message>
+            <source>浏览器</source>
+            <translation>Browser</translation>
+        </message>
+        <message>
+            <source>联动 I₀</source>
+            <translation>Link I₀</translation>
+        </message>
+        <message>
+            <source>两图联动显示入射能量光标和横轴范围，各自保留纵轴范围。</source>
+            <translation>Link the cursor and incident energy range on both plots. The Y axes stay independent.</translation>
+        </message>
+        <message>
+            <source>导入扫描…</source>
+            <translation>Import scans…</translation>
+        </message>
+        <message>
+            <source>添加到当前组</source>
+            <translation>Add to group</translation>
+        </message>
+        <message>
+            <source>勾选参与计算的扫描</source>
+            <translation>Check scans to include</translation>
+        </message>
+        <message>
+            <source>全选</source>
+            <translation>Check all</translation>
+        </message>
+        <message>
+            <source>全不选</source>
+            <translation>Uncheck all</translation>
+        </message>
+        <message>
+            <source>单击 ROI 定位晶体，拖动放大，双击复位。</source>
+            <translation>Click an ROI to locate its crystal, drag to zoom, double-click to reset.</translation>
+        </message>
+        <message>
+            <source>所有晶体</source>
+            <translation>All crystals</translation>
+        </message>
+        <message>
+            <source>仅合格</source>
+            <translation>Accepted only</translation>
+        </message>
+        <message>
+            <source>仅未通过</source>
+            <translation>Failed only</translation>
+        </message>
+        <message>
+            <source>只筛选表中显示的行，不改变晶体的纳入状态。</source>
+            <translation>Filter the table only. Crystal inclusion is unchanged.</translation>
+        </message>
+        <message>
+            <source>上一晶体</source>
+            <translation>Previous crystal</translation>
+        </message>
+        <message>
+            <source>下一晶体</source>
+            <translation>Next crystal</translation>
+        </message>
+        <message>
+            <source>结束叠看，返回原谱</source>
+            <translation>Exit overlay</translation>
+        </message>
+        <message>
+            <source>晶体表</source>
+            <translation>Crystals</translation>
+        </message>
+        <message>
+            <source>叠看所选晶体</source>
+            <translation>Overlay selected crystals</translation>
+        </message>
+        <message>
+            <source>按 Ctrl 或 Shift 选择多行。只叠画已纳入的晶体，不改变计算。</source>
+            <translation>Select rows with Ctrl or Shift. Only included crystals are shown. The calculation stays unchanged.</translation>
+        </message>
+        <message>
+            <source>切换分组将返回第 1 步，保留每组配置。</source>
+            <translation>Switching groups returns to step 1 and keeps each group's settings.</translation>
+        </message>
+        <message>
+            <source>扫描 %1 / %2    有效 ROI %3 / 75</source>
+            <translation>Scans %1 / %2    Valid ROIs %3 / 75</translation>
+        </message>
+        <message>
+            <source>样品 %1
+弹性参考 %2</source>
+            <translation>Sample %1
+Elastic reference %2</translation>
+        </message>
+        <message>
+            <source>在「数据与 ROI → 高级」开启测量 Compton。</source>
+            <translation>Enable Compton measurements in Data and ROI → Advanced.</translation>
+        </message>
+        <message>
+            <source>先重新计算第 %1 步。</source>
+            <translation>Recalculate step %1 first.</translation>
+        </message>
+        <message>
+            <source>正在处理当前组…</source>
+            <translation>Processing this group…</translation>
+        </message>
+        <message>
+            <source>在第 1 步新建分组，或载入已有方案。</source>
+            <translation>Create a group in step 1 or load a configuration.</translation>
+        </message>
+        <message>
+            <source>参数有变动，请重新计算第 %1 步。</source>
+            <translation>Settings changed. Recalculate step %1.</translation>
+        </message>
+        <message>
+            <source>请先在第 1 步选择弹性参考。</source>
+            <translation>Choose an elastic scan in step 1.</translation>
+        </message>
+        <message>
+            <source>请载入或补全 ROI 方案。</source>
+            <translation>Load or complete the ROI scheme.</translation>
+        </message>
+        <message>
+            <source>提取前请在第 1 步勾选扫描。</source>
+            <translation>Check scans in step 1 before extraction.</translation>
+        </message>
+        <message>
+            <source>下一步检查像素掩膜。</source>
+            <translation>Next, inspect the pixel masks.</translation>
+        </message>
+        <message>
+            <source>选择晶体，检查对应的探测器区域。</source>
+            <translation>Select a crystal to inspect its ROI.</translation>
+        </message>
+        <message>
+            <source>选择晶体，对照拟合和质量阈值。</source>
+            <translation>Select a crystal to review the fit.</translation>
+        </message>
+        <message>
+            <source>移动光标，对照同一能量处的 I₀ 和谱线。</source>
+            <translation>Move the cursor to compare I₀ and intensity at the same energy.</translation>
+        </message>
+        <message>
+            <source>多选晶体行可叠看谱线。</source>
+            <translation>Select crystal rows to overlay spectra.</translation>
+        </message>
+        <message>
+            <source>点击能窗内的十字按钮，在能谱上拖动选区。</source>
+            <translation>Click a crosshair, then drag on the energy plot.</translation>
+        </message>
+        <message>
+            <source>保存前请核对当前能区。</source>
+            <translation>Check the energy range before saving.</translation>
+        </message>
+        <message>
+            <source>横拖放大，Shift 拖动平移，双击复位。</source>
+            <translation>Drag to zoom, Shift-drag to pan, double-click to reset.</translation>
+        </message>
+        <message>
+            <source>扫描列表已更新，仅提取勾选的扫描。</source>
+            <translation>Scan list updated. Only checked scans will be extracted.</translation>
+        </message>
+        <message>
+            <source>已载入 ROI 方案 %1</source>
+            <translation>Loaded ROI scheme %1</translation>
+        </message>
+        <message>
+            <source>弹性参考</source>
+            <translation>Elastic reference</translation>
+        </message>
+        <message>
+            <source>已在当前组</source>
+            <translation>Already in this group</translation>
+        </message>
+        <message>
+            <source>导入扫描后可在此分组。网格扫描用于成像，不列在这里。</source>
+            <translation>Import scans to group them here. Grid scans are listed in Imaging.</translation>
+        </message>
+        <message>
+            <source>没有匹配的扫描，清空筛选可查看全部。</source>
+            <translation>No matching scans. Clear the filter to see all scans.</translation>
+        </message>
+        <message>
+            <source>选中 %1 个，已在当前组 %2 个，可添加 %3 个。</source>
+            <translation>%1 selected, %2 already in this group, %3 to add.</translation>
+        </message>
+        <message>
+            <source>没有符合筛选条件的晶体。</source>
+            <translation>No crystals match this filter.</translation>
+        </message>
+        <message>
+            <source>    中心 %1 eV    FWHM %2 eV    R² %3</source>
+            <translation>    Center %1 eV    FWHM %2 eV    R² %3</translation>
+        </message>
+        <message>
+            <source>%1 个合格晶体，按各自弹性零点对齐。</source>
+            <translation>%1 accepted crystals aligned to their elastic centers.</translation>
+        </message>
+        <message>
+            <source>所选晶体 · %1 条谱</source>
+            <translation>Selected crystals · %1 spectra</translation>
+        </message>
+        <message>
+            <source>这是单台探测器的光斑报告。请在“自动识别 ROI”中载入两台的报告，确认全部晶体后保存通用 ROI。</source>
+            <translation>This spot report covers one detector. In Automatic ROI, load both reports, confirm all crystals and save a shared ROI file.</translation>
+        </message>
     </context>
     <context>
         <name>SpectrumPlot</name>
+        <message>
+            <source>复制高清谱图</source>
+            <translation>Copy high-resolution figure</translation>
+        </message>
+        <message>
+            <source>导出谱图为 PNG…</source>
+            <translation>Export figure as PNG…</translation>
+        </message>
+        <message>
+            <source>导出矢量谱图为 PDF…</source>
+            <translation>Export vector figure as PDF…</translation>
+        </message>
+        <message>
+            <source>已复制高清谱图</source>
+            <translation>High-resolution figure copied</translation>
+        </message>
+        <message>
+            <source>无法生成谱图。</source>
+            <translation>Unable to render the figure.</translation>
+        </message>
+        <message>
+            <source>请选择扩展名为 .%1 的文件。</source>
+            <translation>Choose a file with the .%1 extension.</translation>
+        </message>
+        <message>
+            <source>按当前能区适配纵轴</source>
+            <translation>Fit Y to visible X range</translation>
+        </message>
+        <message>
+            <source>显示全部曲线</source>
+            <translation>Show all curves</translation>
+        </message>
+        <message>
+            <source>扣后谱单独显示</source>
+            <translation>Separate background-subtracted spectrum</translation>
+        </message>
+        <message>
+            <source>折线采样标记</source>
+            <translation>Sample markers on lines</translation>
+        </message>
+        <message>
+            <source>随点距自动显示</source>
+            <translation>Automatic by point spacing</translation>
+        </message>
+        <message>
+            <source>显示全部标记</source>
+            <translation>Show all markers</translation>
+        </message>
+        <message>
+            <source>仅显示折线</source>
+            <translation>Lines only</translation>
+        </message>
+        <message>
+            <source>上下两图共用横轴，各自适配纵轴。也可切换到同一坐标系叠加。</source>
+            <translation>Use a shared X axis and independent Y scales, or overlay on one scale.</translation>
+        </message>
+        <message>
+            <source>显示全部</source>
+            <translation>Show all</translation>
+        </message>
+        <message>
+            <source>恢复全部曲线 (Esc)</source>
+            <translation>Show all curves (Esc)</translation>
+        </message>
+        <message>
+            <source>上一组图例</source>
+            <translation>Previous legend page</translation>
+        </message>
+        <message>
+            <source>下一组图例</source>
+            <translation>Next legend page</translation>
+        </message>
+        <message>
+            <source>叠加显示</source>
+            <translation>Overlay</translation>
+        </message>
+        <message>
+            <source>分开显示</source>
+            <translation>Split view</translation>
+        </message>
+        <message>
+            <source>独立纵轴</source>
+            <translation>Separate Y scale</translation>
+        </message>
+        <message>
+            <source>%1 · 没有有效数据</source>
+            <translation>%1 · No valid data</translation>
+        </message>
+        <message>
+            <source>%1
+悬停高亮，单击单独查看，再次单击恢复。</source>
+            <translation>%1
+Hover to highlight. Click to isolate or restore.</translation>
+        </message>
         <message>
             <source>另有 %1 条曲线</source>
             <translation>%1 more curves</translation>
@@ -5525,6 +7247,26 @@ Incomplete output directory: </translation>
         <message>
             <source>所选晶体没有有效曲线</source>
             <translation>No valid curve for the selected crystal</translation>
+        </message>
+        <message>
+            <source>从图中选择%1</source>
+            <translation>Pick %1 from the plot</translation>
+        </message>
+        <message>
+            <source>在能谱上横向拖动选区，Ctrl 拖动追加一段，Esc 取消</source>
+            <translation>Drag on the energy plot. Ctrl-drag to append a range. Press Esc to cancel.</translation>
+        </message>
+        <message>
+            <source>%1    %2 至 %3 eV</source>
+            <translation>%1    %2 to %3 eV</translation>
+        </message>
+        <message>
+            <source>%1 · 拖动框选，Ctrl 追加，Esc 取消</source>
+            <translation>%1 · Drag to select, Ctrl to append, Esc to cancel</translation>
+        </message>
+        <message>
+            <source>显示图例</source>
+            <translation>Show legend</translation>
         </message>
     </context>
     <context>
@@ -5717,44 +7459,69 @@ Incomplete output directory: </translation>
             <source>无法完成文本文件写入：%1</source>
             <translation>Could not finish writing the text file: %1</translation>
         </message>
+        <message>
+            <source>无法解析 processing_json，无法确认透过率校正状态。</source>
+            <translation>Cannot read processing_json to verify whether transmission was already corrected.</translation>
+        </message>
+        <message>
+            <source>输入谱已做透过率校正，请清空透过率表或重新载入未校正的谱。</source>
+            <translation>Transmission correction was already applied. Clear the transmission table or load an uncorrected spectrum.</translation>
+        </message>
+        <message>
+            <source>请使用 UTF-8 制表符分隔的透过率表。</source>
+            <translation>Use a tab-separated UTF-8 transmission table.</translation>
+        </message>
+        <message>
+            <source>透过率表首列须为 loss_eV，后接 all 或逐晶体列。</source>
+            <translation>The transmission table must start with loss_eV, followed by all or one column per crystal.</translation>
+        </message>
+        <message>
+            <source>透过率表列名须唯一且非空，all 不能与晶体列混用。</source>
+            <translation>Transmission column names must be unique and nonempty. Use either all or individual crystal columns.</translation>
+        </message>
+        <message>
+            <source>透过率表第 %1 行的列数、能损顺序或数据量无效。</source>
+            <translation>Check the column count, energy loss order and data size in row %1 of the transmission table.</translation>
+        </message>
+        <message>
+            <source>透过率表第 %1 行的 %2 须为有限正数。</source>
+            <translation>The value for %2 in row %1 of the transmission table must be finite and positive.</translation>
+        </message>
+        <message>
+            <source>透过率表至少需要两个严格递增的能损点。</source>
+            <translation>The transmission table requires at least two energy loss values in strictly increasing order.</translation>
+        </message>
+        <message>
+            <source>透过率表缺少晶体 %1。</source>
+            <translation>Crystal %1 is missing from the transmission table.</translation>
+        </message>
+        <message>
+            <source>透过率表未覆盖晶体 %1 的能损 %2 eV，禁止外推。</source>
+            <translation>The transmission table does not cover %2 eV for crystal %1. Extrapolation is disabled.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的透过率校正结果超出数值范围。</source>
+            <translation>The transmission-corrected intensity of crystal %1 is outside the numeric range.</translation>
+        </message>
+        <message>
+            <source>价电子参考轮廓长度与动量轴不一致。</source>
+            <translation>The valence reference profile and momentum axis have different lengths.</translation>
+        </message>
     </context>
     <context>
         <name>SpectrumProcessingPage</name>
-        <message><source>应用至尚未扣除的谱（Ctrl 多选，Shift 连选）</source><translation>Apply to unprocessed spectra (Ctrl to toggle, Shift for a range)</translation></message>
-        <message><source>正在应用 %1 的背景…</source><translation>Applying the background from %1…</translation></message>
-        <message><source>%1 在 %2 eV 处缺少来源背景。</source><translation>The source background does not cover %1 at %2 eV.</translation></message>
-        <message><source>已应用 %1 条谱，%2 条未应用。%3</source><translation>Applied to %1 spectra. Skipped %2. %3</translation></message>
-        <message><source>已将背景应用到 %1 条谱。</source><translation>Applied the background to %1 spectra.</translation></message>
-        <message><source>关闭</source><translation>Close</translation></message>
-        <message><source>背景拟合状态</source><translation>Background Fit Status</translation></message>
-        <message><source>扣除</source><translation>Subtract</translation></message>
-        <message><source>请先完成当前谱的扣除，或在「背景拟合状态」应用已有背景。</source><translation>Subtract the current spectrum or apply a saved background in Background Fit Status.</translation></message>
-        <message><source>当前谱没有有效采样点。</source><translation>This spectrum has no valid samples.</translation></message>
-        <message><source>拟合能区内有 %1 个有效点，至少需要 %2 个。实测范围 %3–%4 eV。</source><translation>The fit windows contain %1 valid points. At least %2 are required. Measured range %3–%4 eV.</translation></message>
-        <message><source>已保留 %1 的原谱。</source><translation>Kept the original spectrum for %1.</translation></message>
-        <message><source>已扣除 %1 的背景。</source><translation>Subtracted the background from %1.</translation></message>
-        <message><source>阶数 %1 · E₀ %2 eV · s %3 eV&#10;cₖ（从常数项起）= %4</source><translation>Order %1 · E₀ %2 eV · s %3 eV&#10;cₖ (constant term first) = %4</translation></message>
-        <message><source>H %1 · E₀ %2 eV · w (FWHM) %3 eV · m %4</source><translation>H %1 · E₀ %2 eV · w (FWHM) %3 eV · m %4</translation></message>
-        <message><source>a %1 · 壳层 %2&#10;HF 表 %3 · 组分 %4</source><translation>a %1 · Shells %2&#10;HF table %3 · Composition %4</translation></message>
-        <message><source>a %1 · r %2 a.u. · d %3 a.u.</source><translation>a %1 · r %2 a.u. · d %3 a.u.</translation></message>
-        <message><source>分析器能量 %1 keV · 散射角 %2° · C(E) 为截面修正因子</source><translation>Analyzer energy %1 keV · Scattering angle %2° · C(E) is the cross-section correction factor</translation></message>
-        <message><source>有效拟合能区 %1 eV · R² %2</source><translation>Effective fit windows %1 eV · R² %2</translation></message>
-        <message><source>背景来源 %1</source><translation>Background source %1</translation></message>
-        <message><source>处理层级</source><translation>Scope</translation></message>
-        <message><source>谱</source><translation>Spectrum</translation></message>
-        <message><source>扣除状态</source><translation>Subtraction status</translation></message>
-        <message><source>应用至尚未扣除的谱</source><translation>Apply to an unprocessed spectrum</translation></message>
-        <message><source>应用背景</source><translation>Apply Background</translation></message>
-        <message><source>已扣除</source><translation>Subtracted</translation></message>
-        <message><source>已拟合，未扣除</source><translation>Fitted, awaiting subtraction</translation></message>
-        <message><source>已保留原谱</source><translation>Original retained</translation></message>
-        <message><source>未拟合</source><translation>Unfitted</translation></message>
-        <message><source>当前扣除结果采用的背景</source><translation>Background used for the current result</translation></message>
-        <message><source>非对称修正的拟合能区须覆盖 pz = 0 两侧。</source><translation>The asymmetry fit windows must cover both sides of pz = 0.</translation></message>
-        <message><source>此谱尚无已保存的背景拟合。</source><translation>There is no saved background fit for this spectrum.</translation></message>
-        <message><source>来源背景未覆盖目标的 %1 eV 采样点。</source><translation>The source background does not cover the target sample at %1 eV.</translation></message>
-        <message><source>已将 %1 的背景应用到 %2。</source><translation>Applied the background from %1 to %2.</translation></message>
-        <message><source>%1（有符号对数）</source><translation>%1 (signed log)</translation></message>
+        <message>
+            <source> · 含第 4 步空气扣除</source>
+            <translation> · Includes step 4 air correction</translation>
+        </message>
+        <message>
+            <source>此晶体保留了空气扣除前的谱。</source>
+            <translation>Air was retained for this crystal.</translation>
+        </message>
+        <message>
+            <source>此晶体已做空气扣除。</source>
+            <translation>Air was subtracted for this crystal.</translation>
+        </message>
         <message><source>收起参数面板</source><translation>Collapse parameters</translation></message>
         <message><source>展开参数面板</source><translation>Expand parameters</translation></message>
         <message><source>使用 Full Scan</source><translation>Use Full Scan</translation></message>
@@ -5772,12 +7539,12 @@ Incomplete output directory: </translation>
             <translation>Original spectrum</translation>
         </message>
         <message>
-            <source>正在整理原谱…</source>
-            <translation>Preparing original spectra…</translation>
+            <source>点击「使用原谱」将第 5 步全部 %1 条单晶体原谱直接导入第 8 步。</source>
+            <translation>Click “Use original spectra” to import all %1 single-crystal spectra from step 5 directly into step 8.</translation>
         </message>
         <message>
-            <source>已保留 %1 条原谱。</source>
-            <translation>Kept %1 original spectra.</translation>
+            <source>已导入第 5 步全部 %1 条单晶体原谱。</source>
+            <translation>Imported all %1 original single-crystal spectra from step 5.</translation>
         </message>
         <message>
             <source>上一条谱</source>
@@ -5917,7 +7684,7 @@ Incomplete output directory: </translation>
         </message>
         <message>
             <source>原谱与背景分量</source>
-            <translation>Input and background components</translation>
+            <translation>Input and background</translation>
         </message>
         <message>
             <source>输入谱已更新，请重新拟合。</source>
@@ -6283,7 +8050,7 @@ Incomplete output directory: </translation>
         </message>
         <message>
             <source>输入谱</source>
-            <translation>Input spectra</translation>
+            <translation>Input spectrum</translation>
         </message>
         <message>
             <source>载入外部逐晶体谱…</source>
@@ -6538,12 +8305,12 @@ Incomplete output directory: </translation>
             <translation>Canceling…</translation>
         </message>
         <message>
-            <source>正在保存扣除结果…</source>
-            <translation>Saving background-subtracted results…</translation>
+            <source>正在保存近边结构结果…</source>
+            <translation>Saving near-edge results…</translation>
         </message>
         <message>
-            <source>已保存扣除结果 %1。</source>
-            <translation>Saved background-subtracted results %1.</translation>
+            <source>已保存近边结构结果 %1。</source>
+            <translation>Saved near-edge results to %1.</translation>
         </message>
         <message>
             <source>输入谱已更新，请重新扣背底。</source>
@@ -6667,7 +8434,7 @@ Incomplete output directory: </translation>
         </message>
         <message>
             <source>扣背底结果</source>
-            <translation>Background-subtracted results</translation>
+            <translation>After subtraction</translation>
         </message>
         <message>
             <source>当前能区没有有效结果，请运行扣背底或调整能量范围。</source>
@@ -6681,9 +8448,425 @@ Incomplete output directory: </translation>
             <source>HF 壳层与组分在「数据与 ROI」中设置。</source>
             <translation>Set HF shells and composition in Data and ROI.</translation>
         </message>
+        <message>
+            <source>参考输入已变更或计算已取消，请重新提取。</source>
+            <translation>The reference input changed or the calculation was canceled. Extract the profile again.</translation>
+        </message>
+        <message>
+            <source>请先在第 6 步提取价电子参考。</source>
+            <translation>Extract the valence reference in step 6 first.</translation>
+        </message>
+        <message>
+            <source>%1 · 参考回投</source>
+            <translation>%1 · reference back-projection</translation>
+        </message>
+        <message>
+            <source>第 5 步目标谱 · %1 条参考</source>
+            <translation>Target spectrum from step 5 · %1 references</translation>
+        </message>
+        <message>
+            <source> · 已应用透过率表</source>
+            <translation> · Transmission table applied</translation>
+        </message>
+        <message>
+            <source>平均 q %1 Å⁻¹ · 自由反冲估值 %2 eV</source>
+            <translation>Mean q %1 Å⁻¹ · Estimated free-electron recoil %2 eV</translation>
+        </message>
+        <message>
+            <source>该晶体参与了参考构建，回投只用于自洽检查。</source>
+            <translation>This crystal contributed to the reference. Use its back-projection only to check consistency.</translation>
+        </message>
+        <message>
+            <source>边前 Pearson VII</source>
+            <translation>Pre-edge Pearson VII</translation>
+        </message>
+        <message>
+            <source>扣后覆盖 %1 / %2 点 · %3 至 %4 eV</source>
+            <translation>Coverage after subtraction · %1 of %2 points · %3 to %4 eV</translation>
+        </message>
+        <message>
+            <source>参考洁净区</source>
+            <translation>Clean reference ranges</translation>
+        </message>
+        <message>
+            <source>提取高 q 价电子参考</source>
+            <translation>Extract a high-q valence reference</translation>
+        </message>
+        <message>
+            <source>参考晶体与能窗</source>
+            <translation>Reference crystals and energy ranges</translation>
+        </message>
+        <message>
+            <source>空白时按 q 初选</source>
+            <translation>Leave blank to select by q</translation>
+        </message>
+        <message>
+            <source>初选 q 下限</source>
+            <translation>Minimum q for selection</translation>
+        </message>
+        <message>
+            <source>参考晶体</source>
+            <translation>Reference crystals</translation>
+        </message>
+        <message>
+            <source>手选名单优先。只合并同一样品、动量方向可比的参考谱。组分与 HF 表在第 1 步设置。</source>
+            <translation>Manual selection overrides the q threshold. Combine only references from the same sample with comparable momentum transfer directions. Set the composition and HF table in step 1.</translation>
+        </message>
+        <message>
+            <source>一个连续区间</source>
+            <translation>One continuous range</translation>
+        </message>
+        <message>
+            <source>无目标结构的尾部</source>
+            <translation>Tail free of target features</translation>
+        </message>
+        <message>
+            <source>峰两侧，避开吸收边</source>
+            <translation>Both flanks, excluding edges</translation>
+        </message>
+        <message>
+            <source>HF 归一化 / eV</source>
+            <translation>HF normalization / eV</translation>
+        </message>
+        <message>
+            <source>芯谱尾部 / eV</source>
+            <translation>Core tail / eV</translation>
+        </message>
+        <message>
+            <source>参考洁净区 / eV</source>
+            <translation>Clean reference ranges / eV</translation>
+        </message>
+        <message>
+            <source>能窗写作 起点:终点，多段用逗号分隔。请核对宽谱与近边谱的曝光、通量标度和几何。</source>
+            <translation>Enter start:end pairs separated by commas. Check exposure, flux scaling and geometry for the wide-range and near-edge spectra.</translation>
+        </message>
+        <message>
+            <source>HF 总芯谱比例</source>
+            <translation>Total HF core scale</translation>
+        </message>
+        <message>
+            <source>壳层分界 / eV</source>
+            <translation>Valence cutoff / eV</translation>
+        </message>
+        <message>
+            <source>高斯 σ / a.u.</source>
+            <translation>Gaussian σ / a.u.</translation>
+        </message>
+        <message>
+            <source>奇函数上升 / a.u.</source>
+            <translation>Odd term rise / a.u.</translation>
+        </message>
+        <message>
+            <source>奇函数衰减 / a.u.</source>
+            <translation>Odd term decay / a.u.</translation>
+        </message>
+        <message>
+            <source>只拟合奇函数振幅。HF 总芯谱比例与芯电子不对称修正系数不同。</source>
+            <translation>Only the amplitude of the odd term is fitted. The total HF core scale is separate from the core asymmetry factor.</translation>
+        </message>
+        <message>
+            <source>HF 与动量轮廓参数</source>
+            <translation>HF and momentum profile settings</translation>
+        </message>
+        <message>
+            <source>可选透过率表 · TSV</source>
+            <translation>Optional transmission table · TSV</translation>
+        </message>
+        <message>
+            <source>首列 loss_eV，后接 all 或逐晶体列。宽谱和目标谱都除以透过率，留空不做吸收校正。</source>
+            <translation>Use loss_eV as the first column, followed by all or one column per crystal. Both wide-range and target intensities are divided by transmission. Leave blank to skip absorption correction.</translation>
+        </message>
+        <message>
+            <source>提取价电子参考</source>
+            <translation>Extract valence reference</translation>
+        </message>
+        <message>
+            <source>选择逐点透过率表</source>
+            <translation>Select a transmission table by energy</translation>
+        </message>
+        <message>
+            <source>请先载入宽谱。</source>
+            <translation>Load a wide-range scan first.</translation>
+        </message>
+        <message>
+            <source>按几何选择参考晶体</source>
+            <translation>Select reference crystals by geometry</translation>
+        </message>
+        <message>
+            <source>%1   q %2 Å⁻¹   %3°   %4–%5 eV</source>
+            <translation>%1   q %2 Å⁻¹   %3°   %4–%5 eV</translation>
+        </message>
+        <message>
+            <source>角度为散射角。样品取向需另行核对。清空文本框可恢复按 q 初选。</source>
+            <translation>Angles refer to scattering angles. Verify sample orientation separately. Clear the field to restore selection by q.</translation>
+        </message>
+        <message>
+            <source>未选择参考晶体，原名单已保留。</source>
+            <translation>No reference crystals selected. The previous list has been retained.</translation>
+        </message>
+        <message>
+            <source>没有达到初选 q 下限的晶体。请核对宽谱和参考名单。</source>
+            <translation>No crystal meets the minimum q. Check the wide-range data and reference list.</translation>
+        </message>
+        <message>
+            <source>请在第 1 步填写元素与化学比。</source>
+            <translation>Enter the elements and stoichiometric ratios in step 1.</translation>
+        </message>
+        <message>
+            <source>HF 归一化区间</source>
+            <translation>HF normalization range</translation>
+        </message>
+        <message>
+            <source>芯谱尾部区间</source>
+            <translation>Core tail ranges</translation>
+        </message>
+        <message>
+            <source>正在提取高 q 价电子参考…</source>
+            <translation>Extracting the high-q valence reference…</translation>
+        </message>
+        <message>
+            <source>目标谱与宽谱强度单位不同，请核对 I₀ 归一化。</source>
+            <translation>The target and wide-range spectra have different intensity units. Check I₀ normalization.</translation>
+        </message>
+        <message>
+            <source>已从 %1 条宽谱构建参考。请检查动量覆盖后进入第 7 步。</source>
+            <translation>Reference built from %1 wide-range spectra. Check momentum coverage before proceeding to step 7.</translation>
+        </message>
+        <message>
+            <source>%1 条参考 · pz %2 至 %3 a.u. · %4 对网格点 · Pearson 补全 %5 点</source>
+            <translation>%1 references · pz %2 to %3 a.u. · %4 grid pairs · %5 points filled by Pearson fit</translation>
+        </message>
+        <message>
+            <source>实测扣芯</source>
+            <translation>Measured minus core</translation>
+        </message>
+        <message>
+            <source>平滑偶分量</source>
+            <translation>Smoothed even part</translation>
+        </message>
+        <message>
+            <source>拟合奇分量</source>
+            <translation>Fitted odd part</translation>
+        </message>
+        <message>
+            <source>转移参考</source>
+            <translation>Transfer profile</translation>
+        </message>
+        <message>
+            <source>价电子康普顿轮廓</source>
+            <translation>Valence Compton profile</translation>
+        </message>
+        <message>
+            <source>窄谱 / 分项拟合</source>
+            <translation>Narrow scan / component fits</translation>
+        </message>
+        <message>
+            <source>低 q · 边前 Pearson VII</source>
+            <translation>Low q · pre-edge Pearson VII</translation>
+        </message>
+        <message>
+            <source>跨 q · 价电子参考转移</source>
+            <translation>Cross-q valence transfer</translation>
+        </message>
+        <message>
+            <source>按 q 分流 · Pearson / 转移</source>
+            <translation>By q · Pearson or transfer</translation>
+        </message>
+        <message>
+            <source>提取方法</source>
+            <translation>Extraction method</translation>
+        </message>
+        <message>
+            <source>逐晶体芯激发提取</source>
+            <translation>Core excitations by crystal</translation>
+        </message>
+        <message>
+            <source>请指定分界</source>
+            <translation>Set a threshold</translation>
+        </message>
+        <message>
+            <source>仅填写边前区</source>
+            <translation>Pre-edge ranges only</translation>
+        </message>
+        <message>
+            <source>留空不扣残余直线</source>
+            <translation>Leave blank to skip</translation>
+        </message>
+        <message>
+            <source>分流 q</source>
+            <translation>q threshold</translation>
+        </message>
+        <message>
+            <source>Pearson / eV</source>
+            <translation>Pearson / eV</translation>
+        </message>
+        <message>
+            <source>残余直线 / eV</source>
+            <translation>Residual line / eV</translation>
+        </message>
+        <message>
+            <source>预览当前晶体</source>
+            <translation>Preview selected crystal</translation>
+        </message>
+        <message>
+            <source>可选第二组窗口</source>
+            <translation>Optional alternate ranges</translation>
+        </message>
+        <message>
+            <source>比较一次与二次外推</source>
+            <translation>Compare linear and quadratic extrapolation</translation>
+        </message>
+        <message>
+            <source>对照窗 / eV</source>
+            <translation>Alternate ranges / eV</translation>
+        </message>
+        <message>
+            <source>比较只更新预览，不改变批量参数。</source>
+            <translation>Comparison updates only the preview. Batch settings remain unchanged.</translation>
+        </message>
+        <message>
+            <source>窄谱背景敏感性</source>
+            <translation>Narrow-scan background sensitivity</translation>
+        </message>
+        <message>
+            <source>将从最终谱扣除 %1。要保留完整目标边，请勿选择目标壳层。</source>
+            <translation>The final spectrum will exclude %1. Leave the target shell unchecked to retain the entire edge.</translation>
+        </message>
+        <message>
+            <source>所选壳层</source>
+            <translation>the selected shells</translation>
+        </message>
+        <message>
+            <source>请在第 1 步开启「测量 Compton」，再到第 6 步提取高 q 价电子参考。</source>
+            <translation>Enable Compton measurements in step 1 and extract a high-q valence reference in step 6.</translation>
+        </message>
+        <message>
+            <source>平均 q 低于分界时拟合边前尾部，其余转移参考。请按样品与重叠程度设定分界。</source>
+            <translation>Fit the pre-edge tail below the mean q threshold and transfer the reference at or above it. Set the threshold for this sample and the degree of overlap.</translation>
+        </message>
+        <message>
+            <source>只用边前数据约束零常数项 Pearson VII。短能窗请比较局部背景。</source>
+            <translation>Fit a zero-offset Pearson VII to pre-edge data only. For narrow windows, compare local background fits.</translation>
+        </message>
+        <message>
+            <source>按目标几何转移价电子背景，保留目标芯谱。参考覆盖外记为缺失。</source>
+            <translation>Transfer the valence background using the target geometry and retain the target core signal. Points outside the reference range are marked as missing.</translation>
+        </message>
+        <message>
+            <source>残余直线</source>
+            <translation>Residual line</translation>
+        </message>
+        <message>
+            <source>价电子背景</source>
+            <translation>Valence background</translation>
+        </message>
+        <message>
+            <source>转移价电子背景</source>
+            <translation>Transferred valence background</translation>
+        </message>
+        <message>
+            <source>请按当前样品的边与背景重叠情况指定分流 q。</source>
+            <translation>Set the q threshold based on how much the edge overlaps the background in this sample.</translation>
+        </message>
+        <message>
+            <source>残余直线能区</source>
+            <translation>Residual line fit ranges</translation>
+        </message>
+        <message>
+            <source>Pearson 边前能区</source>
+            <translation>Pearson pre-edge ranges</translation>
+        </message>
+        <message>
+            <source>请填写 Pearson 边前能区。</source>
+            <translation>Enter the pre-edge ranges for the Pearson fit.</translation>
+        </message>
+        <message>
+            <source>正在预览芯激发提取…</source>
+            <translation>Previewing core excitation extraction…</translation>
+        </message>
+        <message>
+            <source>正在逐晶体提取芯激发…</source>
+            <translation>Extracting core excitations for each crystal…</translation>
+        </message>
+        <message>
+            <source>缺少分流所需的晶体平均 q。</source>
+            <translation>Selecting a method by q requires the mean q of each crystal.</translation>
+        </message>
+        <message>
+            <source>已预览 %1。</source>
+            <translation>Preview ready for %1.</translation>
+        </message>
+        <message>
+            <source>成功 %1 条 · 其中部分覆盖 %2 条 · 失败 %3 条</source>
+            <translation>Processed %1 · Partial coverage for %2 of these · Failed %3</translation>
+        </message>
+        <message>
+            <source> · %1：%2</source>
+            <translation> · %1 — %2</translation>
+        </message>
+        <message>
+            <source>对照窗</source>
+            <translation>Alternate ranges</translation>
+        </message>
+        <message>
+            <source>对照窗 · %1 阶</source>
+            <translation>Alternate · order %1</translation>
+        </message>
+        <message>
+            <source>原窗 · %1 阶</source>
+            <translation>Original · order %1</translation>
+        </message>
+        <message>
+            <source>%1 R² %2</source>
+            <translation>%1 R² %2</translation>
+        </message>
+        <message>
+            <source>仅比较背景外推，批量设置与已保存结果保持不变。</source>
+            <translation>Comparing extrapolated backgrounds only. Batch settings and saved results remain unchanged.</translation>
+        </message>
+        <message>
+            <source>宽谱与目标谱的透过率校正状态不同，请载入同一处理阶段的数据。</source>
+            <translation>Transmission correction differs between the wide-range and target scans. Load data from the same processing stage.</translation>
+        </message>
+        <message>
+            <source>将第 5 步叠加强度除以参与叠加的扫描数，用于近边预览、拼接或参考转移。</source>
+            <translation>Divide the summed intensity from step 5 by the number of contributing scans for near-edge preview, splicing or reference transfer.</translation>
+        </message>
+        <message>
+            <source>宽谱样品「%1」与目标「%2」名称不同，请核实样品和取向。</source>
+            <translation>The wide-range sample “%1” and target “%2” have different names. Check the sample and orientation.</translation>
+        </message>
+        <message>
+            <source>上图显示透过率校正前的输入。下图参考和第 7 步目标已校正。</source>
+            <translation>The upper plot shows the input before transmission correction. The reference below and the step 7 target have been corrected.</translation>
+        </message>
+        <message>
+            <source> · 宽谱 HF 比例 %1</source>
+            <translation> · Wide-range HF scale %1</translation>
+        </message>
+        <message>
+            <source>全能区</source>
+            <translation>Full range</translation>
+        </message>
+        <message>
+            <source>将预览与导出范围恢复到当前结果的完整能区。</source>
+            <translation>Reset both preview and export to the entire energy range of this result.</translation>
+        </message>
+        <message>
+            <source> · 已应用低q全场空气散射扣除</source>
+            <translation> · Low-q full-field air scattering subtracted</translation>
+        </message>
+        <message>
+            <source> · 已应用逐晶体谱本底扣除</source>
+            <translation> · Per-crystal spectrum background subtracted</translation>
+        </message>
     </context>
     <context>
         <name>SpectralMaskDialog</name>
+        <message>
+            <source>放弃预览</source>
+            <translation>Discard preview</translation>
+        </message>
         <message><source>全部晶体确认后，一次性应用谱分解掩膜。</source><translation>Review all crystals to apply the spectral masks together.</translation></message>
         <message><source>晶体</source><translation>Crystal</translation></message>
         <message><source>采用所选组分</source><translation>Use selected component</translation></message>
@@ -6894,8 +9077,422 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>WorkflowUi</name>
+        <message>
+            <source>谱预测</source>
+            <translation>Spectrum Prediction</translation>
+        </message>
+        <message>
+            <source>用当前配比与几何计算 DABAX 截面谱。勾选计算计数率可填写实验条件。</source>
+            <translation>Calculate the DABAX cross section. Select Calculate count rate to enter experimental settings.</translation>
+        </message>
+        <message>
+            <source>导入两列截面表，核对能量轴和截面单位。</source>
+            <translation>Import two columns and check the energy axis and cross-section units.</translation>
+        </message>
+        <message>
+            <source>选择曲线</source>
+            <translation>Choose a curve</translation>
+        </message>
+        <message>
+            <source>截面叠图默认输出总截面。点图例可改选芯电子或价电子，也可切换到计数率或指定壳层。</source>
+            <translation>The overlay sends the total by default. Click a legend entry for core or valence, or choose count rate or a shell.</translation>
+        </message>
+        <message>
+            <source>加入数据比较</source>
+            <translation>Add to Comparison</translation>
+        </message>
+        <message>
+            <source>将所选谱线的完整数据加入当前比较，保留已有谱线。没有能区交集时会新建能区。</source>
+            <translation>Append the full selected curve to the current comparison. Disjoint ranges open in a new energy region.</translation>
+        </message>
+        <message>
+            <source>预测参数、导入的截面表和已加入比较的谱线随项目保存。</source>
+            <translation>Save parameters, imported cross sections and comparison curves with the project.</translation>
+        </message>
+        <message>
+            <source>谱图图例</source>
+            <translation>Spectrum legend</translation>
+        </message>
+        <message>
+            <source>悬停高亮，单击单独查看一条谱线，再次单击或按 Esc 恢复。</source>
+            <translation>Hover to highlight. Click to isolate a curve. Click again or press Esc to restore.</translation>
+        </message>
+        <message>
+            <source>扣后谱</source>
+            <translation>After subtraction</translation>
+        </message>
+        <message>
+            <source>上下图共用横轴，各自缩放纵轴。点「叠加显示」可用同一纵轴比较。</source>
+            <translation>The panels share X with independent Y scales. Choose Overlay to compare on one Y scale.</translation>
+        </message>
+        <message>
+            <source>右键谱图</source>
+            <translation>Right-click a spectrum</translation>
+        </message>
+        <message>
+            <source>按当前能区适配纵轴、调整采样标记、复制高清谱图或导出 PNG 和 PDF。</source>
+            <translation>Fit Y to the visible X range, adjust markers, copy a high-resolution figure or export PNG and PDF.</translation>
+        </message>
+        <message>
+            <source>从 ROI 或复核页返回当前步骤。在谱学主页返回数据浏览。</source>
+            <translation>Return from ROI or a review to the current step. From spectroscopy, return to the data browser.</translation>
+        </message>
+        <message>
+            <source>ROI 与分析</source>
+            <translation>ROI and analysis</translation>
+        </message>
+        <message>
+            <source>切换页面</source>
+            <translation>Switch pages</translation>
+        </message>
+        <message>
+            <source>使用顶部切换栏直接进入另一个模块。再次打开时保留当前步骤。</source>
+            <translation>Switch modules from the top bar. Return to resume the current step.</translation>
+        </message>
+        <message>
+            <source>从分析进入 ROI 或复核页时，返回原步骤。其他页面返回数据浏览。</source>
+            <translation>From an ROI or review page opened in an analysis, return to that step. From other pages, go back to the data browser.</translation>
+        </message>
+        <message>
+            <source>手动 ROI</source>
+            <translation>Manual ROI</translation>
+        </message>
+        <message>
+            <source>谱学使用弹性扫描，成像和 IXS 使用样品文件。单击已有框选择晶体，拖动绘制选区。</source>
+            <translation>Spectroscopy uses the elastic scan. Imaging and IXS use the sample scan. Click an existing box to select a crystal or drag to draw an ROI.</translation>
+        </message>
+        <message>
+            <source>自动 ROI</source>
+            <translation>Detect ROIs</translation>
+        </message>
+        <message>
+            <source>成像与 IXS</source>
+            <translation>Imaging and IXS</translation>
+        </message>
+        <message>
+            <source>校验输入后查看标定、剖面或三维结果。点击右上方返回按钮退出报告或参数页。</source>
+            <translation>After checking inputs, inspect calibration, sections or 3D results. Use the top right button to return from a report or settings.</translation>
+        </message>
+        <message>
+            <source>新建项目 / 打开项目。可在同一个项目中添加多个样品。</source>
+            <translation>Create or open a project. A single project can contain multiple samples.</translation>
+        </message>
+        <message>
+            <source>保存整个项目，包括工作区、全部样品、测量、分析结果、比较与日志。</source>
+            <translation>Save the entire project, including the workspace, all samples, measurements, analysis results, comparisons and log.</translation>
+        </message>
+        <message>
+            <source>项目概览。双击测量或分析模块恢复工作，切到日志页查看处理记录。</source>
+            <translation>Open the project overview. Double-click a measurement or module to resume work, or view processing history in the log tab.</translation>
+        </message>
+        <message>
+            <source>勾选项目中的原始谱、扣背景谱或目录中的谱文件。计算谱和实验谱可放在同一能区。</source>
+            <translation>Select original or background-subtracted project spectra and files from a directory. Compare calculated and measured curves in one energy range.</translation>
+        </message>
+        <message>
+            <source>将比较随项目保存。导入旧版比较文件时保留原文件。</source>
+            <translation>Save comparisons with the project. Importing legacy comparisons leaves the originals intact.</translation>
+        </message>
+        <message>
+            <source>平滑与对齐</source>
+            <translation>Smoothing and alignment</translation>
+        </message>
+        <message>
+            <source>选中谱线后设置 SG 平滑或能量平移。原始点可叠加查看，原始值随数据一起导出。</source>
+            <translation>Select a curve to set SG smoothing or shift its energy. Overlay the original points and export the original values with the processed data.</translation>
+        </message>
+        <message>
+            <source>新建样品。右上角的样品列表可以切换样品。</source>
+            <translation>Create a sample. Use the sample list at the top right to switch samples.</translation>
+        </message>
+        <message>
+            <source>保存当前样品。工作区会分别保存每个样品，并更新比较和索引。</source>
+            <translation>Save the current sample. A workspace saves each sample separately and updates the comparison and index.</translation>
+        </message>
+        <message>
+            <source>另存当前样品</source>
+            <translation>Save current sample as</translation>
+        </message>
+        <message>
+            <source>另存一份可独立打开的样品文件。跨样品比较保留在工作区。</source>
+            <translation>Save an independent sample file. Cross-sample comparisons stay in the workspace.</translation>
+        </message>
+        <message>
+            <source>添加扫描</source>
+            <translation>Add scans</translation>
+        </message>
+        <message>
+            <source>直接添加扫描即可开始。不同吸收边可以作为同一样品的多项测量。</source>
+            <translation>Add scans to get started. Keep different absorption edges as separate measurements of the same sample.</translation>
+        </message>
+        <message>
+            <source>保存并比较</source>
+            <translation>Save and compare</translation>
+        </message>
+        <message>
+            <source>在第 5 步保存总谱，然后选择要比较的数据列。</source>
+            <translation>Save the total spectrum in step 5 and choose which columns to compare.</translation>
+        </message>
+        <message>
+            <source>从一个或多个样品选择已保存的谱线，也可以拖入谱文件、目录或旧版 .compare.json 文件。</source>
+            <translation>Select saved spectra from one or more samples, or drop files, folders or legacy .compare.json files here.</translation>
+        </message>
+        <message>
+            <source>从文件添加谱线</source>
+            <translation>Add spectra from files</translation>
+        </message>
+        <message>
+            <source>比较随样品或工作区保存。导入旧版比较文件时保留原文件。</source>
+            <translation>Comparisons are saved with the sample or workspace. Imported legacy files remain unchanged.</translation>
+        </message>
+        <message>
+            <source>添加谱线，在导入清单中核对通道和能区。</source>
+            <translation>Add spectra and check the channels and energy ranges before import.</translation>
+        </message>
+        <message>
+            <source>撤销 / 重做数据比较中的编辑</source>
+            <translation>Undo / redo comparison edits</translation>
+        </message>
+        <message>
+            <source>返回数据浏览器，保留当前比较。</source>
+            <translation>Return to the data browser and keep this comparison.</translation>
+        </message>
+        <message><source>数据比较</source><translation>Data Comparison</translation></message>
+        <message><source>工具 → 数据比较</source><translation>Tools → Data Comparison</translation></message>
+        <message><source>可直接拖入谱文件、结果目录或 .compare.json 项目。</source><translation>Drop spectra, results folders or a .compare.json project here.</translation></message>
+        <message><source>新建 / 打开比较项目</source><translation>New / Open comparison project</translation></message>
+        <message><source>另存比较项目 / 打开项目设置</source><translation>Save comparison project as / Project settings</translation></message>
+        <message><source>从文件或文件夹添加谱线，在导入清单中核对通道和目标组。</source><translation>Add spectra from files or folders. Review channels and target groups before importing.</translation></message>
+        <message><source>叠加 / 瀑布 / 比值 / 差谱 / 概览</source><translation>Overlay / Waterfall / Ratio / Difference / Overview</translation></message>
+        <message><source>自动量程 / 对数纵轴 / 网格</source><translation>Auto range / Log Y / Grid</translation></message>
+        <message><source>撤销 / 重做比较项目中的编辑</source><translation>Undo / Redo comparison edits</translation></message>
+        <message><source>返回数据浏览器，保留比较项目。</source><translation>Return to the browser and keep the comparison open.</translation></message>
         <message><source>收起参数面板</source><translation>Collapse parameters</translation></message>
         <message><source>展开参数面板</source><translation>Expand parameters</translation></message>
+        <message>
+            <source>载入方案</source>
+            <translation>Load</translation>
+        </message>
+        <message>
+            <source>保存方案</source>
+            <translation>Save</translation>
+        </message>
+        <message>
+            <source>打开结果</source>
+            <translation>Results</translation>
+        </message>
+        <message>
+            <source>操作与快捷键</source>
+            <translation>Controls and shortcuts</translation>
+        </message>
+        <message>
+            <source>数据浏览</source>
+            <translation>Data browser</translation>
+        </message>
+        <message>
+            <source>从磁盘导入 / 批量导入</source>
+            <translation>Import from disk / batch import</translation>
+        </message>
+        <message>
+            <source>保存工作区</source>
+            <translation>Save workspace</translation>
+        </message>
+        <message>
+            <source>打开谱学工作区</source>
+            <translation>Open spectroscopy</translation>
+        </message>
+        <message>
+            <source>右键文件树</source>
+            <translation>Right-click file tree</translation>
+        </message>
+        <message>
+            <source>在谱学列表中定位扫描，或复制文件和节点路径。</source>
+            <translation>Locate a scan in spectroscopy or copy file and node paths.</translation>
+        </message>
+        <message>
+            <source>筛选已加载节点 / 输入数据集路径</source>
+            <translation>Filter loaded nodes / enter a dataset path</translation>
+        </message>
+        <message>
+            <source>图形 / 表格 / 详情</source>
+            <translation>Plot / Table / Details</translation>
+        </message>
+        <message>
+            <source>Ctrl 单击图形</source>
+            <translation>Ctrl+click the plot</translation>
+        </message>
+        <message>
+            <source>定位表中数值，双击单元格返回图形并标记该点。</source>
+            <translation>Find a value in the table. Double-click a cell to mark it on the plot.</translation>
+        </message>
+        <message>
+            <source>上一个 / 下一个文件。勾选“同一通道”可保持路径和帧。</source>
+            <translation>Previous / next file. Check Link channel to keep the path and frame.</translation>
+        </message>
+        <message>
+            <source>上一帧 / 下一帧。勾选“固定色标”可按同一范围比较。</source>
+            <translation>Previous / next frame. Use Lock scale to compare with the same color range.</translation>
+        </message>
+        <message>
+            <source>复制表格选区 / 附带表头复制。采样预览只复制显示的点。</source>
+            <translation>Copy selected cells / include headers. Sampled previews only copy displayed points.</translation>
+        </message>
+        <message>
+            <source>显示或隐藏文件树</source>
+            <translation>Show or hide the file tree</translation>
+        </message>
+        <message>
+            <source>谱学与绘图</source>
+            <translation>Spectroscopy and plots</translation>
+        </message>
+        <message>
+            <source>切换到可用的谱学步骤。</source>
+            <translation>Go to an available spectroscopy step.</translation>
+        </message>
+        <message>
+            <source>进入下一步。编辑数值时单按 Enter 只确认输入。</source>
+            <translation>Go to the next step. Enter alone confirms a value when editing.</translation>
+        </message>
+        <message>
+            <source>扫描列表</source>
+            <translation>Scan list</translation>
+        </message>
+        <message>
+            <source>选中行用于管理扫描，勾选框决定哪些扫描参与计算。</source>
+            <translation>Select rows to manage scans. Only checked scans are processed.</translation>
+        </message>
+        <message>
+            <source>晶体表</source>
+            <translation>Crystals</translation>
+        </message>
+        <message>
+            <source>第 5 步用 Ctrl 或 Shift 多选后点击叠看。只有纳入、排除等操作会改变求和。</source>
+            <translation>In step 5, use Ctrl or Shift to select rows and overlay them. Use Include or Exclude to change the sum.</translation>
+        </message>
+        <message>
+            <source>左键拖动 / 滚轮</source>
+            <translation>Drag / scroll</translation>
+        </message>
+        <message>
+            <source>框选放大 / 以指针为中心缩放。ROI 编辑区左键用于画框。</source>
+            <translation>Zoom in on a rectangle / zoom around the cursor. Dragging in the ROI editor draws a region.</translation>
+        </message>
+        <message>
+            <source>Shift 拖动 / 中键拖动</source>
+            <translation>Shift+drag / middle drag</translation>
+        </message>
+        <message>
+            <source>在浏览图和谱线上平移。双击复位。</source>
+            <translation>Pan browser and spectrum plots. Double-click to reset.</translation>
+        </message>
+        <message>
+            <source>固定横轴</source>
+            <translation>Lock X</translation>
+        </message>
+        <message>
+            <source>切换同单位的谱线时保留当前横轴范围。</source>
+            <translation>Keep the visible X range across spectra with the same units.</translation>
+        </message>
+        <message>
+            <source>能窗输入框内的准星</source>
+            <translation>Energy field crosshair</translation>
+        </message>
+        <message>
+            <source>点击准星，再在能量图上拖动。按住 Ctrl 追加一段，Ctrl+Z 撤销。</source>
+            <translation>Click the crosshair and drag across the energy plot. Hold Ctrl to append, Ctrl+Z to undo.</translation>
+        </message>
+        <message>
+            <source>取消正在进行的框选或平移。</source>
+            <translation>Cancel an active selection or pan.</translation>
+        </message>
+        <message>
+            <source>关闭</source>
+            <translation>Close</translation>
+        </message>
+        <message>
+            <source>复制选区</source>
+            <translation>Copy selection</translation>
+        </message>
+        <message>
+            <source>复制选区及表头</source>
+            <translation>Copy selection with headers</translation>
+        </message>
+        <message>
+            <source>保存整个项目，包括自动 ROI 候选光斑和匹配草稿。谱分解掩膜需先应用。</source>
+            <translation>Save the entire project, including detected spots and draft assignments. Apply spectral masks before saving.</translation>
+        </message>
+        <message>
+            <source>识别两台探测器，分别匹配 60 和 15 个晶体。无可用光斑时明确标记失效。全部确认后保存一份通用 ROI。</source>
+            <translation>Match 60 LAMBDA and 15 MINIPIX crystals. Mark unusable crystals as invalid. Save one shared ROI when all 75 are confirmed.</translation>
+        </message>
+        <message>
+            <source>点“帧求和”累加所有帧，或指定首帧和末帧。点“单帧”返回原帧。</source>
+            <translation>Choose Sum frames to add all frames or set the first and last frame. Choose Single to return to the previous frame.</translation>
+        </message>
+        <message>
+            <source>低q全场空气散射</source>
+            <translation>Low-q Full-field Air Scattering</translation>
+        </message>
+        <message>
+            <source>当前测量</source>
+            <translation>Measurement</translation>
+        </message>
+        <message>
+            <source>在谱学中选择弹性参考、ROI 和扫描。这里沿用当前样品的测量和弹性标定。</source>
+            <translation>Choose the reference, ROIs and scans in Spectroscopy. The tool uses the current measurement and calibration.</translation>
+        </message>
+        <message>
+            <source>提取并扣除</source>
+            <translation>Extract and subtract</translation>
+        </message>
+        <message>
+            <source>选择暗区先验 + NMF 或实测空白。提取后按扫描和晶体对照扣前、本底和扣后谱。</source>
+            <translation>Choose dark regions with NMF or a measured blank. Compare input, background and corrected spectra by scan and crystal.</translation>
+        </message>
+        <message>
+            <source>查看参照区</source>
+            <translation>View references</translation>
+        </message>
+        <message>
+            <source>橙色为积分区，青色为暗区参照。点击「返回谱线」继续查看同一晶体。</source>
+            <translation>Orange marks the integration area and cyan marks dark references. Return to spectra to keep inspecting the same crystal.</translation>
+        </message>
+        <message>
+            <source>前往叠加</source>
+            <translation>Go to combination</translation>
+        </message>
+        <message>
+            <source>检查扣除结果后回到谱学第 5 步计算 Q 并叠加。要还原未扣谱，请关闭扣除并重新提取。</source>
+            <translation>After reviewing the result, calculate Q and combine in step 5 of Spectroscopy. To restore the original spectra, turn subtraction off and extract again.</translation>
+        </message>
+        <message>
+            <source>直接打开扫描文件，选择 MINIPIX 或 LAMBDA。默认求和所有帧，也可指定首末帧。</source>
+            <translation>Open scans and select MINIPIX or LAMBDA. Sum all frames by default or choose the first and last frames.</translation>
+        </message>
+        <message>
+            <source>估计并扣除</source>
+            <translation>Subtract</translation>
+        </message>
+        <message>
+            <source>先保护光斑再拟合二维弥散本底。半径与保护宽度以像素为单位。仅凭图像不能判定本底全来自空气。</source>
+            <translation>Protect spots before fitting a diffuse 2D background. Radius and guard are in pixels. Images alone cannot attribute all background to air.</translation>
+        </message>
+        <message>
+            <source>三图对照</source>
+            <translation>Comparison</translation>
+        </message>
+        <message>
+            <source>滚轮同步缩放，拖动平移，双击复位。关闭增强预览可查看带正负号的未平滑净图。</source>
+            <translation>Zoom all panels with the wheel, drag to pan and double-click to reset. Disable enhancement for unsmoothed signed net counts.</translation>
+        </message>
+        <message>
+            <source>导出结果</source>
+            <translation>Export</translation>
+        </message>
+        <message>
+            <source>HDF5 内的 net_counts 等于原始求和减去估计本底。增强图只作预览。项目保存输入和参数，重开时重新计算。</source>
+            <translation>HDF5 net_counts equals the raw sum minus the fitted background. Enhancement is for preview only. Projects store inputs and settings and recalculate on reopen.</translation>
+        </message>
     </context>
     <context>
         <name>UiTheme</name>
@@ -6914,14 +9511,23 @@ Incomplete output directory: </translation>
         <message><source>请求 %1 个计算线程，已限制为 %2。</source><translation>Requested %1 compute threads. Limited to %2.</translation></message>
     </context>
     <context>
-        <name>RunDirectory</name>
-        <message>
-            <source>未登记的产物 %1，请在 ArtifactCatalog 登记。</source>
-            <translation>Unregistered artifact %1. Add it to ArtifactCatalog.</translation>
-        </message>
-    </context>
-    <context>
         <name>CompareCanvas</name>
+        <message>
+            <source>平滑窗口超过谱线点数，请减小窗口或关闭平滑。</source>
+            <translation>The smoothing window exceeds the spectrum length. Choose fewer points or turn smoothing off.</translation>
+        </message>
+        <message>
+            <source>强度差</source>
+            <translation>Intensity difference</translation>
+        </message>
+        <message>
+            <source>归一化单位与参考谱不同，无法计算差谱。</source>
+            <translation>The normalisation units differ from the reference. Choose matching units to subtract spectra.</translation>
+        </message>
+        <message>
+            <source>与参考谱没有可计算差值的共同能量点。</source>
+            <translation>No shared energy points are available for subtraction.</translation>
+        </message>
         <message>
             <source>强度比</source>
             <translation>Intensity ratio</translation>
@@ -6945,6 +9551,14 @@ Incomplete output directory: </translation>
         <message>
             <source>相对前边强度</source>
             <translation>Relative to pre-edge</translation>
+        </message>
+        <message>
+            <source>跳高归一化强度</source>
+            <translation>Edge-normalised intensity</translation>
+        </message>
+        <message>
+            <source>跳高归一化</source>
+            <translation>Edge jump</translation>
         </message>
         <message>
             <source>强度（按系列）</source>
@@ -7025,8 +9639,20 @@ Incomplete output directory: </translation>
             <translation>The baseline range needs at least two energy points for a fit.</translation>
         </message>
         <message>
-            <source>前边区内没有可用能量点。</source>
+            <source>边前区内没有可用能量点。</source>
             <translation>There are no usable energy points in the pre-edge range.</translation>
+        </message>
+        <message>
+            <source>边后区内没有可用能量点。</source>
+            <translation>There are no usable energy points in the post-edge range.</translation>
+        </message>
+        <message>
+            <source>边前区必须位于边后区之前，两个区间不能重叠。</source>
+            <translation>The pre-edge range must end before the post-edge range starts.</translation>
+        </message>
+        <message>
+            <source>跳高必须为正，请检查边前、边后区间和基线。</source>
+            <translation>The edge jump must be positive. Check the pre-edge and post-edge ranges and the baseline.</translation>
         </message>
         <message>
             <source>归一化除数为零或非有限值。</source>
@@ -7058,6 +9684,22 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>SpectrumFile</name>
+        <message>
+            <source>未找到能量列。请标注 Energy (eV)，或使用第一列为 eV 的无表头数值表。</source>
+            <translation>No energy column found. Use an Energy (eV) header or a headerless table with eV in the first column.</translation>
+        </message>
+        <message>
+            <source>无表头，按首列为能量 (eV) 读取。</source>
+            <translation>No header. Reading column 1 as energy in eV.</translation>
+        </message>
+        <message>
+            <source>已将能量从 keV 换算为 eV。</source>
+            <translation>Energy converted from keV to eV.</translation>
+        </message>
+        <message>
+            <source>CSV 第 %1 行引号格式错误或列数与表头不一致。</source>
+            <translation>Invalid quoting or a column count that differs from the header on CSV line %1.</translation>
+        </message>
         <message>
             <source>能量列表头重复。</source>
             <translation>The energy column header appears more than once.</translation>
@@ -7105,6 +9747,270 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>compare::ProjectWindow</name>
+        <message>
+            <source>已聚焦原能区。双击谱图可查看完整范围。</source>
+            <translation>Showing the previous energy range. Double-click the plot for the full range.</translation>
+        </message>
+        <message>
+            <source>数据比较正在处理其他任务，请稍后重试。</source>
+            <translation>Comparison is busy. Please try again shortly.</translation>
+        </message>
+        <message>
+            <source>没有可加入比较的有效谱线。</source>
+            <translation>No valid curve to compare.</translation>
+        </message>
+        <message>
+            <source>谱线包含无效数值或能量未严格递增。</source>
+            <translation>Curve contains invalid values or energies that do not increase strictly.</translation>
+        </message>
+        <message>
+            <source>无法打开当前比较能区。</source>
+            <translation>Unable to open the current energy region.</translation>
+        </message>
+        <message>
+            <source>与原能区没有交集，已在新能区加入 %1。</source>
+            <translation>No overlap with the current region. Added %1 to a new region.</translation>
+        </message>
+        <message>
+            <source>已加入数据比较 · %1</source>
+            <translation>Added to comparison · %1</translation>
+        </message>
+        <message>
+            <source>项目内谱线快照</source>
+            <translation>Project spectrum snapshot</translation>
+        </message>
+        <message>
+            <source>保留比较时的数值。更新分析后，可从谱线浏览器添加新结果。</source>
+            <translation>The values are frozen at import. Add an updated result from the spectrum browser after reprocessing.</translation>
+        </message>
+        <message>
+            <source>叠加原始点</source>
+            <translation>Show original points</translation>
+        </message>
+        <message>
+            <source>谱线浏览器</source>
+            <translation>Spectrum browser</translation>
+        </message>
+        <message>
+            <source>在叠加图和瀑布图上显示平滑前的数据点，与平滑曲线共用基线和归一化系数。</source>
+            <translation>Show unsmoothed points in overlay and waterfall plots using the same baseline and normalization factor as the smoothed curve.</translation>
+        </message>
+        <message>
+            <source>纵向偏移</source>
+            <translation>Vertical offset</translation>
+        </message>
+        <message>
+            <source>给所选谱线的能量加上此值，可将相对能量对齐到实验能量轴。</source>
+            <translation>Add this value to the selected energy axis to align a relative scale with the other curves.</translation>
+        </message>
+        <message>
+            <source>能量平移</source>
+            <translation>Energy shift</translation>
+        </message>
+        <message>
+            <source>关闭</source>
+            <translation>Off</translation>
+        </message>
+        <message>
+            <source>SG · %1 点</source>
+            <translation>SG · %1 pts</translation>
+        </message>
+        <message>
+            <source>二阶</source>
+            <translation>Quadratic</translation>
+        </message>
+        <message>
+            <source>三阶</source>
+            <translation>Cubic</translation>
+        </message>
+        <message>
+            <source>混合</source>
+            <translation>Mixed</translation>
+        </message>
+        <message>
+            <source>Savitzky–Golay 局部多项式平滑，仅作用于所选谱线，在归一化之前执行。导出保留原始值。</source>
+            <translation>Savitzky–Golay local polynomial smoothing is applied only to the selected spectra before normalization. Exports retain the original values.</translation>
+        </message>
+        <message>
+            <source>平滑</source>
+            <translation>Smoothing</translation>
+        </message>
+        <message>
+            <source>能区导航</source>
+            <translation>Region list</translation>
+        </message>
+        <message>
+            <source>当前能区图像…</source>
+            <translation>Current region image…</translation>
+        </message>
+        <message>
+            <source>当前能区数据…</source>
+            <translation>Current region data…</translation>
+        </message>
+        <message>
+            <source>全部能区…</source>
+            <translation>All regions…</translation>
+        </message>
+        <message>
+            <source>双击折叠能区导航</source>
+            <translation>Double-click to collapse the region list</translation>
+        </message>
+        <message>
+            <source>除以边前均值（旧版）</source>
+            <translation>Divide by pre-edge mean (legacy)</translation>
+        </message>
+        <message>
+            <source>该文件和通道已在当前能区。</source>
+            <translation>This file and channel are already in this region.</translation>
+        </message>
+        <message>
+            <source>删除能区</source>
+            <translation>Delete region</translation>
+        </message>
+        <message>
+            <source>删除选中的 %1 个能区？</source>
+            <translation>Delete %1 selected region(s)?</translation>
+        </message>
+        <message>
+            <source>先添加另一个能区。</source>
+            <translation>Add another region first.</translation>
+        </message>
+        <message>
+            <source>复制到其他能区</source>
+            <translation>Copy to another region</translation>
+        </message>
+        <message>
+            <source>共有能区 %1</source>
+            <translation>Shared range %1</translation>
+        </message>
+        <message>
+            <source>所选谱没有共有能区</source>
+            <translation>No overlap between these spectra</translation>
+        </message>
+        <message>
+            <source>%1 条谱保留了旧版的独立归一化设置。</source>
+            <translation>%1 spectra retain individual legacy normalization settings.</translation>
+        </message>
+        <message>
+            <source>能区 %1</source>
+            <translation>Energy region %1</translation>
+        </message>
+        <message>
+            <source>导入旧版比较文件</source>
+            <translation>Import legacy comparison</translation>
+        </message>
+        <message>
+            <source>旧版比较文件 (*.compare.json)</source>
+            <translation>Legacy comparison (*.compare.json)</translation>
+        </message>
+        <message>
+            <source>导入比较文件失败：%1</source>
+            <translation>Could not import comparison — %1</translation>
+        </message>
+        <message>
+            <source>未保存 · Ctrl+S</source>
+            <translation>Unsaved · Ctrl+S</translation>
+        </message>
+        <message>
+            <source>随主程序保存</source>
+            <translation>Saved with XRI</translation>
+        </message>
+        <message>
+            <source>能区</source>
+            <translation>Range</translation>
+        </message>
+        <message>
+            <source>样品浏览器</source>
+            <translation>Sample browser</translation>
+        </message>
+        <message>
+            <source>导入旧版比较文件…</source>
+            <translation>Import legacy comparison…</translation>
+        </message>
+        <message><source>数据比较</source><translation>Data Comparison</translation></message>
+        <message><source>按能区分组，比较归一化谱线、差谱和比值。</source><translation>Group spectra by energy range and compare normalized curves, differences and ratios.</translation></message>
+        <message><source>导入谱文件…</source><translation>Import Spectra…</translation></message>
+        <message><source>导入结果目录…</source><translation>Import Results Folder…</translation></message>
+        <message>
+            <source>导入预览 · 原始强度</source>
+            <translation>Import preview · Raw intensity</translation>
+        </message>
+        <message>
+            <source>%1 个能量点</source>
+            <translation>%1 energy points</translation>
+        </message>
+        <message>
+            <source>切换清单行可预览其他谱。点击「导入所选」后再应用归一化。</source>
+            <translation>Select another row to preview its spectrum. Normalisation is applied after you click Import selected.</translation>
+        </message>
+        <message>
+            <source>扫描 %1</source>
+            <translation>Scans %1</translation>
+        </message>
+        <message>
+            <source>晶体 %1</source>
+            <translation>Crystal %1</translation>
+        </message>
+        <message>
+            <source>模组 %1</source>
+            <translation>Module %1</translation>
+        </message>
+        <message>
+            <source>XRS 已按 I₀ 归一化</source>
+            <translation>XRS normalised by I₀</translation>
+        </message>
+        <message>
+            <source>XRS 未按 I₀ 归一化</source>
+            <translation>XRS without I₀ normalisation</translation>
+        </message>
+        <message>
+            <source>以此谱为参考作差</source>
+            <translation>Subtract this spectrum</translation>
+        </message>
+        <message>
+            <source>以此谱为参考求比值</source>
+            <translation>Divide by this spectrum</translation>
+        </message>
+        <message>
+            <source>只看选中</source>
+            <translation>Isolate</translation>
+        </message>
+        <message>
+            <source>显示全部</source>
+            <translation>Show all</translation>
+        </message>
+        <message>
+            <source>谱线 %1 / %2 · 显示 %3</source>
+            <translation>Spectra %1 / %2 · %3 shown</translation>
+        </message>
+        <message>
+            <source>也可直接拖入 XRI 结果文件夹或谱线文件</source>
+            <translation>You can also drop XRI result folders or spectrum files here.</translation>
+        </message>
+        <message>
+            <source>差谱</source>
+            <translation>Difference</translation>
+        </message>
+        <message>
+            <source>拖入结果文件夹或点击「添加谱」</source>
+            <translation>Drop a result folder here or click Add Spectra</translation>
+        </message>
+        <message>
+            <source>搜索谱名、晶体或扫描号  Ctrl+F</source>
+            <translation>Name, crystal or scan  Ctrl+F</translation>
+        </message>
+        <message>
+            <source>Ctrl 或 Shift 多选。按 Ctrl+A 选择搜索结果。</source>
+            <translation>Use Ctrl or Shift to select several spectra. Press Ctrl+A to select all matches.</translation>
+        </message>
+        <message>
+            <source>按 q 排序</source>
+            <translation>Sort by q</translation>
+        </message>
+        <message>
+            <source>按晶体平均 q 从小到大排列，缺少 q 的谱排在末尾。</source>
+            <translation>Sort by increasing mean crystal q. Spectra without q values appear last.</translation>
+        </message>
         <message>
             <source>%1 – %2 eV</source>
             <translation>%1 – %2 eV</translation>
@@ -7478,8 +10384,8 @@ Incomplete output directory: </translation>
             <translation>Name</translation>
         </message>
         <message>
-            <source>双击色带精确输入。按 ↑ / ↓ 微调。</source>
-            <translation>Double-click the band for exact limits. Press ↑ or ↓ to adjust.</translation>
+            <source>双击数值或色带精确输入。按 ↑ / ↓ 微调。</source>
+            <translation>Double-click a range or band for exact limits. Press ↑ or ↓ to adjust.</translation>
         </message>
         <message>
             <source>窗口</source>
@@ -7498,8 +10404,36 @@ Incomplete output directory: </translation>
             <translation>Peak</translation>
         </message>
         <message>
-            <source>边跃</source>
-            <translation>Edge Step</translation>
+            <source>0–1（跳高）</source>
+            <translation>0–1 (edge jump)</translation>
+        </message>
+        <message>
+            <source>除以边前均值（旧项目）</source>
+            <translation>Divide by pre-edge mean (legacy)</translation>
+        </message>
+        <message>
+            <source>将边前均值设为 0，边后均值设为 1。峰值可以超过 1。</source>
+            <translation>Set the pre-edge mean to 0 and the post-edge mean to 1. Peaks can exceed 1.</translation>
+        </message>
+        <message>
+            <source>恢复默认边前、边后区间</source>
+            <translation>Reset both edge ranges</translation>
+        </message>
+        <message>
+            <source>拖动色带或双击区间调整能量范围。</source>
+            <translation>Drag a band or double-click a range to adjust its limits.</translation>
+        </message>
+        <message>
+            <source>跳高 = %1</source>
+            <translation>Edge jump = %1</translation>
+        </message>
+        <message>
+            <source>边前均值 = %1
+边后均值 = %2
+跳高 = %3</source>
+            <translation>Pre-edge mean = %1
+Post-edge mean = %2
+Edge jump = %3</translation>
         </message>
         <message>
             <source>归一化</source>
@@ -7518,8 +10452,12 @@ Incomplete output directory: </translation>
             <translation>Fit window to spectra</translation>
         </message>
         <message>
-            <source>前边区</source>
+            <source>边前</source>
             <translation>Pre-edge</translation>
+        </message>
+        <message>
+            <source>边后</source>
+            <translation>Post-edge</translation>
         </message>
         <message>
             <source>扣除基线</source>
@@ -7714,6 +10652,10 @@ Incomplete output directory: </translation>
             <translation>The source file's SHA256 has changed</translation>
         </message>
         <message>
+            <source>来源元数据已变化</source>
+            <translation>The source metadata has changed</translation>
+        </message>
+        <message>
             <source>刷新数据</source>
             <translation>Refresh data</translation>
         </message>
@@ -7741,12 +10683,28 @@ Incomplete output directory: </translation>
     <context>
         <name>compare::RootCanvas</name>
         <message>
+            <source>能量 (eV)</source>
+            <translation>Energy (eV)</translation>
+        </message>
+        <message>
+            <source>参考谱 %1</source>
+            <translation>Reference %1</translation>
+        </message>
+        <message>
+            <source>另有 %1 条谱</source>
+            <translation>+%1 more</translation>
+        </message>
+        <message>
             <source>归一化窗口</source>
             <translation>Normalization window</translation>
         </message>
         <message>
-            <source>前边区窗口</source>
+            <source>边前区窗口</source>
             <translation>Pre-edge window</translation>
+        </message>
+        <message>
+            <source>边后区窗口</source>
+            <translation>Post-edge window</translation>
         </message>
         <message>
             <source>基线窗口</source>
@@ -7771,6 +10729,150 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>CompareImport</name>
+        <message>
+            <source>目标能区</source>
+            <translation>Target region</translation>
+        </message>
+        <message>
+            <source>能区名称</source>
+            <translation>Region name</translation>
+        </message>
+        <message>
+            <source>当前能区</source>
+            <translation>Current region</translation>
+        </message>
+        <message>
+            <source>按模组拆分</source>
+            <translation>Separate by module</translation>
+        </message>
+        <message>
+            <source>按通道 / 晶体拆分</source>
+            <translation>Separate by channel / crystal</translation>
+        </message>
+        <message>
+            <source>按来源结果拆分</source>
+            <translation>Separate by source result</translation>
+        </message>
+        <message>
+            <source>新建能区…</source>
+            <translation>New region…</translation>
+        </message>
+        <message>
+            <source>整套选择</source>
+            <translation>Select full set</translation>
+        </message>
+        <message>
+            <source>重置筛选并勾选有效谱。总谱和模组谱放入当前能区，晶体谱按所属模组拆分。</source>
+            <translation>Reset filters and check all valid spectra. Keep totals and module spectra in the current region. Separate crystals by their modules.</translation>
+        </message>
+        <message>
+            <source>为所有已勾选的谱设置目标能区，包括被筛选隐藏的谱。</source>
+            <translation>Set the target region for all checked spectra, including those hidden by filters.</translation>
+        </message>
+        <message>
+            <source>总谱</source>
+            <translation>Total</translation>
+        </message>
+        <message>
+            <source>模组</source>
+            <translation>Module</translation>
+        </message>
+        <message>
+            <source>晶体</source>
+            <translation>Crystal</translation>
+        </message>
+        <message>
+            <source>当前组</source>
+            <translation>Current group</translation>
+        </message>
+        <message>
+            <source>按模组分组</source>
+            <translation>By module</translation>
+        </message>
+        <message>
+            <source>按通道 / 晶体分组</source>
+            <translation>By channel / crystal</translation>
+        </message>
+        <message>
+            <source>按来源结果分组</source>
+            <translation>By source</translation>
+        </message>
+        <message>
+            <source>有效谱</source>
+            <translation>Valid spectra</translation>
+        </message>
+        <message>
+            <source>其他</source>
+            <translation>Other</translation>
+        </message>
+        <message>
+            <source>全部</source>
+            <translation>All</translation>
+        </message>
+        <message>
+            <source>搜索名称、列名或路径</source>
+            <translation>Search name, column or path</translation>
+        </message>
+        <message>
+            <source>下限</source>
+            <translation>Min</translation>
+        </message>
+        <message>
+            <source>上限</source>
+            <translation>Max</translation>
+        </message>
+        <message>
+            <source>重置筛选</source>
+            <translation>Reset filters</translation>
+        </message>
+        <message>
+            <source>标准分组</source>
+            <translation>Standard groups</translation>
+        </message>
+        <message>
+            <source>重置筛选并选中整套有效谱。总谱和模组谱放入当前组，晶体按所属模组分组。</source>
+            <translation>Reset filters and select the full set of valid spectra. Place the total and module spectra in the current group and group crystals by module.</translation>
+        </message>
+        <message>
+            <source>只选筛选结果</source>
+            <translation>Select matches only</translation>
+        </message>
+        <message>
+            <source>加选</source>
+            <translation>Add matches</translation>
+        </message>
+        <message>
+            <source>清空</source>
+            <translation>Clear</translation>
+        </message>
+        <message>
+            <source>仅批量勾选有效谱，跳过重复数据。附件可单独勾选。</source>
+            <translation>Bulk selection includes valid spectra and skips duplicates. Select attachments individually.</translation>
+        </message>
+        <message>
+            <source>分配所选</source>
+            <translation>Assign</translation>
+        </message>
+        <message>
+            <source>为所有已勾选的谱设置目标组，包括被筛选隐藏的谱。</source>
+            <translation>Set the target group for all checked spectra, including those hidden by filters.</translation>
+        </message>
+        <message>
+            <source>所有模组</source>
+            <translation>All modules</translation>
+        </message>
+        <message>
+            <source>可见 %1/%2 · 已选 %3</source>
+            <translation>%1/%2 shown · %3 selected</translation>
+        </message>
+        <message>
+            <source>q 范围无效</source>
+            <translation>Invalid q range</translation>
+        </message>
+        <message>
+            <source>（隐藏 %1）</source>
+            <translation> (%1 hidden)</translation>
+        </message>
         <message>
             <source>谱叠</source>
             <translation>Spectrum stack</translation>
@@ -7856,8 +10958,12 @@ Incomplete output directory: </translation>
             <translation>Duplicate</translation>
         </message>
         <message>
-            <source>缺 run.json · legacy</source>
-            <translation>Missing run.json · legacy</translation>
+            <source>扫描 %1</source>
+            <translation>Scans %1</translation>
+        </message>
+        <message>
+            <source>外部表</source>
+            <translation>External</translation>
         </message>
         <message>
             <source>范围不相交</source>
@@ -7870,6 +10976,22 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>SpectrumImport</name>
+        <message>
+            <source>单晶体谱缺少 Intensity。</source>
+            <translation>The crystal spectrum lacks an Intensity column.</translation>
+        </message>
+        <message>
+            <source>逐晶体总表应使用 HB-A1 等晶体列名。</source>
+            <translation>Use crystal IDs such as HB-A1 for column names in the crystal table.</translation>
+        </message>
+        <message>
+            <source>与 spectrum_all_data.txt 中的同名晶体数据不同。</source>
+            <translation>The data differ from the same crystal in spectrum_all_data.txt.</translation>
+        </message>
+        <message>
+            <source>（单文件）</source>
+            <translation> (separate file)</translation>
+        </message>
         <message>
             <source>源文件缺失。</source>
             <translation>The source file is missing.</translation>
@@ -7910,5 +11032,1661 @@ Incomplete output directory: </translation>
             <source>组内序列的 I0 归一化设置不同，面积归一化不能消除其形状差异</source>
             <translation>I0 normalization settings differ within the group. Area normalization cannot remove differences in spectral shape.</translation>
         </message>
+    </context>
+    <context>
+        <name>AirBackground</name>
+        <message>
+            <source>空气本底参数超出范围。</source>
+            <translation>Air background settings are out of range.</translation>
+        </message>
+        <message>
+            <source>请选择有效的独立空气空白扫描。</source>
+            <translation>Select a valid, independent air blank scan.</translation>
+        </message>
+        <message>
+            <source>能量点过多，空气本底矩阵超出内存限制。</source>
+            <translation>Too many energy points for the air background matrix. The memory limit would be exceeded.</translation>
+        </message>
+        <message>
+            <source>暗区含负值或非有限计数，请检查原始探测器数据。</source>
+            <translation>Dark references contain negative or non-finite counts. Check the raw detector data.</translation>
+        </message>
+        <message>
+            <source>可用暗区不足</source>
+            <translation>Insufficient dark references</translation>
+        </message>
+        <message>
+            <source>暗区计数不足或含无响应区域</source>
+            <translation>Low dark counts or unresponsive regions</translation>
+        </message>
+        <message>
+            <source>暗区不足或仅在光斑一侧</source>
+            <translation>Too few dark references or all on one side of the spot</translation>
+        </message>
+        <message>
+            <source>暗区 NMF 未收敛</source>
+            <translation>Dark-region NMF failed to converge</translation>
+        </message>
+        <message>
+            <source>空气本底估计出现无效值。</source>
+            <translation>The estimated air background contains invalid values.</translation>
+        </message>
+        <message>
+            <source>本底与扫描的能量点数不一致。</source>
+            <translation>The background and scan have different numbers of energy points.</translation>
+        </message>
+        <message>
+            <source>正在拟合暗区本底 · %1</source>
+            <translation>Fitting dark references · %1</translation>
+        </message>
+        <message>
+            <source>空气空白未覆盖扫描的入射能量范围：%1</source>
+            <translation>The air blank does not cover the incident energies in %1.</translation>
+        </message>
+        <message>
+            <source>空气空白与扫描的 %1 模组角度相差超过 0.1°。</source>
+            <translation>The %1 module angles of the air blank and sample differ by more than 0.1°.</translation>
+        </message>
+        <message>
+            <source>空气空白中有无效的本底计数。</source>
+            <translation>The air blank contains invalid background counts.</translation>
+        </message>
+        <message>
+            <source>空气空白须独立于弹性参考和样品扫描。</source>
+            <translation>Use a separate air blank, distinct from the elastic and sample scans.</translation>
+        </message>
+        <message>
+            <source>其他扫描缺少有效暗区</source>
+            <translation>Another scan lacks valid dark references</translation>
+        </message>
+        <message>
+            <source>空气本底或积分参数已改变，请重新提取扫描谱。</source>
+            <translation>Air or integration settings changed. Extract the spectra again.</translation>
+        </message>
+        <message>
+            <source>保留原谱：%1</source>
+            <translation>Original retained · %1</translation>
+        </message>
+        <message>
+            <source>同一晶体的扣除状态不一致，请一并提取所有扫描。</source>
+            <translation>Inconsistent correction for the same crystal. Extract all scans together.</translation>
+        </message>
+        <message>
+            <source>扣后均值为负，请核对本底</source>
+            <translation>Negative mean after subtraction. Check the background.</translation>
+        </message>
+        <message>
+            <source>所选晶体均无可用本底。请核对参照区或关闭空气扣除。</source>
+            <translation>No selected crystal has a usable background. Check the references or disable air subtraction.</translation>
+        </message>
+    </context>
+    <context>
+        <name>AirBackgroundPanel</name>
+        <message>
+            <source>返回谱学</source>
+            <translation>Back to spectroscopy</translation>
+        </message>
+        <message>
+            <source> · 缺少角度记录，请人工核对</source>
+            <translation> · Missing angles, verify manually</translation>
+        </message>
+        <message>
+            <source>空气本底</source>
+            <translation>Air background</translation>
+        </message>
+        <message>
+            <source>关闭</source>
+            <translation>Off</translation>
+        </message>
+        <message>
+            <source>暗区先验 + NMF</source>
+            <translation>Dark prior + NMF</translation>
+        </message>
+        <message>
+            <source>实测空白</source>
+            <translation>Measured blank</translation>
+        </message>
+        <message>
+            <source>保护间距</source>
+            <translation>Guard</translation>
+        </message>
+        <message>
+            <source>参照带宽</source>
+            <translation>Band width</translation>
+        </message>
+        <message>
+            <source>组分数</source>
+            <translation>Components</translation>
+        </message>
+        <message>
+            <source>从所有晶体积分区域边缘向外避开的像素数。</source>
+            <translation>Skip this many pixels outside each crystal aperture.</translation>
+        </message>
+        <message>
+            <source>保护区外用于选择暗区的搜索宽度。</source>
+            <translation>Search width outside the guard region.</translation>
+        </message>
+        <message>
+            <source>只在参照区拟合非负谱形。未收敛时重试单组分。</source>
+            <translation>Fit nonnegative spectra on the references only. Retry with one component if convergence fails.</translation>
+        </message>
+        <message>
+            <source>相同几何、能量覆盖和曝光条件下的空白扫描</source>
+            <translation>Blank with matching geometry, energy coverage and exposure</translation>
+        </message>
+        <message>
+            <source>选择空白…</source>
+            <translation>Choose blank…</translation>
+        </message>
+        <message>
+            <source>扣除系数</source>
+            <translation>Scale</translation>
+        </message>
+        <message>
+            <source>本底乘以该系数后再扣除。默认 1，请依据独立校准设置。</source>
+            <translation>Multiply the background by this factor before subtracting it. Use 1 unless independently calibrated.</translation>
+        </message>
+        <message>
+            <source>查看参照区</source>
+            <translation>View references</translation>
+        </message>
+        <message>
+            <source>使用相同掩膜和归一化方式，按入射能量对齐。请核实气路、曝光与样品透射差异。</source>
+            <translation>The blank uses the same mask and normalization, aligned by incident energy. Check the air path, exposure and sample transmission.</translation>
+        </message>
+        <message>
+            <source>估计光斑周围的弥散本底。与光斑重合的空气信号需要独立空白。</source>
+            <translation>Estimates diffuse background around the spot. Air signal coincident with the spot needs a separate blank.</translation>
+        </message>
+        <message>
+            <source> · 未扣除 · </source>
+            <translation> · Uncorrected · </translation>
+        </message>
+        <message>
+            <source>无有效积分区域</source>
+            <translation>No valid aperture</translation>
+        </message>
+        <message>
+            <source>扣后负值 %1 / %2 点</source>
+            <translation>%1 / %2 negative points after subtraction</translation>
+        </message>
+        <message>
+            <source> · 均值为负，请核对本底</source>
+            <translation> · Negative mean, check background</translation>
+        </message>
+        <message>
+            <source>实测空白 · %1 · %2</source>
+            <translation>Measured blank · %1 · %2</translation>
+        </message>
+        <message>
+            <source>积分 %1 像素 · 参照 %2 像素 · NMF %3 组分 · 拟合相对残差 %4% · %5</source>
+            <translation>Aperture %1 px · References %2 px · NMF components %3 · Relative residual %4% · %5</translation>
+        </message>
+        <message>
+            <source> · 已降低组分数</source>
+            <translation> · Component count reduced</translation>
+        </message>
+        <message>
+            <source>残差为暗区计数矩阵的相对重构误差，不能用它判断空气扣除率。</source>
+            <translation>The residual measures relative reconstruction error in the dark regions. It cannot quantify air removal.</translation>
+        </message>
+        <message>
+            <source>%1 · %2 · x %3–%4, y %5–%6</source>
+            <translation>%1 · %2 · x %3–%4, y %5–%6</translation>
+        </message>
+        <message>
+            <source>暗区参照检查</source>
+            <translation>Inspect dark references</translation>
+        </message>
+        <message>
+            <source>扫描积分图 · 对数显示</source>
+            <translation>Integrated scan · log display</translation>
+        </message>
+        <message>
+            <source>橙色为积分区，青色为暗区参照</source>
+            <translation>Orange aperture and cyan dark references</translation>
+        </message>
+        <message>
+            <source>若青色区域覆盖其他光斑或亮尾，请调整保护间距与参照带宽，再重新提取。</source>
+            <translation>If cyan covers other spots or bright tails, adjust the guard and band width, then extract again.</translation>
+        </message>
+        <message>
+            <source>低q全场空气散射</source>
+            <translation>Low-q Full-field Air Scattering</translation>
+        </message>
+        <message>
+            <source>当前测量</source>
+            <translation>Measurement</translation>
+        </message>
+        <message>
+            <source>选择测量</source>
+            <translation>Select measurement</translation>
+        </message>
+        <message>
+            <source>谱学设置</source>
+            <translation>Spectroscopy setup</translation>
+        </message>
+        <message>
+            <source>在谱学中选择弹性参考、ROI 和样品扫描。</source>
+            <translation>Choose the elastic reference, ROIs and sample scans in Spectroscopy.</translation>
+        </message>
+        <message>
+            <source>空气散射扣除</source>
+            <translation>Air scattering subtraction</translation>
+        </message>
+        <message>
+            <source>扣除方法</source>
+            <translation>Subtraction method</translation>
+        </message>
+        <message>
+            <source>空白扫描文件</source>
+            <translation>Blank scan file</translation>
+        </message>
+        <message>
+            <source>选择独立空气空白扫描</source>
+            <translation>Select a separate blank scan</translation>
+        </message>
+        <message>
+            <source>扫描文件 (*.nxs *.h5 *.hdf5);;所有文件 (*)</source>
+            <translation>Scan files (*.nxs *.h5 *.hdf5);;All files (*)</translation>
+        </message>
+        <message>
+            <source>设置随当前测量保存。修改参数后需重新提取并叠加。</source>
+            <translation>Settings are saved per measurement. After an edit, extract and combine again.</translation>
+        </message>
+        <message>
+            <source>提取并扣除</source>
+            <translation>Extract and subtract</translation>
+        </message>
+        <message>
+            <source>取消计算</source>
+            <translation>Cancel calculation</translation>
+        </message>
+        <message>
+            <source>前往叠加</source>
+            <translation>Go to combination</translation>
+        </message>
+        <message>
+            <source>扫描</source>
+            <translation>Scan</translation>
+        </message>
+        <message>
+            <source>晶体</source>
+            <translation>Crystal</translation>
+        </message>
+        <message>
+            <source>上一晶体</source>
+            <translation>Previous crystal</translation>
+        </message>
+        <message>
+            <source>下一晶体</source>
+            <translation>Next crystal</translation>
+        </message>
+        <message>
+            <source>重置视图</source>
+            <translation>Reset view</translation>
+        </message>
+        <message>
+            <source>已选 %1 个扫描 · 有效 ROI %2 / 75</source>
+            <translation>Scans selected %1 · Valid ROIs %2 / 75</translation>
+        </message>
+        <message>
+            <source>弹性参考 %1</source>
+            <translation>Elastic reference %1</translation>
+        </message>
+        <message>
+            <source>保留未扣除空气散射的扫描谱。可选暗区估计或独立空白扫描。</source>
+            <translation>Leave the scan uncorrected, estimate from dark regions or use a separate blank scan.</translation>
+        </message>
+        <message>
+            <source>前往谱学设置</source>
+            <translation>Open spectroscopy setup</translation>
+        </message>
+        <message>
+            <source>请先在谱学中完成当前编辑。</source>
+            <translation>Finish editing in Spectroscopy first.</translation>
+        </message>
+        <message>
+            <source>先在谱学中添加测量，选择弹性参考、ROI 和样品扫描。</source>
+            <translation>Add a measurement in Spectroscopy and select an elastic reference, ROIs and sample scans.</translation>
+        </message>
+        <message>
+            <source>请在谱学中检查弹性参考、ROI 和勾选的样品扫描。</source>
+            <translation>Check the elastic reference, ROIs and selected sample scans in Spectroscopy.</translation>
+        </message>
+        <message>
+            <source>检查像素掩膜</source>
+            <translation>Review pixel masks</translation>
+        </message>
+        <message>
+            <source>像素掩膜已修改。请先在谱学中完成掩膜计算。</source>
+            <translation>The masks changed. Recalculate them in Spectroscopy first.</translation>
+        </message>
+        <message>
+            <source>计算弹性峰</source>
+            <translation>Fit elastic peaks</translation>
+        </message>
+        <message>
+            <source>先完成弹性标定，再按当前设置提取扫描谱。</source>
+            <translation>Fit the elastic peaks first, then extract spectra with the current settings.</translation>
+        </message>
+        <message>
+            <source>提取未扣谱</source>
+            <translation>Extract without subtraction</translation>
+        </message>
+        <message>
+            <source>请先选择与样品扫描匹配的独立空白文件。</source>
+            <translation>Choose a separate blank file matching the sample scans.</translation>
+        </message>
+        <message>
+            <source>点击「提取并扣除」查看扣前、空气本底和扣后谱。</source>
+            <translation>Choose Extract and subtract to compare the input, air background and corrected spectra.</translation>
+        </message>
+        <message>
+            <source>选择扣除方法，或点击「提取未扣谱」查看原始积分结果。</source>
+            <translation>Select a method or choose Extract without subtraction to inspect the integrated signal.</translation>
+        </message>
+        <message>
+            <source>正在处理当前测量…</source>
+            <translation>Processing measurement…</translation>
+        </message>
+        <message>
+            <source>返回谱线</source>
+            <translation>Back to spectra</translation>
+        </message>
+        <message>
+            <source>扣前</source>
+            <translation>Before</translation>
+        </message>
+        <message>
+            <source>保留原谱</source>
+            <translation>Original retained</translation>
+        </message>
+        <message>
+            <source>未扣除</source>
+            <translation>Uncorrected</translation>
+        </message>
+        <message>
+            <source>扣后</source>
+            <translation>After</translation>
+        </message>
+        <message>
+            <source>空气散射扣除已关闭，显示当前积分谱。</source>
+            <translation>Air scattering subtraction is off. Showing the integrated signal.</translation>
+        </message>
+        <message>
+            <source>逐晶体谱本底</source>
+            <translation>Per-crystal Spectrum Background</translation>
+        </message>
+    </context>
+    <context>
+        <name>SampleStore</name>
+        <message>
+            <source>项目中的样品目录无效：%1</source>
+            <translation>Invalid sample folder in project: %1</translation>
+        </message>
+        <message>
+            <source>项目清单不完整。</source>
+            <translation>The project manifest is incomplete.</translation>
+        </message>
+        <message>
+            <source>项目工作区目录无效。</source>
+            <translation>Invalid project workspace folder.</translation>
+        </message>
+        <message>
+            <source>项目日志无效。</source>
+            <translation>The project log is invalid.</translation>
+        </message>
+        <message>
+            <source>请选择 XRI 项目或旧版工作区文件。</source>
+            <translation>Choose an XRI project or a legacy workspace file.</translation>
+        </message>
+        <message>
+            <source>无法创建项目工作区：%1</source>
+            <translation>Cannot create the project workspace: %1</translation>
+        </message>
+        <message>
+            <source>无法复制项目结果：%1</source>
+            <translation>Cannot copy project results: %1</translation>
+        </message>
+        <message>
+            <source>请选择扩展名为 .xri 的项目文件。</source>
+            <translation>Choose a project file with the .xri extension.</translation>
+        </message>
+        <message>
+            <source>请为新项目选择独立的工作区位置：%1</source>
+            <translation>Choose a separate location for the new project's workspace: %1</translation>
+        </message>
+        <message>
+            <source>保存项目 %1</source>
+            <translation>Saved project %1</translation>
+        </message>
+        <message>
+            <source>项目已保存，未覆盖工作区内的其他日志文件。</source>
+            <translation>Project saved. Another log file exists in the workspace and was left intact.</translation>
+        </message>
+        <message>
+            <source>数据比较记录无效。</source>
+            <translation>Invalid comparison record.</translation>
+        </message>
+        <message>
+            <source>无法读取 JSON 文件 %1。</source>
+            <translation>Cannot read JSON file %1.</translation>
+        </message>
+        <message>
+            <source>样品缺少名称或标识。</source>
+            <translation>The sample needs a name and an ID.</translation>
+        </message>
+        <message>
+            <source>样品「%1」中的 %2 数据无效。</source>
+            <translation>Invalid %2 data for sample “%1”.</translation>
+        </message>
+        <message>
+            <source>样品的 ROI 清单无效。</source>
+            <translation>Invalid ROI list for this sample.</translation>
+        </message>
+        <message>
+            <source>样品的扫描清单无效。</source>
+            <translation>Invalid scan list for this sample.</translation>
+        </message>
+        <message>
+            <source>样品的谱学测量清单无效。</source>
+            <translation>Invalid spectroscopy measurements for this sample.</translation>
+        </message>
+        <message>
+            <source>当前测量不属于这个样品。</source>
+            <translation>The current measurement does not belong to this sample.</translation>
+        </message>
+        <message>
+            <source>不能写入这个位置：%1</source>
+            <translation>Cannot write to %1</translation>
+        </message>
+        <message>
+            <source>文件正被使用，请稍后再试：%1</source>
+            <translation>The file is in use. Try again later. %1</translation>
+        </message>
+        <message>
+            <source>目标已存在，请选择新文件名：%1</source>
+            <translation>Choose a different file name. %1 already exists.</translation>
+        </message>
+        <message>
+            <source>文件已在其他窗口中更改，请另存副本：%1</source>
+            <translation>Another window changed %1. Save a copy.</translation>
+        </message>
+        <message>
+            <source>原文件已移动，请另存副本：%1</source>
+            <translation>The original file moved. Save a copy of %1.</translation>
+        </message>
+        <message>
+            <source>保存失败，以下文件未能恢复：%1</source>
+            <translation>Save failed. These files could not be restored. %1</translation>
+        </message>
+        <message>
+            <source>样品文件名无效。</source>
+            <translation>Invalid sample file name.</translation>
+        </message>
+        <message>
+            <source>缺少当前样品。</source>
+            <translation>No current sample.</translation>
+        </message>
+        <message>
+            <source>样品名称、标识或保存路径重复：%1</source>
+            <translation>Duplicate sample name, ID or file path — %1</translation>
+        </message>
+        <message>
+            <source>样品结果目录不可用：%1</source>
+            <translation>Sample output directory unavailable — %1</translation>
+        </message>
+        <message>
+            <source>样品 1</source>
+            <translation>Sample 1</translation>
+        </message>
+        <message>
+            <source>工作区中的样品路径无效：%1</source>
+            <translation>Invalid sample path in the workspace — %1</translation>
+        </message>
+        <message>
+            <source>工作区中的样品与文件不匹配：%1</source>
+            <translation>The workspace and sample file IDs do not match. %1</translation>
+        </message>
+        <message>
+            <source>请选择 XRI 样品或工作区文件。</source>
+            <translation>Choose an XRI sample or workspace file.</translation>
+        </message>
+        <message>
+            <source>样品目录不能是链接。</source>
+            <translation>The samples folder cannot be a symbolic link.</translation>
+        </message>
+        <message>
+            <source>样品文件必须放在工作区的 samples 目录内。</source>
+            <translation>Sample files must be in the samples folder of the workspace.</translation>
+        </message>
+    </context>
+    <context>
+        <name>SampleCatalog</name>
+        <message>
+            <source>无法创建项目谱线预览目录。</source>
+            <translation>Cannot create a preview folder for project spectra.</translation>
+        </message>
+        <message>
+            <source>读取期间能量轴或晶体列表发生变化。</source>
+            <translation>The energy axis or the crystal list changed while reading the spectrum.</translation>
+        </message>
+        <message>
+            <source>目录不可用：%1</source>
+            <translation>Directory unavailable — %1</translation>
+        </message>
+        <message>
+            <source>文件缺失</source>
+            <translation>Missing file</translation>
+        </message>
+        <message>
+            <source>无法读取</source>
+            <translation>Unreadable</translation>
+        </message>
+        <message>
+            <source>缺少能量列或信号列</source>
+            <translation>Missing energy or signal column</translation>
+        </message>
+    </context>
+    <context>
+        <name>SampleBrowser</name>
+        <message>
+            <source>谱线来源</source>
+            <translation>Spectrum sources</translation>
+        </message>
+        <message>
+            <source>样品 / 来源</source>
+            <translation>Sample / source</translation>
+        </message>
+        <message>
+            <source>全部来源  (%1)</source>
+            <translation>All sources  (%1)</translation>
+        </message>
+        <message>
+            <source>%1 个来源  ·  显示 %2 / %3 项</source>
+            <translation>%1 sources  ·  %2 of %3 entries</translation>
+        </message>
+        <message>
+            <source>已勾选 %1 项 · %2 个来源</source>
+            <translation>%1 selected · %2 sources</translation>
+        </message>
+        <message>
+            <source>返回工作区</source>
+            <translation>Workspace</translation>
+        </message>
+        <message>
+            <source>正在读取项目和目录中的谱线…</source>
+            <translation>Reading spectra from the project and folder…</translation>
+        </message>
+        <message>
+            <source>谱文件</source>
+            <translation>Spectrum file</translation>
+        </message>
+        <message>
+            <source>项目内 · 原始谱</source>
+            <translation>Project · Original</translation>
+        </message>
+        <message>
+            <source>项目内 · 扣背景谱</source>
+            <translation>Project · Background-subtracted</translation>
+        </message>
+        <message>
+            <source>项目内 · %1 · %2</source>
+            <translation>Project · %1 · %2</translation>
+        </message>
+        <message>
+            <source>原始谱</source>
+            <translation>Original</translation>
+        </message>
+        <message>
+            <source>扣背景谱</source>
+            <translation>Background-subtracted</translation>
+        </message>
+        <message>
+            <source>导入谱文件…</source>
+            <translation>Import spectra…</translation>
+        </message>
+        <message>
+            <source>实验谱和计算谱可一起导入。无表头时第一列按能量 (eV) 读取，其他列作为信号。</source>
+            <translation>Measured and calculated spectra can be imported together. For headerless tables, the first column is energy (eV) and the other columns are signals.</translation>
+        </message>
+        <message>
+            <source>默认目录</source>
+            <translation>Default folder</translation>
+        </message>
+        <message>
+            <source>仅看已勾选</source>
+            <translation>Checked only</translation>
+        </message>
+        <message>
+            <source>临时显示所有样品中已勾选的谱线，再次点击恢复筛选。</source>
+            <translation>Show checked spectra across all samples. Click again to restore your filters.</translation>
+        </message>
+        <message>
+            <source>检索样品、能区、扫描号或路径  Ctrl+F</source>
+            <translation>Find sample, edge, scan or path  Ctrl+F</translation>
+        </message>
+        <message>
+            <source>空气背景</source>
+            <translation>Air background</translation>
+        </message>
+        <message>
+            <source>全部晶体</source>
+            <translation>All crystals</translation>
+        </message>
+        <message>
+            <source>目录中没有找到可比较的谱线。
+可切换目录，或先在谱学中保存总谱或近边谱。</source>
+            <translation>No comparable spectra found in this folder.
+Choose another folder or save a total or near-edge spectrum in Spectroscopy.</translation>
+        </message>
+        <message>
+            <source>数据比较</source>
+            <translation>Data Comparison</translation>
+        </message>
+        <message>
+            <source>谱线目录</source>
+            <translation>Spectrum folder</translation>
+        </message>
+        <message>
+            <source>选择工作区或谱学结果目录，也可将目录拖到此处</source>
+            <translation>Choose a workspace or spectrum folder, or drop a folder here</translation>
+        </message>
+        <message>
+            <source>选择目录…</source>
+            <translation>Browse…</translation>
+        </message>
+        <message>
+            <source>刷新</source>
+            <translation>Refresh</translation>
+        </message>
+        <message>
+            <source>重新扫描目录及其子目录  (F5)</source>
+            <translation>Rescan this folder and its subfolders  (F5)</translation>
+        </message>
+        <message>
+            <source>当前工作区</source>
+            <translation>Workspace</translation>
+        </message>
+        <message>
+            <source>导入文件…</source>
+            <translation>Add files…</translation>
+        </message>
+        <message>
+            <source>导入旧版比较…</source>
+            <translation>Import legacy…</translation>
+        </message>
+        <message>
+            <source>样品</source>
+            <translation>Samples</translation>
+        </message>
+        <message>
+            <source>检索样品、能区、扫描号或文件名  Ctrl+F</source>
+            <translation>Find sample, edge, scan or file  Ctrl+F</translation>
+        </message>
+        <message>
+            <source>全部类型</source>
+            <translation>All types</translation>
+        </message>
+        <message>
+            <source>测量</source>
+            <translation>Measurement</translation>
+        </message>
+        <message>
+            <source>类型</source>
+            <translation>Type</translation>
+        </message>
+        <message>
+            <source>扫描号 / 文件</source>
+            <translation>Scan / File</translation>
+        </message>
+        <message>
+            <source>修改时间</source>
+            <translation>Modified</translation>
+        </message>
+        <message>
+            <source>原始预览</source>
+            <translation>Preview</translation>
+        </message>
+        <message>
+            <source>切换预览列，导入时可再次选择。</source>
+            <translation>Change the preview channel. You can choose again when importing.</translation>
+        </message>
+        <message>
+            <source>选中谱线查看预览</source>
+            <translation>Select a spectrum to preview it</translation>
+        </message>
+        <message>
+            <source>勾选可见项</source>
+            <translation>Check visible</translation>
+        </message>
+        <message>
+            <source>清空勾选</source>
+            <translation>Clear checks</translation>
+        </message>
+        <message>
+            <source>返回当前比较</source>
+            <translation>Back to comparison</translation>
+        </message>
+        <message>
+            <source>比较所选</source>
+            <translation>Compare checked</translation>
+        </message>
+        <message>
+            <source>在导入清单中确认通道和能区，双击谱线也可进入。</source>
+            <translation>Review channels and energy ranges before importing. Double-click a spectrum to continue.</translation>
+        </message>
+        <message>
+            <source>选择样品或谱学结果目录</source>
+            <translation>Choose a sample or spectrum folder</translation>
+        </message>
+        <message>
+            <source>添加谱</source>
+            <translation>Add spectra</translation>
+        </message>
+        <message>
+            <source>所有文件 (*)</source>
+            <translation>All files (*)</translation>
+        </message>
+        <message>
+            <source>导入旧版比较文件</source>
+            <translation>Import legacy comparison</translation>
+        </message>
+        <message>
+            <source>旧版比较文件 (*.compare.json)</source>
+            <translation>Legacy comparison (*.compare.json)</translation>
+        </message>
+        <message>
+            <source>无法读取所选目录</source>
+            <translation>Cannot read the selected folder</translation>
+        </message>
+        <message>
+            <source>正在扫描样品目录…</source>
+            <translation>Scanning sample folders…</translation>
+        </message>
+        <message>
+            <source>总谱</source>
+            <translation>Total</translation>
+        </message>
+        <message>
+            <source>近边谱</source>
+            <translation>Near edge</translation>
+        </message>
+        <message>
+            <source>逐晶体</source>
+            <translation>Crystals</translation>
+        </message>
+        <message>
+            <source>其他谱</source>
+            <translation>Other</translation>
+        </message>
+        <message>
+            <source>全部样品  (%1)</source>
+            <translation>All samples  (%1)</translation>
+        </message>
+        <message>
+            <source>选择样品目录或拖入结果文件夹。
+程序会自动查找子目录中的谱线。</source>
+            <translation>Choose a sample folder or drop a results folder here.
+Subfolders are included automatically.</translation>
+        </message>
+        <message>
+            <source>目录中没有找到可比较的谱线。
+可切换目录，或先在谱学中保存总谱或近边谱文本。</source>
+            <translation>No spectra found.
+Choose another folder or save a total or near-edge text spectrum in Spectroscopy.</translation>
+        </message>
+        <message>
+            <source>没有符合条件的谱线。请切换样品或调整筛选条件。</source>
+            <translation>No matching spectra. Choose another sample or adjust the filters.</translation>
+        </message>
+        <message>
+            <source>%1 个样品  ·  显示 %2 / %3 个文件</source>
+            <translation>%1 samples  ·  Showing %2 / %3 files</translation>
+        </message>
+        <message>
+            <source>  ·  %1 项异常</source>
+            <translation>  ·  %1 issues</translation>
+        </message>
+        <message>
+            <source>已勾选 %1 个文件 · %2 个样品</source>
+            <translation>%1 files checked · %2 samples</translation>
+        </message>
+        <message>
+            <source>正在读取谱线…</source>
+            <translation>Reading spectrum…</translation>
+        </message>
+        <message>
+            <source>没有可预览的数值列。</source>
+            <translation>No numeric channels to preview.</translation>
+        </message>
+        <message>
+            <source>能量 (eV)</source>
+            <translation>Energy (eV)</translation>
+        </message>
+        <message>
+            <source>信号</source>
+            <translation>Signal</translation>
+        </message>
+        <message>
+            <source>%1 – %2 eV  ·  %3 个点  ·  %4 列</source>
+            <translation>%1 – %2 eV  ·  %3 points  ·  %4 channels</translation>
+        </message>
+    </context>
+    <context>
+        <name>SpectroscopySession</name>
+        <message>
+            <source>谱学结果快照中的数据尺寸或通道无效。</source>
+            <translation>Invalid saved spectral data dimensions or channels.</translation>
+        </message>
+        <message>
+            <source>已恢复原始谱、背景拟合与扣背景谱。</source>
+            <translation>Restored original spectra, background fits and corrected spectra.</translation>
+        </message>
+        <message>
+            <source>已恢复标定、扫描和原始谱。</source>
+            <translation>Restored calibration, scans and original spectra.</translation>
+        </message>
+        <message>
+            <source>分析结果快照不完整、已损坏或版本不受支持。</source>
+            <translation>Saved analysis data is incomplete, damaged or from an unsupported version.</translation>
+        </message>
+    </context>
+    <context>
+        <name>prediction::PredictionPage</name>
+        <message>
+            <source>截面文件</source>
+            <translation>Cross-section file</translation>
+        </message>
+        <message>
+            <source>截面来源</source>
+            <translation>Source</translation>
+        </message>
+        <message>
+            <source>预测</source>
+            <translation>Predict</translation>
+        </message>
+        <message>
+            <source>截面谱</source>
+            <translation>Cross Section</translation>
+        </message>
+        <message>
+            <source>分壳层</source>
+            <translation>Subshells</translation>
+        </message>
+        <message>
+            <source>总截面</source>
+            <translation>Total</translation>
+        </message>
+        <message>
+            <source>芯电子</source>
+            <translation>Core</translation>
+        </message>
+        <message>
+            <source>价电子</source>
+            <translation>Valence</translation>
+        </message>
+        <message>
+            <source>壳层</source>
+            <translation>Shell</translation>
+        </message>
+        <message>
+            <source>导入截面谱</source>
+            <translation>Import Cross Section Spectrum</translation>
+        </message>
+        <message>
+            <source>原子配比</source>
+            <translation>Stoichiometry</translation>
+        </message>
+        <message>
+            <source>散射角 2θ (°)</source>
+            <translation>Scattering 2θ (°)</translation>
+        </message>
+        <message>
+            <source>步长 (eV)</source>
+            <translation>Step (eV)</translation>
+        </message>
+        <message>
+            <source>垂直偏振 (%)</source>
+            <translation>Perpendicular (%)</translation>
+        </message>
+        <message>
+            <source>电场垂直于散射面的强度占比。</source>
+            <translation>Fraction of incident intensity polarized perpendicular to the scattering plane.</translation>
+        </message>
+        <message>
+            <source>截面单位</source>
+            <translation>Cross Section Unit</translation>
+        </message>
+        <message>
+            <source>未导入</source>
+            <translation>No file imported</translation>
+        </message>
+        <message>
+            <source>请填写有效的参数 %1。</source>
+            <translation>Enter a valid value for %1.</translation>
+        </message>
+        <message>
+            <source>%1 点 · %2–%3 eV</source>
+            <translation>%1 points · %2–%3 eV</translation>
+        </message>
+        <message>
+            <source>计数率 (counts/s)</source>
+            <translation>Count rate (counts/s)</translation>
+        </message>
+        <message>
+            <source>截面 (%1)</source>
+            <translation>Cross section (%1)</translation>
+        </message>
+        <message>
+            <source>能量 (eV)</source>
+            <translation>Energy (eV)</translation>
+        </message>
+        <message>
+            <source>导出谱</source>
+            <translation>Export Spectrum</translation>
+        </message>
+        <message>
+            <source>表格 (*.tsv)</source>
+            <translation>Table (*.tsv)</translation>
+        </message>
+        <message>
+            <source>请选择与截面文件不同的导出路径。</source>
+            <translation>Choose an export path different from the cross-section file.</translation>
+        </message>
+        <message>
+            <source>导入截面…</source>
+            <translation>Import table…</translation>
+        </message>
+        <message>
+            <source>按当前参数计算谱线 (Ctrl+Enter)</source>
+            <translation>Calculate with current settings (Ctrl+Enter)</translation>
+        </message>
+        <message>
+            <source>导出谱…</source>
+            <translation>Export…</translation>
+        </message>
+        <message>
+            <source>加入数据比较</source>
+            <translation>Add to Comparison</translation>
+        </message>
+        <message>
+            <source>计数率</source>
+            <translation>Count rate</translation>
+        </message>
+        <message>
+            <source>显示内容</source>
+            <translation>Display</translation>
+        </message>
+        <message>
+            <source>总截面与分量</source>
+            <translation>Total and components</translation>
+        </message>
+        <message>
+            <source>截面分量</source>
+            <translation>Component</translation>
+        </message>
+        <message>
+            <source>复位谱图</source>
+            <translation>Reset plot</translation>
+        </message>
+        <message>
+            <source>谱线名称</source>
+            <translation>Curve name</translation>
+        </message>
+        <message>
+            <source>留空时按当前参数和所选分量命名。</source>
+            <translation>Leave blank to use the parameters and selected component.</translation>
+        </message>
+        <message>
+            <source>材料与散射几何</source>
+            <translation>Composition and geometry</translation>
+        </message>
+        <message>
+            <source>用元素符号和原子数表示配比，例如 C:2, H:4, O:2。</source>
+            <translation>Enter symbols and atom counts, e.g. C:2, H:4, O:2.</translation>
+        </message>
+        <message>
+            <source>分析器能量 (keV)</source>
+            <translation>Analyzer (keV)</translation>
+        </message>
+        <message>
+            <source>能损下限 (eV)</source>
+            <translation>Min. loss (eV)</translation>
+        </message>
+        <message>
+            <source>能损上限 (eV)</source>
+            <translation>Max. loss (eV)</translation>
+        </message>
+        <message>
+            <source>价电子截止 (eV)</source>
+            <translation>Valence cutoff (eV)</translation>
+        </message>
+        <message>
+            <source>结合能低于此值的壳层计入价电子分量。</source>
+            <translation>Shells with lower binding energy contribute to the valence curve.</translation>
+        </message>
+        <message>
+            <source>双微分截面</source>
+            <translation>Differential cross section</translation>
+        </message>
+        <message>
+            <source>两列文本，第一列为能量 (eV)，第二列为非负截面。能量须严格递增。</source>
+            <translation>Two columns with increasing energy (eV) followed by a nonnegative cross section.</translation>
+        </message>
+        <message>
+            <source>计算计数率</source>
+            <translation>Calculate count rate</translation>
+        </message>
+        <message>
+            <source>实验条件</source>
+            <translation>Experimental settings</translation>
+        </message>
+        <message>
+            <source>入射通量 (光子/s)</source>
+            <translation>Flux (photons/s)</translation>
+        </message>
+        <message>
+            <source>立体角 (sr)</source>
+            <translation>Solid angle (sr)</translation>
+        </message>
+        <message>
+            <source>能量带宽 (eV)</source>
+            <translation>Bandwidth (eV)</translation>
+        </message>
+        <message>
+            <source>数密度 (cm⁻³)</source>
+            <translation>Density (cm⁻³)</translation>
+        </message>
+        <message>
+            <source>厚度 (cm)</source>
+            <translation>Thickness (cm)</translation>
+        </message>
+        <message>
+            <source>样品几何系数</source>
+            <translation>Sample factor</translation>
+        </message>
+        <message>
+            <source>分析器反射率</source>
+            <translation>Reflectivity</translation>
+        </message>
+        <message>
+            <source>探测效率</source>
+            <translation>Detector efficiency</translation>
+        </message>
+        <message>
+            <source>必填</source>
+            <translation>Required</translation>
+        </message>
+        <message>
+            <source>DABAX 用原子轮廓估算谱形和边跃，近边精细结构需要材料特定的响应。</source>
+            <translation>DABAX estimates profiles and edge steps from atomic data. Near-edge fine structure requires a material-specific response.</translation>
+        </message>
+        <message>
+            <source>计算中，请稍后导入。</source>
+            <translation>Wait for the calculation before importing.</translation>
+        </message>
+        <message>
+            <source>正在计算预测谱…</source>
+            <translation>Calculating spectrum…</translation>
+        </message>
+        <message>
+            <source>拖入两列截面文件，或点击「导入截面」。</source>
+            <translation>Drop a two-column cross-section file here or click Import table.</translation>
+        </message>
+        <message>
+            <source>按 Ctrl+Enter 或点击「预测」更新谱图。</source>
+            <translation>Press Ctrl+Enter or click Predict to update the plot.</translation>
+        </message>
+        <message>
+            <source>计算中…</source>
+            <translation>Calculating…</translation>
+        </message>
+        <message>
+            <source>等待输入或重新计算</source>
+            <translation>Ready for input or recalculation</translation>
+        </message>
+        <message>
+            <source>能量损失 (eV)</source>
+            <translation>Energy loss (eV)</translation>
+        </message>
+        <message>
+            <source>按所选谱线自动命名</source>
+            <translation>Automatic name for selected curve</translation>
+        </message>
+        <message>
+            <source>加入完整谱线 %1，保留所有能量点。</source>
+            <translation>Add %1 with all energy points.</translation>
+        </message>
+        <message>
+            <source>请先完成预测。</source>
+            <translation>Calculate a spectrum first.</translation>
+        </message>
+        <message>
+            <source>比较与导出 · %1 · %2 个能量点</source>
+            <translation>Compare and export · %1 · %2 points</translation>
+        </message>
+        <message>
+            <source>已显示输入截面。填写实验条件后点击「预测」，或取消勾选「计算计数率」使用原截面。</source>
+            <translation>Showing input cross section. Enter experimental parameters and click Predict, or clear Calculate count rate to use the input directly.</translation>
+        </message>
+        <message>
+            <source>谱已导出 · %1</source>
+            <translation>Exported · %1</translation>
+        </message>
+        <message>
+            <source>项目内的预测截面表无效。</source>
+            <translation>The project's cross-section table is invalid.</translation>
+        </message>
+    </context>
+    <context>
+        <name>DabaxPrediction</name>
+        <message>
+            <source>请检查分析器能量、散射角、能损范围、价电子截止能量和偏振分量。</source>
+            <translation>Check analyzer energy, scattering angle, energy loss range, valence cutoff and polarization.</translation>
+        </message>
+        <message>
+            <source>DABAX 能损网格需要 2 至 100001 个点。</source>
+            <translation>The DABAX energy loss grid needs 2 to 100001 points.</translation>
+        </message>
+        <message>
+            <source>DABAX 截面超出数值范围。</source>
+            <translation>The DABAX cross section is outside the numeric range.</translation>
+        </message>
+    </context>
+    <context>
+        <name>SpectrumPrediction</name>
+        <message>
+            <source>第 %1 行需要有限的能量和非负截面两列。</source>
+            <translation>Line %1 must contain a finite energy and a nonnegative cross section.</translation>
+        </message>
+        <message>
+            <source>第 %1 行的能量未严格递增。</source>
+            <translation>Energy must increase strictly at line %1.</translation>
+        </message>
+        <message>
+            <source>截面文件需要至少两个能量点，且能量跨度必须有限。</source>
+            <translation>A cross-section file needs at least two energy points and a finite energy span.</translation>
+        </message>
+        <message>
+            <source>截面谱至少需要两个能量点。</source>
+            <translation>The cross section needs at least two energy points.</translation>
+        </message>
+        <message>
+            <source>预测参数必须为非负有限数，且 Δω₂ 必须大于零。</source>
+            <translation>Prediction parameters must be finite and nonnegative, with Δω₂ greater than zero.</translation>
+        </message>
+        <message>
+            <source>第 %1 个截面值必须为非负有限数。</source>
+            <translation>Cross-section value %1 must be finite and nonnegative.</translation>
+        </message>
+        <message>
+            <source>第 %1 个能量点的预测强度超出数值范围。</source>
+            <translation>The predicted intensity at energy point %1 is outside the numeric range.</translation>
+        </message>
+        <message>
+            <source>没有可导出的预测谱。</source>
+            <translation>No predicted spectrum is available for export.</translation>
+        </message>
+    </context>
+    <context>
+        <name>SpotRoiPlan</name>
+        <message>
+            <source>%1 的 %2 和 %3 共用像素，请重新匹配。</source>
+            <translation>%2 and %3 share pixels on %1. Correct the assignments.</translation>
+        </message>
+        <message>
+            <source>缺少 %1 的探测器尺寸，无法生成双探测器通用 ROI。</source>
+            <translation>Missing dimensions for %1. Cannot save a two-detector ROI.</translation>
+        </message>
+        <message>
+            <source>还需确认 %1 个晶体。请匹配光斑或明确标记失效。</source>
+            <translation>Pending %1. Assign a spot or mark the crystal invalid.</translation>
+        </message>
+        <message>
+            <source>至少需要一个有效晶体。</source>
+            <translation>At least one valid crystal is required.</translation>
+        </message>
+        <message>
+            <source>请选择自动识别生成的光斑结果。</source>
+            <translation>Choose a spot detection report.</translation>
+        </message>
+        <message>
+            <source>光斑结果不属于当前扫描。请先打开对应的扫描文件。</source>
+            <translation>This report belongs to another scan. Open that scan first.</translation>
+        </message>
+        <message>
+            <source>识别结果的尺寸与 %1 不一致。</source>
+            <translation>Detection dimensions do not match %1.</translation>
+        </message>
+        <message>
+            <source>识别结果中的光斑编号、质心或掩膜无效。</source>
+            <translation>Invalid spot ID, centroid or mask in the detection report.</translation>
+        </message>
+        <message>
+            <source>光斑 %1 已匹配 %2。请先清除该晶体的匹配。</source>
+            <translation>Spot %1 is assigned to %2. Clear that assignment first.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的设置冲突，未合并。请核对方案或先清除该行。</source>
+            <translation>Conflicting assignments for %1. No files merged. Check the files or clear the row first.</translation>
+        </message>
+        <message>
+            <source>晶体 %1 的像素超出当前探测器范围。</source>
+            <translation>Pixels for %1 fall outside the detector.</translation>
+        </message>
+        <message>
+            <source>项目中的自动 ROI 草稿与当前扫描不符。</source>
+            <translation>The automatic ROI draft does not match the current scan.</translation>
+        </message>
+        <message>
+            <source>项目中的探测器记录重复或无效。</source>
+            <translation>Duplicate or invalid detector record in the project.</translation>
+        </message>
+        <message>
+            <source>还需确认 %1。请匹配光斑或明确标记失效。</source>
+            <translation>%1 is still pending. Assign a spot or mark it invalid.</translation>
+        </message>
+    </context>
+    <context>
+        <name>AirImageView</name>
+        <message>
+            <source>异常像素</source>
+            <translation>Invalid pixels</translation>
+        </message>
+        <message>
+            <source>有效</source>
+            <translation>Valid</translation>
+        </message>
+        <message>
+            <source>逐帧 · 暗通道</source>
+            <translation>Per frame · DCP</translation>
+        </message>
+        <message>
+            <source>逐帧 · 暗通道（低计数）</source>
+            <translation>Per frame · DCP (low counts)</translation>
+        </message>
+        <message>
+            <source>先叠加 · 局部平面</source>
+            <translation>Sum first · Local plane</translation>
+        </message>
+        <message>
+            <source> · 暗通道全零，未扣除</source>
+            <translation> · Zero dark channel, no subtraction</translation>
+        </message>
+        <message>
+            <source>暗通道均为零。原图与净图共用线性色标。增强图仅改变显示，不代表已扣除本底。</source>
+            <translation>All dark channels are zero. Raw and net images share a linear scale. Preview enhancement is for display only.</translation>
+        </message>
+        <message>
+            <source>原始求和</source>
+            <translation>Raw sum</translation>
+        </message>
+        <message>
+            <source>弥散本底估计</source>
+            <translation>Diffuse background estimate</translation>
+        </message>
+        <message>
+            <source>净计数 · 未平滑</source>
+            <translation>Net counts · unsmoothed</translation>
+        </message>
+        <message>
+            <source>光斑增强 · 仅预览</source>
+            <translation>Enhanced spots · preview only</translation>
+        </message>
+        <message>
+            <source>本底拟合区域</source>
+            <translation>Background fit mask</translation>
+        </message>
+        <message>
+            <source>拟合</source>
+            <translation>Fit</translation>
+        </message>
+        <message>
+            <source>异常</source>
+            <translation>Invalid</translation>
+        </message>
+        <message>
+            <source>保护</source>
+            <translation>Guard</translation>
+        </message>
+        <message>
+            <source>x %1   y %2     原始 %3     本底 %4     净计数 %5%6</source>
+            <translation>x %1   y %2     Raw %3     Background %4     Net %5%6</translation>
+        </message>
+        <message>
+            <source>   异常像素</source>
+            <translation>   Invalid pixel</translation>
+        </message>
+        <message>
+            <source>   保护区域</source>
+            <translation>   Protected</translation>
+        </message>
+        <message>
+            <source>低q全场空气散射</source>
+            <translation>Low-q Full-field Air Scattering</translation>
+        </message>
+        <message>
+            <source>探测器全场计数  ·  同列共用色标  ·  左上角为原点，横坐标 x 和纵坐标 y 均为像素编号</source>
+            <translation>Full detector counts  ·  Shared scale per column  ·  Pixel coordinates x and y start at the top left</translation>
+        </message>
+        <message>
+            <source>%1    /    帧 %2–%3    /    %4 × %5 px    /    %6 个候选光斑</source>
+            <translation>%1    /    Frames %2–%3    /    %4 × %5 px    /    %6 candidate spots</translation>
+        </message>
+        <message>
+            <source>原始与本底采用线性色标。净图保留负值，增强图仅显示高斯平滑后的正值（σ = 1.6 px）。两者均采用 asinh 色标。</source>
+            <translation>Raw and background use linear scales. Net counts retain negative values. The preview shows only positive Gaussian-smoothed counts (σ = 1.6 px). Both use asinh scales.</translation>
+        </message>
+    </context>
+    <context>
+        <name>AirImageWorkspace</name>
+        <message>
+            <source>本底扣除方法</source>
+            <translation>Background method</translation>
+        </message>
+        <message>
+            <source>局部平面先求和再拟合。暗通道在每帧内估计本底，保留负值，最后叠加。</source>
+            <translation>Local plane fits the sum. Dark channel estimates the background within each frame, then sums the signed differences.</translation>
+        </message>
+        <message>
+            <source>正在生成叠加图和候选光斑…</source>
+            <translation>Preparing the summed image and candidate spots…</translation>
+        </message>
+        <message>
+            <source>红色为叠加图中的异常像素。单帧的零计数参与暗通道计算。</source>
+            <translation>Red indicates invalid pixels in the sum. Zero counts in individual frames contribute to the dark channel.</translation>
+        </message>
+        <message>
+            <source>每帧的暗通道均为零，未扣除本底。可切换到「逐帧 · 暗通道（低计数）」。</source>
+            <translation>All dark channels are zero. No background was subtracted. Try Per frame · DCP (low counts).</translation>
+        </message>
+        <message>
+            <source>局部平均后每帧的暗通道仍为零，未扣除本底。可试用先叠加再拟合。</source>
+            <translation>Dark channels remain zero after averaging. No background was subtracted. Try Sum first · Local plane.</translation>
+        </message>
+        <message>
+            <source>每帧独立扣除后叠加，保留负值。%1 帧暗通道全零，原样累加。弥散本底可能包含样品信号。</source>
+            <translation>Summed signed frame residuals. %1 frame(s) with zero dark channel passed through. Diffuse background may include sample signal.</translation>
+        </message>
+        <message>
+            <source>9×9 均值 · 15×15 暗通道 · 偏差校正</source>
+            <translation>9×9 mean · 15×15 DCP · Bias correction</translation>
+        </message>
+        <message>
+            <source>15×15 暗通道 · ω = 0.95 · 引导半径 20 px</source>
+            <translation>15×15 DCP · ω = 0.95 · Guide radius 20 px</translation>
+        </message>
+        <message>
+            <source>仅对本底估计使用帧内局部均值和分块偏差校正。扣除时使用原始像素。</source>
+            <translation>Local means and tile bias correction apply only to the estimate. Subtract it from the original pixels in each frame.</translation>
+        </message>
+        <message>
+            <source>按何恺明等的暗通道先验估计加性分量。只在单独导出的恢复图中除以透射率。</source>
+            <translation>Estimate the additive term using the dark channel prior of He et al. Only the separate radiance export uses inverse transmission.</translation>
+        </message>
+        <message>
+            <source>只控制叠加后的候选标记，不改变逐帧本底。</source>
+            <translation>Only controls candidate markers on the sum. Per-frame estimates are unchanged.</translation>
+        </message>
+        <message>
+            <source>异常像素</source>
+            <translation>Invalid pixels</translation>
+        </message>
+        <message>
+            <source>暗通道全零 · 净计数与原图相同</source>
+            <translation>Zero dark channel · Net equals raw</translation>
+        </message>
+        <message>
+            <source>帧 %1–%2。%3 帧暗通道全零，原样累加。</source>
+            <translation>Frames %1–%2. %3 frame(s) with zero dark channel passed through unchanged.</translation>
+        </message>
+        <message>
+            <source>正在对 %1 逐帧扣除本底并叠加…</source>
+            <translation>Subtracting background per frame and summing %1…</translation>
+        </message>
+        <message>
+            <source>%1 · %2 · %3 · 帧 %4–%5 · %6 帧暗通道全零 · %7 个候选光斑</source>
+            <translation>%1 · %2 · %3 · Frames %4–%5 · %6 zero dark channels · %7 candidates</translation>
+        </message>
+        <message>
+            <source>低q全场空气散射</source>
+            <translation>Low-q Full-field Air Scattering</translation>
+        </message>
+        <message>
+            <source>打开扫描</source>
+            <translation>Open scans</translation>
+        </message>
+        <message>
+            <source>打开一个或多个 NeXus / HDF5 扫描文件（Ctrl+I）</source>
+            <translation>Open one or more NeXus or HDF5 scans (Ctrl+I)</translation>
+        </message>
+        <message>
+            <source>上一个扫描</source>
+            <translation>Previous scan</translation>
+        </message>
+        <message>
+            <source>下一个扫描</source>
+            <translation>Next scan</translation>
+        </message>
+        <message>
+            <source>扫描文件</source>
+            <translation>Scan file</translation>
+        </message>
+        <message>
+            <source>选择扫描</source>
+            <translation>Select scan</translation>
+        </message>
+        <message>
+            <source>探测器</source>
+            <translation>Detector</translation>
+        </message>
+        <message>
+            <source>导出结果</source>
+            <translation>Export</translation>
+        </message>
+        <message>
+            <source>将原图、本底、未平滑净图和掩膜写入 HDF5，同时保存对照图和光斑坐标。</source>
+            <translation>Export raw counts, background, unsmoothed net counts and masks to HDF5 with a comparison image and spot coordinates.</translation>
+        </message>
+        <message>
+            <source>全部帧</source>
+            <translation>All frames</translation>
+        </message>
+        <message>
+            <source>首帧编号，从 0 开始</source>
+            <translation>First frame, starting at 0</translation>
+        </message>
+        <message>
+            <source>末帧编号，包含该帧</source>
+            <translation>Last frame, inclusive</translation>
+        </message>
+        <message>
+            <source>末帧</source>
+            <translation>End</translation>
+        </message>
+        <message>
+            <source>局部平面拟合窗口的半宽，单位为像素</source>
+            <translation>Half-width of the local plane fit window in pixels</translation>
+        </message>
+        <message>
+            <source>半径 (px)</source>
+            <translation>Radius (px)</translation>
+        </message>
+        <message>
+            <source>保护 (px)</source>
+            <translation>Guard (px)</translation>
+        </message>
+        <message>
+            <source>光斑周围额外排除的像素宽度</source>
+            <translation>Additional margin around spots in pixels</translation>
+        </message>
+        <message>
+            <source>光斑阈值</source>
+            <translation>Spot threshold</translation>
+        </message>
+        <message>
+            <source>局部对比度阈值，越高越保守。它同时影响光斑保护和候选标记。</source>
+            <translation>A higher local contrast threshold is more selective. It affects both masking and spot markers.</translation>
+        </message>
+        <message>
+            <source>局部对比度阈值</source>
+            <translation>Local contrast threshold</translation>
+        </message>
+        <message>
+            <source>估计并扣除</source>
+            <translation>Subtract</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>显示内容</source>
+            <translation>Display mode</translation>
+        </message>
+        <message>
+            <source>三图对照</source>
+            <translation>Comparison</translation>
+        </message>
+        <message>
+            <source>原始求和</source>
+            <translation>Raw sum</translation>
+        </message>
+        <message>
+            <source>弥散本底</source>
+            <translation>Background</translation>
+        </message>
+        <message>
+            <source>净计数</source>
+            <translation>Net counts</translation>
+        </message>
+        <message>
+            <source>光斑增强</source>
+            <translation>Enhanced spots</translation>
+        </message>
+        <message>
+            <source>拟合区域</source>
+            <translation>Fit mask</translation>
+        </message>
+        <message>
+            <source>增强预览</source>
+            <translation>Enhance preview</translation>
+        </message>
+        <message>
+            <source>切换第三幅图。关闭增强后显示带负值的原始净计数。</source>
+            <translation>Switch the third image. Turn enhancement off for unsmoothed signed net counts.</translation>
+        </message>
+        <message>
+            <source>标出候选</source>
+            <translation>Mark spots</translation>
+        </message>
+        <message>
+            <source>编号对应当前扫描的 candidates.csv 排名，仅标示候选光斑，不更改 ROI。</source>
+            <translation>Numbers match the ranks in candidates.csv for this scan. Markers do not change ROIs.</translation>
+        </message>
+        <message>
+            <source>滚轮缩放 · 拖动平移 · 双击复位    增强仅供预览，净计数保留负值。弥散本底可能包含样品信号。</source>
+            <translation>Wheel to zoom · Drag to pan · Double-click to reset    Net counts retain negatives. Background may include sample signal.</translation>
+        </message>
+        <message>
+            <source>恢复全图（双击）</source>
+            <translation>Reset zoom (double-click)</translation>
+        </message>
+        <message>
+            <source>直接读取探测器图像。可在每帧内扣除后叠加，也可先叠加再拟合。无需 ROI、弹性标定或 I0。</source>
+            <translation>Work from detector images. Subtract per frame and sum, or fit the sum. No ROI, elastic calibration or I0 needed.</translation>
+        </message>
+        <message>
+            <source>正在保护光斑并拟合二维本底…</source>
+            <translation>Protecting spots and fitting the background…</translation>
+        </message>
+        <message>
+            <source>打开扫描文件，查看全场光斑</source>
+            <translation>Open a scan to view spots across the detector</translation>
+        </message>
+        <message>
+            <source>估计的是图像中缓慢变化的弥散本底，不能单独确定空气散射的贡献。</source>
+            <translation>The image estimates the smooth diffuse background. It cannot isolate the contribution from air.</translation>
+        </message>
+        <message>
+            <source>蓝色参与拟合，橙色保护光斑，红色标示异常像素。</source>
+            <translation>Fit pixels are blue, protected spots orange and invalid pixels red.</translation>
+        </message>
+        <message>
+            <source>滚轮缩放 · 拖动平移 · 双击复位    原图与本底采用线性色标，净图采用 asinh 色标，灰点为异常像素。</source>
+            <translation>Wheel to zoom · Drag to pan · Double-click to reset    Raw and background are linear. Net uses asinh. Gray marks invalid pixels.</translation>
+        </message>
+        <message>
+            <source>%1 × %2  ·  %3 帧  ·  %4 个候选光斑  ·  %5 个异常像素</source>
+            <translation>%1 × %2  ·  %3 frames  ·  %4 spots  ·  %5 invalid pixels</translation>
+        </message>
+        <message>
+            <source>  ·  %1 处扩大窗口</source>
+            <translation>  ·  %1 enlarged windows</translation>
+        </message>
+        <message>
+            <source>帧 %1–%2。拟合时共排除 %3 个像素。</source>
+            <translation>Frames %1–%2. The fit excludes %3 pixels.</translation>
+        </message>
+        <message>
+            <source>参数已更改，点击「估计并扣除」重新计算。</source>
+            <translation>Settings changed. Click Subtract to recalculate.</translation>
+        </message>
+        <message>
+            <source>找不到扫描文件，请重新打开。
+%1</source>
+            <translation>Scan unavailable. Open the file again.
+%1</translation>
+        </message>
+        <message>
+            <source>首帧不能大于末帧。</source>
+            <translation>The first frame cannot exceed the last frame.</translation>
+        </message>
+        <message>
+            <source>正在读取并累加 %1 探测器帧…</source>
+            <translation>Reading and summing %1 detector frames…</translation>
+        </message>
+        <message>
+            <source>正在取消…</source>
+            <translation>Canceling…</translation>
+        </message>
+        <message>
+            <source>已取消。点击「估计并扣除」可重试。</source>
+            <translation>Canceled. Click Subtract to retry.</translation>
+        </message>
+        <message>
+            <source>无法处理 %1，请检查探测器和帧范围。
+%2</source>
+            <translation>Could not process %1. Check the detector and frame range.
+%2</translation>
+        </message>
+        <message>
+            <source>全场本底 · %1 · %2 · 帧 %3–%4 · 半径 %5 px · 保护 %6 px · 阈值 %7 · %8 个候选光斑</source>
+            <translation>Full-field background · %1 · %2 · Frames %3–%4 · Radius %5 px · Guard %6 px · Threshold %7 · %8 candidates</translation>
+        </message>
+        <message>
+            <source>选择全场图像结果的保存位置</source>
+            <translation>Choose a folder for full-field results</translation>
+        </message>
+        <message>
+            <source>已导出到 %1</source>
+            <translation>Exported to %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>RunDirectory</name>
+        <message>
+            <source>未登记的产物 %1，请在 ArtifactCatalog 登记。</source>
+            <translation>Unregistered artifact %1. Add it to ArtifactCatalog.</translation>
+        </message>
+    </context>
+    <context>
+        <name>PlotUi</name>
+        <message><source>保存图片</source><translation>Save Image</translation></message>
+        <message><source>PNG 图像 (*.png)</source><translation>PNG image (*.png)</translation></message>
+        <message><source>图片文件名须以 .png 结尾。</source><translation>The image filename must end in .png.</translation></message>
+        <message><source>无法保存图片到 %1。</source><translation>Could not save the image to %1.</translation></message>
     </context>
 </TS>

@@ -1,5 +1,6 @@
 #pragma once
 #include "BondVolume.h"
+#include "Spectroscopy.h"
 #include <QMap>
 #include <cmath>
 
@@ -7,6 +8,8 @@ struct DirectSpatial {
     BondInputs inputs;
     QJsonObject config, diagnostics;
     QVector<CrystalGeometry> crystals;
+    SpectrumScan elasticScan; // raw rows follow the calibration crystal order.
+    QMap<QString, ElasticFit> elasticFits;
     QVector<double> x;
     quint64 rateBytes = 0;
     double firstXBin = 0.;
@@ -38,6 +41,7 @@ QByteArray analyticGeometryKey(const DirectSpatial &, double magnification, cons
 void setAnchors(QVector<CrystalGeometry> &, const DirectSpatial &, const std::atomic_bool &,
                 const Imaging::Progress &, QJsonObject &timings);
 void setGrid(DirectSpatial &, const QVector<CrystalGeometry> &, const std::atomic_bool & = std::atomic_bool{false});
+double monitorReference(QVector<double> monitor, const std::atomic_bool &stop);
 QString units(bool monitorNormalized, double reference);
 QJsonObject crystalJson(const CrystalGeometry &, const std::atomic_bool &);
 }

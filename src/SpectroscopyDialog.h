@@ -1,8 +1,9 @@
 #pragma once
+#include "AnalysisPage.h"
 #include "Spectroscopy.h"
-#include <QDialog>
 #include <QFutureWatcher>
 #include <QJsonArray>
+#include <QPointer>
 
 class QTabWidget;
 class QDir;
@@ -17,18 +18,23 @@ class QTableWidget;
 class QListWidget;
 class QLabel;
 class QPushButton;
+class QToolButton;
 class QProgressBar;
 class ScientificPlot;
 class SpectrumPlot;
 class SpectrumProcessingPage;
+class AirBackgroundPanel;
 
-class SpectroscopyDialog : public QDialog {
+class SpectroscopyDialog : public AnalysisPage {
     Q_OBJECT
+    friend struct SpectroscopySession;
   public:
-    explicit SpectroscopyDialog(const QString &initialFile = {}, QWidget *parent = nullptr);
+    explicit SpectroscopyDialog(const QString &initialFile = {}, QWidget *parent = nullptr, const QString &sampleId = {});
     ~SpectroscopyDialog() override;
     void selectStep(int step);
+    void selectMeasurement(const QString &id);
     bool isBusy() const;
+    AirBackgroundPanel *airBackground() const;
     bool hasCalibration() const {
         return m_haveCalibration;
     }
@@ -42,11 +48,17 @@ class SpectroscopyDialog : public QDialog {
     void useGlobalStatus();
     bool importConfiguration(const QString &path);
     bool saveConfiguration(const QString &path);
+    QJsonObject sampleState(bool includeResults = true) const;
+    void restoreSampleState(const QString &name, const QJsonObject &state);
+    void useSampleSaving();
+    void showSaveStatus(const QString &text, bool error = false);
+    bool saveSpectrumResult(const QString &directory);
     bool loadRois(const QString &path);
     bool addEdgeGroup(const QString &element, const QString &shell);
     void addScans(const QStringList &files);
     void runStep(int step);
     void setAvailableFiles(const QStringList &files);
+    void focusImportedScan(const QString &file);
     void useRoiDraft(const QString &file, const QString &path);
     const SpectrumResult &result() const {
         return m_result;
@@ -54,9 +66,17 @@ class SpectroscopyDialog : public QDialog {
 
   signals:
     void roiRequested(const QString &file);
+    void importScansRequested();
     void statusChanged(const QString &text);
+    void sampleSaveRequested();
+    void sampleOpenRequested(const QString &path);
+    void compareSpectrumRequested(const QString &path);
+
+  protected:
+    void keyPressEvent(QKeyEvent *event) override;
 
   private:
+    QString m_sampleId;
     enum class ScanType { Xrs, Plasmon, Phonon, OtherIxs };
     enum class EdgeStatus { Pending, Combined, Partial, Completed };
     enum class MaskSource { Current, Parameters, Spectral, Original };
@@ -70,6 +90,7 @@ class SpectroscopyDialog : public QDialog {
         QJsonObject parameters;
         QJsonArray corrections;
         QList<QPair<QString, bool>> scans;
+        QJsonValue batchTargets;
         bool originalRoiOnly = false;
     };
     struct EdgeGroup {
@@ -79,6 +100,7 @@ class SpectroscopyDialog : public QDialog {
         QJsonObject lastSaved;
         QString targetElement, targetShell;
         ScanType type = ScanType::Xrs;
+        QJsonObject session;
     };
     struct Work {
         ElasticCalibration masks, calibration;
@@ -90,6 +112,7 @@ class SpectroscopyDialog : public QDialog {
     SpectrumSettings settings(MaskSource source = MaskSource::Current) const;
     QMap<QString, QWidget *> configurationFields() const;
     EdgeConfiguration captureEdgeConfiguration() const;
+    void readMeasurements(const QJsonObject &, const QDir &);
     EdgeConfiguration readEdgeConfiguration(const QJsonObject &, const QDir &) const;
     QJsonObject writeEdgeConfiguration(const EdgeConfiguration &) const;
     void applyEdgeConfiguration(const EdgeConfiguration &);
@@ -102,7 +125,12 @@ class SpectroscopyDialog : public QDialog {
     int lastWorkflowPage() const;
     void switchEdgeGroup(int index);
     void refreshEdgeGroups();
+    void refreshContext();
+    void updateSourceSelection();
+    void markScans(Qt::CheckState state, bool selectionOnly);
+    void previewSelectedCrystals();
     void chooseEdgeHfShells();
+    void showInputEditor(QDialog *editor);
     void populateScanAddMenu(QMenu &menu);
     void chooseBrowserScans(const QStringList &files);
     QSet<QString> listedScanPaths() const;
@@ -129,11 +157,13 @@ class SpectroscopyDialog : public QDialog {
     void refreshSpectralMaskLabels();
     void refreshImages();
     void refreshElasticCurve();
+    void filterFits();
     void refreshScanCurves();
     void refreshResult();
     void refreshResultCurve();
     void loadDraft();
     void save();
+    void saveRaw(bool compare);
     void message(const QString &text, bool error = false);
     CrystalRois m_rois;
     QVector<QSize> m_roiSizes;
@@ -155,13 +185,29 @@ class SpectroscopyDialog : public QDialog {
     QStringList m_availableFiles;
     QList<EdgeGroup> m_edgeGroups;
     EdgeConfiguration m_edgeDraft;
+    QJsonObject m_draftSession;
     int m_activeEdge = -1;
     QPair<QString, QString> m_pendingRoi;
     QPushButton *m_nextButton = nullptr, *m_previousButton = nullptr;
     QPushButton *m_fitElasticButton = nullptr;
     QPushButton *m_calculateMaskButton = nullptr, *m_resetMaskButton = nullptr;
     QDoubleSpinBox *m_glitchDrop = nullptr;
+    QPointer<AirBackgroundPanel> m_air;
+    QLabel *m_airSummary = nullptr;
     QTabWidget *m_tabs = nullptr;
+    QStackedLayout *m_inputPanels = nullptr;
+    QWidget *m_measurements = nullptr;
+    QComboBox *m_groupChoice = nullptr;
+    QLabel *m_groupInfo = nullptr, *m_guidance = nullptr, *m_cursor = nullptr;
+    QToolButton *m_linkMonitor = nullptr;
+    QToolButton *m_markAll = nullptr, *m_markNone = nullptr, *m_resetPlots = nullptr, *m_lockEnergy = nullptr;
+    QListWidget *m_browserScans = nullptr;
+    QLineEdit *m_scanFilter = nullptr;
+    QPushButton *m_importSources = nullptr;
+    QLabel *m_sourceHint = nullptr, *m_fitSummary = nullptr;
+    QComboBox *m_fitFilter = nullptr;
+    bool m_manualCrystalPreview = false;
+    QPushButton *m_useReference = nullptr, *m_addImported = nullptr, *m_compareSelected = nullptr;
     QLineEdit *m_elasticFile = nullptr, *m_roiPath = nullptr, *m_sampleName = nullptr;
     QLineEdit *m_hfTable = nullptr, *m_hfComposition = nullptr, *m_hfShells = nullptr;
     QCheckBox *m_measureCompton = nullptr;
@@ -189,6 +235,8 @@ class SpectroscopyDialog : public QDialog {
     QMap<QString, QDoubleSpinBox *> m_angles;
     QVector<QCheckBox *> m_modules;
     QCheckBox *m_saveIndividualSpectra = nullptr;
+    bool m_sampleSaving = false;
+    QPushButton *m_saveAndCompare = nullptr;
     QDoubleSpinBox *m_diameter = nullptr, *m_distance = nullptr, *m_pitch = nullptr, *m_qMin = nullptr,
                    *m_qMax = nullptr, *m_step = nullptr;
     QLabel *m_status = nullptr, *m_roiStatus = nullptr;

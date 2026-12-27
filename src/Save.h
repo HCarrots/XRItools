@@ -13,8 +13,9 @@ class QWidget;
 class QIODevice;
 
 namespace StateStore {
-enum class Key { Geometry, Splitter, Workspace, Python, Weights, HfTable, HfComposition, Language };
-enum class Directory { Data, Database, RoiInput, RoiSchema, RoiOutput };
+enum class Key { Geometry, Splitter, Workspace, HfTable, HfComposition, Language };
+enum class Directory { Data, Database, RoiInput, RoiSchema, RoiOutput, Comparison };
+void useIsolatedSettings(const QString &directory);
 QVariant value(Key, const QVariant &fallback = {});
 bool set(Key, const QVariant &);
 QString lastDirectory(Directory, const QString &fallback = {});
@@ -30,11 +31,18 @@ enum class Derived { RoiDraft, CalibrationCache, GeometryCache };
 enum class Existing { Reject, Confirm };
 QString root();
 void setRoot(const QString &);
+// Active sample folder for the desktop session. Worker jobs may read it.
+QString outputRoot();
+void setSampleDirectory(const void *owner, const QString &path);
+void setProjectDirectories(const void *owner, const QString &workspace, const QString &sample);
+void releaseSampleDirectory(const void *owner);
 QString directory(Workflow, Kind);
 QString token(QString, qsizetype);
 QString uniqueFile(Workflow, Kind, const QString &sourceStem, const QString &baseName, const QString &suffix);
 QString uniqueDirectory(Workflow, Kind, const QString &sourceStem, const QString &role);
 QString derivedRoot(Derived);
+QString roiDraftPath(const QString &file, const QString &sampleId);
+QString spectrumPreviewDirectory();
 QString manualFile(QWidget *, const QString &title, const QString &filter, const QString &suggestion,
                    const QString &suffix = {}, Existing = Existing::Confirm);
 QString manualDirectory(QWidget *, const QString &title, const QString &suggestion);

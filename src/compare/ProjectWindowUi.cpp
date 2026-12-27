@@ -4,6 +4,7 @@
 #include "UiTheme.h"
 
 #include <QActionGroup>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -11,20 +12,26 @@
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGridLayout>
+#include <QGroupBox>
 #include <QLineEdit>
 #include <QMenu>
 #include <QProgressBar>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QStackedLayout>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QStyle>
 #include <QTimer>
 #include <QUndoStack>
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -57,11 +64,18 @@ QIcon swatch(QColor color) {
 }
 }
 
-ProjectWindow::ProjectWindow(QWidget *parent, Relaunch relaunch, const QString &language)
-    : QMainWindow(parent), settings_(QSettings::IniFormat, QSettings::UserScope, "XRItools", "XRICompare"),
-      relaunch_(std::move(relaunch)), language_(language) {
-    resize(1280, 800);
-    setMinimumSize(1024, 640);
+ProjectWindow::ProjectWindow(QWidget *parent, Relaunch relaunch, const QString &language, Presentation presentation)
+    : QMainWindow(parent), settings_(QSettings::IniFormat, QSettings::UserScope,
+                                   presentation == Presentation::Embedded ? "XRI" : "XRItools",
+                                   presentation == Presentation::Embedded ? "XRI" : "XRICompare"),
+      relaunch_(std::move(relaunch)), language_(language), embedded_(presentation == Presentation::Embedded) {
+    if (embedded_) {
+        setWindowFlags(Qt::Widget);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    } else {
+        resize(1280, 800);
+        setMinimumSize(1024, 640);
+    }
     setAcceptDrops(true);
     autosave_ = new QTimer(this);
     autosave_->setInterval(500);
@@ -80,24 +94,30 @@ ProjectWindow::ProjectWindow(QWidget *parent, Relaunch relaunch, const QString &
     };
     leftWidth_ = validWidth("compare/layout/leftWidth", 240);
     rightWidth_ = validWidth("compare/layout/rightWidth", 300);
-    viewMode_ = std::clamp(settings_.value("compare/layout/view", 0).toInt(), 0, 3);
-    overview_ = viewMode_ == 3;
+    // In previous releases the fourth entry was the overview.
+    const auto legacyView = settings_.value("compare/layout/view", 0).toInt();
+    viewMode_ = std::clamp(settings_.value("compare/layout/viewIndex", legacyView == 3 ? overviewIndex : legacyView).toInt(),
+                           0, overviewIndex);
+    overview_ = viewMode_ == overviewIndex;
     pages_ = new QStackedWidget(this);
-    pages_->addWidget(startup());
+    pages_->addWidget(embedded_ ? new QWidget : startup());
     pages_->addWidget(editor());
     setCentralWidget(pages_);
     setupStatus();
     setupShortcuts();
-    restoreGeometry(settings_.value("compare/layout/geometry").toByteArray());
+    if (!embedded_)
+        restoreGeometry(settings_.value("compare/layout/geometry").toByteArray());
     leftCollapsed_ = settings_.value("compare/layout/leftCollapsed", false).toBool();
     rightCollapsed_ = settings_.value("compare/layout/rightCollapsed", false).toBool();
-    if (!settings_.contains("compare/recentProjects")) {
-        const QSettings previous(QSettings::NativeFormat, QSettings::UserScope, "XRItools", "XRICompare");
-        settings_.setValue("compare/recentProjects", previous.value("compare/recentProjects"));
+    if (!embedded_) {
+        if (!settings_.contains("compare/recentProjects")) {
+            const QSettings previous(QSettings::NativeFormat, QSettings::UserScope, "XRItools", "XRICompare");
+            settings_.setValue("compare/recentProjects", previous.value("compare/recentProjects"));
+        }
+        connect(recentMenu_, &QMenu::aboutToShow, this, &ProjectWindow::updateRecent);
+        connect(recentStartup_, &QMenu::aboutToShow, this, &ProjectWindow::updateRecent);
+        updateRecent();
     }
-    connect(recentMenu_, &QMenu::aboutToShow, this, &ProjectWindow::updateRecent);
-    connect(recentStartup_, &QMenu::aboutToShow, this, &ProjectWindow::updateRecent);
-    updateRecent();
     qApp->installEventFilter(this);
     title();
 }
@@ -105,14 +125,15 @@ ProjectWindow::ProjectWindow(QWidget *parent, Relaunch relaunch, const QString &
 QWidget *ProjectWindow::commands() {
     auto *bar = new QWidget(this);
     auto *layout = row(bar);
-    projectName_ = readout(bar, "ProjectNameLabel");
+    projectName_ = readout(bar, embedded_ ? "ComparisonContext" : "ProjectNameLabel");
     auto font = projectName_->font();
     font.setBold(true);
     projectName_->setFont(font);
     projectName_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     savedState_ = readout(bar, "SavedStateLabel");
 
-    projectButton_ = button(bar, "ProjectMenu", tr("项目"), "folder-open");
+    projectButton_ = embedded_ ? button(bar, "CompareViewMenu", tr("侧栏"), "sliders-horizontal")
+                               : button(bar, "ProjectMenu", tr("项目"), "folder-open");
     auto *menu = new QMenu(projectButton_);
     projectButton_->setPopupMode(QToolButton::InstantPopup);
     projectButton_->setMenu(menu);
@@ -121,95 +142,131 @@ QWidget *ProjectWindow::commands() {
         connect(entry, &QAction::triggered, this, task);
         return entry;
     };
-    action(menu, "ProjectNew", tr("新建"), [this] { startProject(); })->setShortcut(QKeySequence::New);
-    action(menu, "ProjectOpen", tr("打开…"), [this] { chooseProject(); })->setShortcut(QKeySequence::Open);
-    recentMenu_ = menu->addMenu(tr("最近项目"));
-    action(menu, "ProjectSaveAs", tr("另存为…"), [this] { save(true); })->setShortcut(QKeySequence::Save);
-    settingsAction_ = action(menu, "ProjectSettings", tr("项目设置…"), [this] { showProjectSettings(); });
-    settingsAction_->setShortcut(QKeySequence("Ctrl+Shift+S"));
-    menu->addSeparator();
-    auto *panels = menu->addMenu(tr("侧栏"));
+    if (!embedded_) {
+        action(menu, "ProjectNew", tr("新建"), [this] { startProject(); })->setShortcut(QKeySequence::New);
+        action(menu, "ProjectOpen", tr("打开…"), [this] { chooseProject(); })->setShortcut(QKeySequence::Open);
+        recentMenu_ = menu->addMenu(tr("最近项目"));
+        action(menu, "ProjectSaveAs", tr("另存为…"), [this] { save(true); })->setShortcut(QKeySequence::Save);
+        settingsAction_ = action(menu, "ProjectSettings", tr("项目设置…"), [this] { showProjectSettings(); });
+        settingsAction_->setShortcut(QKeySequence("Ctrl+Shift+S"));
+        menu->addSeparator();
+    }
+    auto *panels = embedded_ ? menu : menu->addMenu(tr("侧栏"));
     for (const bool left : {true, false}) {
         auto *toggle = action(panels, left ? "ToggleNavigation" : "ToggleInspector",
-                              left ? tr("能区组导航") : tr("检查器"), [this, left] { togglePanel(left); });
+                              left ? (embedded_ ? tr("能区导航") : tr("能区组导航")) : tr("检查器"),
+                              [this, left] { togglePanel(left); });
         toggle->setCheckable(true);
         connect(panels, &QMenu::aboutToShow, this, [this, toggle, left] {
             toggle->setChecked(!(left ? leftCollapsed_ : rightCollapsed_));
         });
     }
-    auto *languages = named(menu->addMenu(tr("语言")), "LanguageMenu");
-    auto *choices = new QActionGroup(languages);
-    for (const auto &code : {QStringLiteral("zh_CN"), QStringLiteral("en")}) {
-        // Language names are written in their own language so either can be recognized.
-        auto *entry = languages->addAction(code == "zh_CN" ? QStringLiteral("简体中文") : QStringLiteral("English"));
-        entry->setObjectName("Language_" + code);
-        entry->setCheckable(true);
-        entry->setChecked(code == language_);
-        entry->setData(code);
-        choices->addAction(entry);
+    if (!embedded_) {
+        auto *languages = named(menu->addMenu(tr("语言")), "LanguageMenu");
+        auto *choices = new QActionGroup(languages);
+        for (const auto &code : {QStringLiteral("zh_CN"), QStringLiteral("en")}) {
+            // Language names are written in their own language so either can be recognized.
+            auto *entry = languages->addAction(code == "zh_CN" ? QStringLiteral("简体中文") : QStringLiteral("English"));
+            entry->setObjectName("Language_" + code);
+            entry->setCheckable(true);
+            entry->setChecked(code == language_);
+            entry->setData(code);
+            choices->addAction(entry);
+        }
+        connect(choices, &QActionGroup::triggered, this, [this, choices](QAction *entry) {
+            if (entry->data().toString() != language_ && !restartForLanguage(entry->data().toString()))
+                for (auto *option : choices->actions())
+                    option->setChecked(option->data().toString() == language_);
+        });
     }
-    connect(choices, &QActionGroup::triggered, this, [this, choices](QAction *entry) {
-        if (entry->data().toString() != language_ && !restartForLanguage(entry->data().toString()))
-            for (auto *option : choices->actions())
-                option->setChecked(option->data().toString() == language_);
-    });
     // These two shortcuts are also provided on the empty page. Keep one binding each.
     for (auto *entry : menu->actions())
         if (!entry->shortcut().isEmpty())
             addAction(entry);
 
-    addGroupButton_ = button(bar, "AddGroupButton", tr("能区组"), "plus");
+    addGroupButton_ = button(bar, "AddGroupButton", embedded_ ? tr("能区") : tr("能区组"), "plus");
     connect(addGroupButton_, &QToolButton::clicked, this, &ProjectWindow::addGroup);
     addButton_ = button(bar, "AddSpectra", tr("添加谱"), "layers");
     addButton_->setPopupMode(QToolButton::InstantPopup);
     auto *add = new QMenu(addButton_);
+    if (embedded_)
+        action(add, "AddFromSamples", tr("谱线浏览器"), [this] { emit sampleSpectraRequested(); });
     action(add, "AddFromFiles", tr("从文件…"), [this] { chooseFiles(false); });
     action(add, "AddFromDirectory", tr("从文件夹…"), [this] { chooseFiles(true); });
+    if (embedded_) {
+        add->addSeparator();
+        action(add, "AddLegacyComparison", tr("导入旧版比较文件…"), [this] { chooseProject(); });
+    }
     addButton_->setMenu(add);
 
     exportButton_ = button(bar, "ExportMenu", tr("导出"), "download");
     exportButton_->setPopupMode(QToolButton::InstantPopup);
     auto *exports = new QMenu(exportButton_);
-    action(exports, "ExportImageAction", tr("当前组图像…"), [this] { exportCurrent(ExportScope::Image); });
-    action(exports, "ExportDataAction", tr("当前组数据…"), [this] { exportCurrent(ExportScope::Data); });
-    action(exports, "ExportGroupsAction", tr("全部能区组…"), [this] { exportCurrent(ExportScope::Groups); });
+    action(exports, "ExportImageAction", (embedded_ ? tr("当前能区图像…") : tr("当前组图像…")),
+           [this] { exportCurrent(ExportScope::Image); });
+    action(exports, "ExportDataAction", (embedded_ ? tr("当前能区数据…") : tr("当前组数据…")),
+           [this] { exportCurrent(ExportScope::Data); });
+    action(exports, "ExportGroupsAction", (embedded_ ? tr("全部能区…") : tr("全部能区组…")),
+           [this] { exportCurrent(ExportScope::Groups); });
     action(exports, "ExportOverviewAction", tr("概览图…"), [this] { exportCurrent(ExportScope::Overview); });
     exportButton_->setMenu(exports);
     layout->addWidget(projectButton_);
     layout->addWidget(projectName_, 1);
     layout->addWidget(savedState_);
     layout->addSpacing(layout->spacing());
+    if (embedded_) {
+        auto *samples = button(bar, "CompareSampleResults", tr("谱线浏览器"), "chart-line");
+        connect(samples, &QToolButton::clicked, this, &ProjectWindow::sampleSpectraRequested);
+        layout->addWidget(samples);
+    }
     layout->addWidget(addGroupButton_);
     layout->addWidget(addButton_);
     layout->addWidget(exportButton_);
     return bar;
 }
 
+void ProjectWindow::installSampleBrowser(QWidget *browser) {
+    Q_ASSERT(embedded_ && browser);
+    auto *placeholder = pages_->widget(0);
+    pages_->removeWidget(placeholder);
+    delete placeholder;
+    pages_->insertWidget(0, browser);
+    pages_->setCurrentWidget(browser);
+}
+
+bool ProjectWindow::browsingSamples() const {
+    return embedded_ && pages_->currentIndex() == 0;
+}
+
 QWidget *ProjectWindow::startup() {
     auto *page = named(new QWidget(this), "EmptyState");
     auto *outer = new QVBoxLayout(page);
+    auto *content = new QFrame(page);
+    auto *body = new QVBoxLayout(content);
+    body->setSpacing(14);
+    auto *heading = new QLabel(QStringLiteral("XRICompare"), content);
+    heading->setFont(UiTheme::font(22));
     auto *actions = row();
     const auto create = [&](const char *id, const QString &text, const QString &symbol) {
-        auto *item = named(new QPushButton(icon(symbol), text, page), id);
+        auto *item = named(new QPushButton(icon(symbol), text, content), id);
         item->setMinimumSize(146, 44);
         actions->addWidget(item);
         return item;
     };
+    body->addWidget(heading, 0, Qt::AlignCenter);
     auto *newProject = create("NewProject", tr("新建项目"), "plus");
     auto *open = create("OpenProject", tr("打开项目"), "folder-open");
     auto *recent = create("RecentProjects", tr("最近项目"), "layers");
     recentStartup_ = new QMenu(recent);
     recent->setMenu(recentStartup_);
-    auto *heading = new QLabel("XRICompare", page);
-    heading->setFont(UiTheme::font(22));
-    outer->addStretch();
-    outer->addWidget(heading, 0, Qt::AlignCenter);
-    auto *box = new QWidget(page);
-    box->setLayout(actions);
-    outer->addWidget(box, 0, Qt::AlignCenter);
-    outer->addStretch();
     connect(newProject, &QPushButton::clicked, this, &ProjectWindow::startProject);
     connect(open, &QPushButton::clicked, this, &ProjectWindow::chooseProject);
+    body->addLayout(actions);
+    const auto hint = tr("也可直接拖入 XRI 结果文件夹或谱线文件");
+    body->addWidget(new QLabel(hint, content), 0, Qt::AlignCenter);
+    outer->addStretch();
+    outer->addWidget(content, 0, Qt::AlignCenter);
+    outer->addStretch();
     return page;
 }
 
@@ -229,8 +286,10 @@ QWidget *ProjectWindow::editor() {
     groups_->setMinimumWidth(142);
     groups_->setTextElideMode(Qt::ElideMiddle);
     groups_->setContextMenuPolicy(Qt::CustomContextMenu);
-    groups_->setAccessibleName(tr("能区组"));
-    left->addWidget(groups_);
+    groups_->setAccessibleName(embedded_ ? tr("能区") : tr("能区组"));
+    left->addWidget(groups_, 2);
+    browserPanel_ = seriesBrowser();
+    left->addWidget(browserPanel_, 3);
     nav->reorder = [this](const QStringList &ids, const QString &target, bool after) { reorder(true, ids, target, after); };
     connect(groups_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
         if (!updating_ && item)
@@ -243,7 +302,7 @@ QWidget *ProjectWindow::editor() {
     center->setContentsMargins(0, 0, 0, 0);
     auto *tools = row();
     view_ = named(new QComboBox(workspace_), "ViewModeSelector");
-    view_->addItems({tr("叠加"), tr("瀑布"), tr("比值"), tr("概览")});
+    view_->addItems({tr("叠加"), tr("瀑布"), tr("比值"), tr("差谱"), tr("概览")});
     view_->setAccessibleName(tr("视图"));
     tools->addWidget(view_);
     step_ = number(workspace_, "WaterfallOffset");
@@ -334,7 +393,7 @@ QWidget *ProjectWindow::editor() {
             state.anchor = seriesBar_->currentItem()->data(Qt::UserRole).toString();
         selectionChanged();
     });
-    connect(chips, &QListWidget::customContextMenuRequested, this, &ProjectWindow::seriesContext);
+    connect(chips, &QListWidget::customContextMenuRequested, this, [this](QPoint p) { seriesContext(seriesBar_, p); });
 
     views_ = new QStackedWidget(workspace_);
     center->addWidget(views_, 1);
@@ -344,16 +403,24 @@ QWidget *ProjectWindow::editor() {
     canvas_ = new RootCanvas(plot);
     plotStack->addWidget(canvas_);
     emptyPlot_ = readout(plot, "EmptyGroupHint");
-    emptyPlot_->setText(tr("拖入 spectrum_data.txt 或点击「添加谱」"));
+    emptyPlot_->setText(tr("拖入结果文件夹或点击「添加谱」"));
     emptyPlot_->setAlignment(Qt::AlignCenter);
     emptyPlot_->setWordWrap(true);
     emptyPlot_->setAttribute(Qt::WA_TransparentForMouseEvents);
     plotStack->addWidget(emptyPlot_);
     plotStack->setCurrentWidget(emptyPlot_);
     views_->addWidget(plot);
-    overviewGrid_ = named(new QWidget(views_), "OverviewView");
+    auto *overview = named(new QScrollArea(views_), "OverviewScroll");
+    overview->setWidgetResizable(true);
+    overview->setFrameShape(QFrame::NoFrame);
+    overviewGrid_ = named(new QWidget, "OverviewView");
     new QGridLayout(overviewGrid_);
-    views_->addWidget(overviewGrid_);
+    overview->setWidget(overviewGrid_);
+    views_->addWidget(overview);
+    previewCanvas_ = named(new RootCanvas(views_), "ImportPreview");
+    views_->addWidget(previewCanvas_);
+    connect(previewCanvas_, &RootCanvas::resetRequested, this, [this] { previewCanvas_->setView({}); });
+    connect(previewCanvas_, &RootCanvas::cursorMoved, this, [this](const QString &text) { cursor_->setText(text); });
     connect(canvas_, &RootCanvas::seriesClicked, this, &ProjectWindow::selectSeries);
     connect(canvas_, &RootCanvas::cursorMoved, this, [this](const QString &text) { cursor_->setText(text); });
     connect(canvas_, &RootCanvas::viewChanged, this, [this] {
@@ -368,7 +435,7 @@ QWidget *ProjectWindow::editor() {
             auto preview = *active;
             setBand(preview, band, range);
             canvas_->setData(preview, prepare(preview, files_));
-            bandLabels_[band]->setText(tr("%1 – %2 eV").arg(range.low, 0, 'g', 10).arg(range.high, 0, 'g', 10));
+            updateBandReadouts(preview);
             if (band == RootCanvas::Window && preview.normalization.mode == NormalizationMode::Area)
                 for (const auto &curve : canvas_->curves())
                     if (std::isfinite(curve.normalized.area)) {
@@ -385,18 +452,99 @@ QWidget *ProjectWindow::editor() {
 
     auto *right = named(new QScrollArea(splitter_), "Inspector");
     rightPanel_ = right;
-    right->setMinimumWidth(170);
     right->setWidgetResizable(true);
     inspector_ = new QStackedWidget;
     inspector_->addWidget(groupPanel());
     inspector_->addWidget(seriesPanel());
+    previewDetails_ = readout(inspector_, "ImportPreviewDetails");
+    previewDetails_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    previewDetails_->setMargin(10);
+    previewDetails_->setWordWrap(true);
+    inspector_->addWidget(previewDetails_);
     right->setWidget(inspector_);
+    // A narrow splitter from an older layout must not crop the SG order or
+    // the energy field. The inspector can still be collapsed completely.
+    const int margins = 2 * right->frameWidth() + right->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+    right->setMinimumWidth(std::clamp(inspector_->minimumSizeHint().width() + margins, 288, 360));
     splitter_->setStretchFactor(1, 1);
     for (int i = 1; i <= 2; ++i) {
-        splitter_->handle(i)->setToolTip(i == 1 ? tr("双击折叠能区组导航") : tr("双击折叠检查器"));
+        splitter_->handle(i)->setToolTip(
+            i == 1 ? (embedded_ ? tr("双击折叠能区导航") : tr("双击折叠能区组导航")) : tr("双击折叠检查器"));
         splitter_->handle(i)->installEventFilter(this);
     }
     return page;
+}
+
+QWidget *ProjectWindow::seriesBrowser() {
+    auto *panel = named(new QWidget(leftPanel_), "SeriesBrowser");
+    auto *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(0, 0, 0, 0);
+    browserCount_ = readout(panel, "SeriesBrowserCount");
+    layout->addWidget(browserCount_);
+    seriesFilter_ = named(new QLineEdit(panel), "SeriesFilter");
+    seriesFilter_->setPlaceholderText(tr("搜索谱名、晶体或扫描号  Ctrl+F"));
+    seriesFilter_->setClearButtonEnabled(true);
+    layout->addWidget(seriesFilter_);
+    auto *actions = row();
+    actions->setSpacing(3);
+    const auto action = [actions, panel](const char *id, const QString &text) {
+        auto *item = named(new QToolButton(panel), id);
+        item->setText(text);
+        item->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        actions->addWidget(item);
+        return item;
+    };
+    isolate_ = action("ShowOnlySelected", tr("只看选中"));
+    isolate_->setToolTip(tr("Ctrl 或 Shift 多选。按 Ctrl+A 选择搜索结果。"));
+    showAll_ = action("ShowAllSeries", tr("显示全部"));
+    sortQ_ = action("SortByQ", tr("按 q 排序"));
+    sortQ_->setToolTip(tr("按晶体平均 q 从小到大排列，缺少 q 的谱排在末尾。"));
+    layout->addLayout(actions);
+    seriesList_ = named(new QListWidget(panel), "SeriesList");
+    seriesList_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    seriesList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    seriesList_->setTextElideMode(Qt::ElideMiddle);
+    seriesList_->setUniformItemSizes(true);
+    seriesList_->setAccessibleName(tr("系列"));
+    layout->addWidget(seriesList_);
+    connect(seriesFilter_, &QLineEdit::textChanged, this, &ProjectWindow::filterSeries);
+    connect(seriesFilter_, &QLineEdit::returnPressed, this, [this] {
+        seriesList_->setFocus();
+        seriesList_->selectAll();
+    });
+    connect(isolate_, &QToolButton::clicked, this, [this] { showOnlySelected(false); });
+    connect(showAll_, &QToolButton::clicked, this, [this] { showOnlySelected(true); });
+    connect(sortQ_, &QToolButton::clicked, this, &ProjectWindow::sortByMomentum);
+    connect(seriesList_, &QListWidget::customContextMenuRequested, this, [this](QPoint p) { seriesContext(seriesList_, p); });
+    connect(seriesList_, &QListWidget::itemSelectionChanged, this, [this] {
+        if (updating_ || !group())
+            return;
+        auto &state = session();
+        state.selected.clear();
+        for (auto *item : seriesList_->selectedItems())
+            if (!item->isHidden())
+                state.selected.append(item->data(Qt::UserRole).toString());
+        state.anchor = state.selected.value(0);
+        const QSignalBlocker block(seriesBar_);
+        for (int i = 0; i < seriesBar_->count(); ++i) {
+            auto *item = seriesBar_->item(i);
+            item->setSelected(state.selected.contains(item->data(Qt::UserRole).toString()));
+        }
+        selectionChanged();
+    });
+    connect(seriesList_, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+        if (updating_ || !group())
+            return;
+        const auto id = item->data(Qt::UserRole).toString();
+        const bool visible = item->checkState() == Qt::Checked;
+        updateGroup("visible/" + id, [id, visible](EnergyGroup &entry) {
+            for (auto &series : entry.series)
+                if (series.id == id)
+                    series.visible = visible;
+        });
+    });
+    panel->hide();
+    return panel;
 }
 
 QWidget *ProjectWindow::groupPanel() {
@@ -407,44 +555,71 @@ QWidget *ProjectWindow::groupPanel() {
     groupName_ = named(new QLineEdit(panel), "GroupName");
     basic->addRow(tr("名称"), groupName_);
     bandLabels_[RootCanvas::Window] = readout(panel, "WindowLabel");
-    bandLabels_[RootCanvas::Window]->setFocusPolicy(Qt::StrongFocus);
-    bandLabels_[RootCanvas::Window]->installEventFilter(this);
-    bandLabels_[RootCanvas::Window]->setToolTip(tr("双击色带精确输入。按 ↑ / ↓ 微调。"));
     basic->addRow(tr("窗口"), bandLabels_[RootCanvas::Window]);
-    mode_ = named(new QComboBox(panel), "GroupNormalizationMode");
-    mode_->addItems({tr("无"), tr("面积"), tr("峰值"), tr("边跃")});
-    basic->addRow(tr("归一化"), mode_);
-    groupArea_ = readout(panel, "AreaValueLabel");
-    basic->addRow(groupArea_);
-    percent_ = named(new QCheckBox(tr("百分比显示"), panel), "PercentDisplay");
-    basic->addRow(percent_);
+    auto *normalization = new QGroupBox(tr("归一化"), panel);
+    basic->addRow(normalization);
+    normalizationForm_ = form(normalization);
+    mode_ = new QButtonGroup(normalization);
+    auto *options = new QGridLayout;
+    const auto addMode = [&](NormalizationMode mode, const char *name, const QString &text, int r, int c) {
+        auto *option = named(new QRadioButton(text, normalization), name);
+        mode_->addButton(option, int(mode));
+        options->addWidget(option, r, c, 1, mode == NormalizationMode::EdgeStep ? 2 : 1);
+        return option;
+    };
+    addMode(NormalizationMode::Area, "NormalizeArea", tr("面积"), 0, 0);
+    addMode(NormalizationMode::Peak, "NormalizePeak", tr("峰值"), 0, 1);
+    addMode(NormalizationMode::EdgeJump, "NormalizeEdgeJump", tr("0–1（跳高）"), 1, 0)
+        ->setToolTip(tr("将边前均值设为 0，边后均值设为 1。峰值可以超过 1。"));
+    addMode(NormalizationMode::None, "NormalizeNone", tr("无"), 1, 1);
+    addMode(NormalizationMode::EdgeStep, "NormalizeLegacyPreEdge",
+            (embedded_ ? tr("除以边前均值（旧版）") : tr("除以边前均值（旧项目）")), 2, 0);
+    normalizationForm_->addRow(options);
+    groupArea_ = readout(normalization, "AreaValueLabel");
+    normalizationForm_->addRow(groupArea_);
+    percent_ = named(new QCheckBox(tr("百分比显示"), normalization), "PercentDisplay");
+    normalizationForm_->addRow(percent_);
+    bandLabels_[RootCanvas::PreEdge] = readout(normalization, "PreEdgeWindowLabel");
+    bandLabels_[RootCanvas::PostEdge] = readout(normalization, "PostEdgeWindowLabel");
+    normalizationForm_->addRow(tr("边前"), bandLabels_[RootCanvas::PreEdge]);
+    normalizationForm_->addRow(tr("边后"), bandLabels_[RootCanvas::PostEdge]);
+    for (auto band : {RootCanvas::PreEdge, RootCanvas::PostEdge}) {
+        auto *label = bandLabels_[band];
+        auto palette = label->palette();
+        palette.setColor(QPalette::WindowText, RootCanvas::bandColor(band));
+        label->setPalette(palette);
+    }
+    jumpStatus_ = readout(normalization, "EdgeJumpStatus");
+    jumpStatus_->setWordWrap(true);
+    normalizationForm_->addRow(jumpStatus_);
+    resetEdges_ = link(normalization, "ResetEdgeWindows", tr("恢复默认边前、边后区间"));
+    normalizationForm_->addRow(resetEdges_);
+    connect(resetEdges_, &QLabel::linkActivated, this, [this] {
+        updateGroup("resetEdges", [](EnergyGroup &entry) {
+            entry.normalization.preEdge.reset();
+            entry.normalization.postEdge.reset();
+        });
+    });
     groupImportWarning_ = readout(panel, "GroupImportWarning");
     groupImportWarning_->setWordWrap(true);
     basic->addRow(groupImportWarning_);
 
-    auto *modeLabel = basic->labelForField(mode_);
-    const auto showNormalization = [this, modeLabel](bool visible) {
-        mode_->parentWidget()->setProperty("expandedSettings", !visible);
-        mode_->setVisible(visible);
-        modeLabel->setVisible(visible);
-        percent_->setVisible(visible && mode_->currentIndex() == int(NormalizationMode::Area));
-    };
-    auto *advanced = disclosure(layout, "AdvancedGroupBox", tr("高级"), [this, panel, showNormalization](bool visible) {
+    auto *advanced = disclosure(layout, "AdvancedGroupBox", tr("高级"), [panel, normalization](bool visible) {
         auto *axes = panel->findChild<QWidget *>("AxesGroupBox");
         if (visible && axes && !axes->isHidden())
             emit panel->findChild<QLabel *>("AxesGroupBoxToggle")->linkActivated("activate");
-        showNormalization(!visible && (!axes || axes->isHidden()));
+        normalization->setVisible(!visible && (!axes || axes->isHidden()));
     });
     auto *details = form(advanced);
     automaticWindow_ = named(new QCheckBox(tr("随谱线确定窗口"), advanced), "AutomaticWindow");
     details->addRow(automaticWindow_);
-    bandLabels_[RootCanvas::PreEdge] = readout(advanced, "PreEdgeWindowLabel");
     bandLabels_[RootCanvas::Baseline] = readout(advanced, "BaselineWindowLabel");
-    for (int i = 1; i < 3; ++i) {
-        bandLabels_[i]->setFocusPolicy(Qt::StrongFocus);
-        bandLabels_[i]->installEventFilter(this);
+    for (auto *label : bandLabels_) {
+        label->setFocusPolicy(Qt::StrongFocus);
+        label->setCursor(Qt::PointingHandCursor);
+        label->setToolTip(tr("双击数值或色带精确输入。按 ↑ / ↓ 微调。"));
+        label->installEventFilter(this);
     }
-    details->addRow(tr("前边区"), bandLabels_[RootCanvas::PreEdge]);
     baseline_ = named(new QCheckBox(tr("扣除基线"), advanced), "BaselineEnabled");
     details->addRow(baseline_);
     details->addRow(tr("基线窗口"), bandLabels_[RootCanvas::Baseline]);
@@ -452,10 +627,10 @@ QWidget *ProjectWindow::groupPanel() {
     overrideCount_->setWordWrap(true);
     details->addRow(overrideCount_);
 
-    auto *axes = disclosure(layout, "AxesGroupBox", tr("轴"), [panel, advanced, showNormalization](bool visible) {
+    auto *axes = disclosure(layout, "AxesGroupBox", tr("轴"), [panel, advanced, normalization](bool visible) {
         if (visible && !advanced->isHidden())
             emit panel->findChild<QLabel *>("AdvancedGroupBoxToggle")->linkActivated("activate");
-        showNormalization(!visible && advanced->isHidden());
+        normalization->setVisible(!visible && advanced->isHidden());
     });
     auto *axis = form(axes);
     xRange_ = named(new QLineEdit(axes), "XRange");
@@ -481,8 +656,9 @@ QWidget *ProjectWindow::groupPanel() {
         else if (group() && name != group()->name)
             updateGroup("groupName", [name](EnergyGroup &entry) { entry.name = name; });
     });
-    connect(mode_, &QComboBox::currentIndexChanged, this, [this](int index) {
-        updateGroup("mode", [index](EnergyGroup &entry) { entry.normalization.mode = NormalizationMode(index); });
+    connect(mode_, &QButtonGroup::idToggled, this, [this](int index, bool checked) {
+        if (checked)
+            updateGroup("mode", [index](EnergyGroup &entry) { entry.normalization.mode = NormalizationMode(index); });
     });
     connect(percent_, &QCheckBox::toggled, this, [this](bool set) {
         updateGroup("percent", [set](EnergyGroup &entry) { entry.normalization.percent = set; });
@@ -516,6 +692,7 @@ QWidget *ProjectWindow::seriesPanel() {
     auto *panel = named(new QWidget, "SeriesInspector");
     auto *layout = new QVBoxLayout(panel);
     auto *basic = form();
+    basic->setRowWrapPolicy(QFormLayout::WrapLongRows);
     layout->addLayout(basic);
     seriesName_ = named(new QLineEdit(panel), "SeriesLabel");
     channel_ = named(new QComboBox(panel), "SeriesChannel");
@@ -550,7 +727,48 @@ QWidget *ProjectWindow::seriesPanel() {
     basic->addRow(tr("通道"), channel_);
     basic->addRow(tr("颜色"), color_);
     offset_ = number(panel, "SeriesOffset");
-    basic->addRow(tr("偏移"), offset_);
+    basic->addRow(tr("纵向偏移"), offset_);
+    energyShift_ = number(panel, "SeriesEnergyShift", -1e6, 1e6, 5);
+    energyShift_->setSingleStep(.1);
+    energyShift_->setSuffix(" eV");
+    energyShift_->setToolTip(tr("给所选谱线的能量加上此值，可将相对能量对齐到实验能量轴。"));
+    basic->addRow(tr("能量平移"), energyShift_);
+    smoothing_ = named(new QComboBox(panel), "SeriesSmoothing");
+    smoothing_->addItem(tr("关闭"), 0);
+    for (int window = 5; window <= 51; window += 2)
+        smoothing_->addItem(tr("SG · %1 点").arg(window), window);
+    smoothingOrder_ = named(new QComboBox(panel), "SeriesSmoothingOrder");
+    smoothingOrder_->addItem(tr("二阶"), 2);
+    smoothingOrder_->addItem(tr("三阶"), 3);
+    for (auto *box : {smoothing_, smoothingOrder_}) {
+        box->setPlaceholderText(tr("混合"));
+        box->setToolTip(tr("Savitzky–Golay 局部多项式平滑，仅作用于所选谱线，在归一化之前执行。导出保留原始值。"));
+    }
+    auto *smoothingRow = new QHBoxLayout;
+    smoothingRow->setSpacing(4);
+    smoothingRow->addWidget(smoothing_, 3);
+    smoothingRow->addWidget(smoothingOrder_, 2);
+    basic->addRow(tr("平滑"), smoothingRow);
+    connect(smoothing_, &QComboBox::currentIndexChanged, this, [this](int i) {
+        if (i >= 0)
+            updateSeries("smoothing", [points = smoothing_->itemData(i).toInt()](SpectrumSeries &entry, int) {
+                entry.smoothingWindow = points;
+            });
+    });
+    connect(smoothingOrder_, &QComboBox::currentIndexChanged, this, [this](int i) {
+        if (i >= 0)
+            updateSeries("smoothingOrder", [degree = smoothingOrder_->itemData(i).toInt()](SpectrumSeries &entry, int) {
+                entry.smoothingOrder = degree;
+            });
+    });
+    originalPoints_ = named(new QCheckBox(tr("叠加原始点"), panel), "SeriesOriginalPoints");
+    originalPoints_->setToolTip(tr("在叠加图和瀑布图上显示平滑前的数据点，与平滑曲线共用基线和归一化系数。"));
+    basic->addRow(originalPoints_);
+    connect(originalPoints_, &QCheckBox::clicked, this, [this](bool checked) {
+        updateSeries("showOriginalPoints", [checked](SpectrumSeries &entry, int) {
+            entry.showOriginalPoints = checked;
+        });
+    });
     visible_ = named(new QCheckBox(tr("显示系列"), panel), "SeriesVisible");
     basic->addRow(visible_);
 
@@ -587,6 +805,8 @@ QWidget *ProjectWindow::seriesPanel() {
 #endif
     });
     coverage_ = readout(panel, "SeriesCoverage");
+    seriesDetails_ = readout(panel, "SeriesDetails");
+    seriesDetails_->setWordWrap(true);
     seriesArea_ = readout(panel, "SeriesArea");
     seriesError_ = readout(panel, "SeriesError");
     seriesError_->setWordWrap(true);
@@ -594,6 +814,7 @@ QWidget *ProjectWindow::seriesPanel() {
     reloadSource_ = link(panel, "ReloadSource", tr("重新加载"));
     connect(reloadSource_, &QLabel::linkActivated, this, &ProjectWindow::reloadSource);
     layout->addWidget(reloadSource_);
+    layout->addWidget(seriesDetails_);
     layout->addWidget(coverage_);
     layout->addWidget(seriesArea_);
     layout->addWidget(seriesError_);
@@ -620,7 +841,7 @@ QWidget *ProjectWindow::seriesPanel() {
         for (const auto &other : entries)
             if (other.id != id && other.sourcePath == entry->sourcePath && other.channel == name) {
                 controls();
-                feedback(tr("该文件和通道已在组中。"), true);
+                feedback((embedded_ ? tr("该文件和通道已在当前能区。") : tr("该文件和通道已在组中。")), true);
                 return;
             }
         const auto quantity = quantityFor(name);
@@ -632,11 +853,29 @@ QWidget *ProjectWindow::seriesPanel() {
                     return;
                 }
         updateSeries("channel", [this, name, quantity](SpectrumSeries &series, int) {
-            series.channel = name;
             if (series.source) {
+                auto &src = *series.source;
+                if (src.detectorGroup.isEmpty() && src.crystal.isEmpty()) {
+                    const auto file = QFileInfo(src.path).fileName();
+                    if (file.compare("spectrum_data.txt", Qt::CaseInsensitive) == 0) {
+                        const QString previous = src.module.isEmpty() ? QString{} : " · " + src.module;
+                        const auto next = moduleFor(name);
+                        if (!previous.isEmpty() && series.displayName.endsWith(previous))
+                            series.displayName.chop(previous.size());
+                        if (!next.isEmpty() && !series.displayName.endsWith(" · " + next))
+                            series.displayName += " · " + next;
+                        src.module = next;
+                    } else if (series.displayName == file + " · " + series.channel) {
+                        series.displayName = file + " · " + name;
+                    }
+                } else if (!src.detectorGroup.isEmpty() && series.displayName.endsWith(" " + src.quantity)) {
+                    series.displayName.chop(src.quantity.size());
+                    series.displayName += quantity;
+                }
                 series.source->quantity = quantity;
                 series.source->contentSha256 = fingerprint(files_.value(series.dataKey()), name);
             }
+            series.channel = name;
         });
     });
     connect(marker_, &QComboBox::currentIndexChanged, this, [this] {
@@ -661,6 +900,7 @@ QWidget *ProjectWindow::seriesPanel() {
     };
     bind(width_, "width", &SpectrumSeries::lineWidth);
     bind(offset_, "offset", &SpectrumSeries::offset);
+    bind(energyShift_, "energyShift", &SpectrumSeries::energyShiftEv);
     bind(scale_, "scale", &SpectrumSeries::scale);
     return panel;
 }
@@ -682,6 +922,7 @@ void ProjectWindow::setupStatus() {
     problemLink_ = link(this, "ProblemsIndicator", tr("问题"));
     problemLink_->hide();
     auto *status = statusBar();
+    status->setSizeGripEnabled(!embedded_);
     status->addWidget(cursor_);
     status->addWidget(feedback_, 1);
     status->addPermanentWidget(progress_);
@@ -710,9 +951,11 @@ void ProjectWindow::setupStatus() {
 
 void ProjectWindow::setupShortcuts() {
     const auto bind = [this](const QKeySequence &key, auto task) {
-        auto *shortcut = new QShortcut(key, this);
+        auto *shortcut = new QShortcut(key, embedded_ && key != QKeySequence("Ctrl+I") ? pages_->widget(1) : this);
         connect(shortcut, &QShortcut::activated, this, task);
     };
+    if (embedded_)
+        bind(QKeySequence("Ctrl+I"), [this] { chooseFiles(false); });
     bind(QKeySequence(Qt::Key_Insert), [this] {
         if (!project_)
             startProject();
@@ -728,10 +971,16 @@ void ProjectWindow::setupShortcuts() {
     bind(QKeySequence("Ctrl+D"), [this] { copySeries(); });
     bind(QKeySequence::Undo, [this] { if (!busy_) undo_->undo(); });
     bind(QKeySequence("Ctrl+Y"), [this] { if (!busy_) undo_->redo(); });
-    bind(QKeySequence(Qt::Key_F), [this] { if (group() && !overview_) autoScale_->toggle(); });
-    bind(QKeySequence(Qt::Key_L), [this] { if (group() && !overview_) log_->toggle(); });
-    bind(QKeySequence(Qt::Key_G), [this] { if (group() && !overview_) grid_->toggle(); });
-    for (int i = 0; i < 4; ++i)
-        bind(QKeySequence(Qt::Key_1 + i), [this, i] { if (group()) view_->setCurrentIndex(i); });
+    bind(QKeySequence(Qt::Key_F), [this] { if (autoScale_->isVisible()) autoScale_->toggle(); });
+    bind(QKeySequence(Qt::Key_L), [this] { if (log_->isVisible()) log_->toggle(); });
+    bind(QKeySequence(Qt::Key_G), [this] { if (grid_->isVisible()) grid_->toggle(); });
+    bind(QKeySequence::Find, [this] {
+        if (browserPanel_->isVisible()) {
+            seriesFilter_->setFocus();
+            seriesFilter_->selectAll();
+        }
+    });
+    for (int i = 0; i < view_->count(); ++i)
+        bind(QKeySequence(Qt::Key_1 + i), [this, i] { if (group() && view_->isVisible()) view_->setCurrentIndex(i); });
 }
 } // namespace compare

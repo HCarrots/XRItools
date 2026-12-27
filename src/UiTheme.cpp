@@ -1,12 +1,16 @@
 #include "UiTheme.h"
 #include <QAbstractButton>
 #include <QApplication>
+#include <QAbstractSpinBox>
+#include <QComboBox>
 #include <QEvent>
 #include <QFile>
 #include <QFontDatabase>
 #include <QLabel>
 #include <QMessageBox>
 #include <QStyle>
+#include <QStyleFactory>
+#include <QWheelEvent>
 #include <QVariant>
 
 namespace {
@@ -30,7 +34,20 @@ class WidgetTheme : public QObject {
 
   protected:
     bool eventFilter(QObject *object, QEvent *event) override {
-        if (event->type() == QEvent::Polish) {
+        if (event->type() == QEvent::Wheel) {
+            // Scroll a long parameter panel without changing an unfocused fit parameter.
+            auto *widget = qobject_cast<QWidget *>(object);
+            if (widget && !widget->hasFocus() &&
+                (qobject_cast<QAbstractSpinBox *>(widget) || qobject_cast<QComboBox *>(widget))) {
+                event->ignore();
+                return true;
+            }
+        } else if (event->type() == QEvent::Polish) {
+            if (qobject_cast<QAbstractSpinBox *>(object) || qobject_cast<QComboBox *>(object)) {
+                auto *field = static_cast<QWidget *>(object);
+                if (field->focusPolicy() == Qt::WheelFocus)
+                    field->setFocusPolicy(Qt::StrongFocus);
+            }
             if (auto *button = qobject_cast<QAbstractButton *>(object)) {
                 const auto label = button->text().simplified();
                 if (label != button->text())
@@ -56,6 +73,8 @@ class WidgetTheme : public QObject {
 } // namespace
 
 void UiTheme::configure(QApplication &app) {
+    if (auto *style = QStyleFactory::create("Fusion"))
+        app.setStyle(style);
     for (const auto *file : {"NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "SourceHanSansCN-Regular.otf",
                              "SourceHanSansCN-Bold.otf"}) {
         if (QFontDatabase::addApplicationFont(QStringLiteral(":/assets/fonts/") + QLatin1String(file)) < 0)
@@ -67,9 +86,24 @@ void UiTheme::configure(QApplication &app) {
 #endif
     auto defaultFont = app.font();
     defaultFont.setFamilies({QStringLiteral("Noto Sans"), han});
+    defaultFont.setWeight(QFont::Normal);
     app.setFont(defaultFont);
 
-    auto palette = app.palette();
+    // Keep controls, icons and the white scientific canvas readable on dark desktops too.
+    auto palette = app.style()->standardPalette();
+    palette.setColor(QPalette::Window, QColor("#f2f5f8"));
+    palette.setColor(QPalette::Base, Qt::white);
+    palette.setColor(QPalette::AlternateBase, QColor("#f5f8fb"));
+    palette.setColor(QPalette::Button, QColor("#f7f9fb"));
+    palette.setColor(QPalette::Mid, QColor("#b4c3d0"));
+    palette.setColor(QPalette::Midlight, QColor("#dce4ec"));
+    palette.setColor(QPalette::Light, Qt::white);
+    palette.setColor(QPalette::ToolTipBase, QColor("#fffff4"));
+    palette.setColor(QPalette::ToolTipText, QColor("#192d43"));
+    for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText})
+        palette.setColor(role, QColor("#203246"));
+    palette.setColor(QPalette::PlaceholderText, QColor("#66788d"));
+    palette.setColor(QPalette::Disabled, QPalette::Base, QColor("#eef2f6"));
     for (auto group : {QPalette::Active, QPalette::Inactive}) {
         palette.setColor(group, QPalette::Highlight, QColor("#175aa9"));
         palette.setColor(group, QPalette::HighlightedText, Qt::white);

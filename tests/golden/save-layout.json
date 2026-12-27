@@ -1,4 +1,149 @@
 {
+    "air_image": {
+        "air_image.h5": {
+            "bytes": 133600,
+            "hdf5": {
+                "/": {
+                    "attributes": [
+                        "airlight_top_fraction",
+                        "candidate_baseline",
+                        "candidate_count",
+                        "dark_patch_px",
+                        "dataset",
+                        "diagnostics",
+                        "first_frame",
+                        "frame_count",
+                        "guidance",
+                        "guided_epsilon",
+                        "guided_radius_px",
+                        "height",
+                        "interpretation",
+                        "invalid_pixels",
+                        "last_frame",
+                        "method",
+                        "noise_estimate",
+                        "omega",
+                        "order",
+                        "pixel_origin",
+                        "preview_sigma_px",
+                        "radiance_floor",
+                        "radiance_sum",
+                        "schema",
+                        "source",
+                        "threshold",
+                        "units",
+                        "version",
+                        "width",
+                        "zero_dark_frames"
+                    ],
+                    "dtype": "Group",
+                    "schema": "xri.hdf5",
+                    "shape": [
+                    ],
+                    "version": "1"
+                },
+                "/estimated_background": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        64,
+                        64
+                    ]
+                },
+                "/invalid_pixels": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        64,
+                        64
+                    ]
+                },
+                "/net_counts": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        64,
+                        64
+                    ]
+                },
+                "/radiance_sum": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        64,
+                        64
+                    ]
+                },
+                "/raw_sum": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        64,
+                        64
+                    ]
+                },
+                "/smoothed_preview": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        64,
+                        64
+                    ]
+                }
+            }
+        },
+        "candidates.csv": {
+            "bytes": 53
+        },
+        "comparison.png": {
+            "bytes": 94
+        },
+        "frames.csv": {
+            "bytes": 424
+        },
+        "parameters.json": {
+            "bytes": 1044,
+            "keys": [
+                "/airlight_top_fraction",
+                "/candidate_baseline",
+                "/candidate_count",
+                "/dark_patch_px",
+                "/dataset",
+                "/diagnostics",
+                "/first_frame",
+                "/frame_count",
+                "/guidance",
+                "/guided_epsilon",
+                "/guided_radius_px",
+                "/height",
+                "/interpretation",
+                "/invalid_pixels",
+                "/last_frame",
+                "/method",
+                "/noise_estimate",
+                "/omega",
+                "/order",
+                "/pixel_origin",
+                "/preview_sigma_px",
+                "/radiance_floor",
+                "/radiance_sum",
+                "/source",
+                "/threshold",
+                "/units",
+                "/width",
+                "/zero_dark_frames"
+            ],
+            "normalized_bytes": 1044,
+            "schemas": [
+            ]
+        }
+    },
     "imaging": {
         "calibration.h5": {
             "bytes": 46892,

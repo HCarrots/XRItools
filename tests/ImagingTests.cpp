@@ -165,13 +165,103 @@ int main(int argc, char **argv) {
                        all.spectrum(volume, 1) == QVector<double>{9., 11., 13.} &&
                        all.spectrum(volume, 1, {0, 2}) == QVector<double>{9., 13.},
                    "all-crystal mean uses the common energy-loss range and equal crystal weights");
+            const auto point = all.field(volume, 125., {}, false);
+            const auto difference = all.field(volume, 375., 125., false);
+            const auto area = module.field(volume, 125., 562.5, true);
+            expect(point.size() == 8 && point.first() == 9. && point.last() == 16. &&
+                       difference == QVector<double>(8, -2.),
+                   "mean fields interpolate energy loss and subtract in the requested order");
+            expect(area.first() == 437.5 * 8.75 && area.last() == 437.5 * 15.75,
+                   "module integration uses clipped endpoints and the shorter final interval in eV");
+            expect(throws([&] { all.field(volume, 501., {}, false); }) &&
+                       throws([&] { all.field(volume, 125., 125., false); }) &&
+                       throws([&] { all.field(volume, 250., 125., true); }) &&
+                       throws([&] { all.field(volume, 125., {}, true); }),
+                   "mean fields reject extrapolation, identical difference points and invalid bounds");
+
+            auto nonlinear = volume;
+            nonlinear.rate[1][volume.voxelCount()] += 2.;
+            expect(module.field(nonlinear, 125., {}, false).first() == 7.5,
+                   "off-grid field interpolates the displayed mean, not each native crystal grid");
+            BondSpectralSettings crystalSettings, meanSettings;
+            crystalSettings.normalization = qMakePair(1., 1.25);
+            meanSettings.normalization = qMakePair(0., 250.);
+            const QVector<BondSpectralProcessor> processors{
+                {volume.axes[0], volume.channelCovered, crystalSettings}, {volume.axes[0], volume.channelCovered, {}}};
+            const BondSpectralProcessor post(module.energyEv(), module.coverage(processors), meanSettings);
+            auto invalid = volume;
+            invalid.rate[0][1] = NAN;
+            const auto normalized = module.field(invalid, 375., {}, false, processors, post);
+            const auto normalizedArea = module.field(invalid, 0., 250., true, processors, post);
+            expect(std::abs(normalized[0] - 8.3 / 1625.) < 1e-12 && std::isnan(normalized[1]) &&
+                       std::abs(normalizedArea[0] - 1.) < 1e-12 && std::isnan(normalizedArea[1]),
+                   "mean field processes members before averaging and normalizes afterward, preserving invalid voxels");
             volume.channelCovered[1] = false;
             const auto gap = BondSpectralMean(volume, {}).spectrum(volume, 1);
             expect(std::isnan(gap.first()) && gap.last() == 13.,
                    "mean spectrum does not interpolate across missing energy channels");
+            const BondSpectralMean hl(volume, "HL");
+            expect(throws([&] { hl.field(volume, 125., {}, false); }) &&
+                       throws([&] { hl.field(volume, -250., 500., true); }) &&
+                       hl.field(volume, -250., 500., false).first() == 6.,
+                   "mean fields reject gaps within interpolation or integration but allow two covered endpoints");
             volume.crystals[2].analyzerKev = 1.875;
             expect(BondSpectralMean(volume, {}).energyEv().isEmpty(),
                    "mean spectrum rejects nonoverlapping energy-loss ranges");
+        }
+        {
+            DirectVolume v;
+            v.axes = {{}, {0., .1}, {0., 1.}, {0., 1.}};
+            v.crystals = {{"a", "VU-A1", NAN, 9.}, {"b", "VU-A2", NAN, 9.0005},
+                          {"c", "VU-A3"}, {"d", "HL-C2", NAN, 9.}, {"e", "HL-C3", NAN, 9.}};
+            for (auto &crystal : v.crystals)
+                crystal.fwhmMm = .35;
+            v.crystals[3].fwhmMm = .36;
+            v.rate.resize(v.crystals.size());
+            for (int e = 284; e <= 307; ++e) {
+                v.axes[0].append(9. + e / 1000.);
+                for (int i = 0; i < v.crystals.size(); ++i)
+                    for (int j = 0; j < 8; ++j) {
+                        float intensity = i == 1 ? 20.f : 10.f;
+                        if (j >= 4)
+                            intensity *= 2.f;
+                        else if (e == (i == 1 ? 301 : 302))
+                            intensity = 0.f;
+                        else if (e <= 287)
+                            intensity *= .5f;
+                        if ((j % 4 == 1 && e >= 298) || (j % 4 == 2 && e >= 291 && e <= 294))
+                            intensity *= .01f;
+                        v.rate[i].append(i == 4 ? 1.f : intensity);
+                    }
+            }
+            v.channelCovered.fill(true, v.axes[0].size());
+            const auto contrast = [&](double sigma) {
+                return BondImaging::carbonContrast(v, {0, 1, 2, 3, 4}, .35, 2., sigma, 5.);
+            };
+            const auto raw = contrast(0.);
+            // At X=0 the individual (M, B) pairs are (6, 10) and (18, 19) after half-eV sampling.
+            expect(raw.labels == QStringList{"VU-A1", "VU-A2"} &&
+                       std::abs(raw.dipPercent[0] - 500. / 29.) < 1e-8 && std::abs(raw.piPercent[0] - 50.) < 1e-8 &&
+                       std::abs(raw.dipPercent[4]) < 1e-8 && std::abs(raw.piPercent[4] - 100.) < 1e-8,
+                   "carbon contrast selects calibrated bright narrow analyzers and sums aligned bands before ratios");
+            expect(std::isnan(raw.dipPercent[1]) && std::isnan(raw.piPercent[1]) &&
+                       std::isnan(raw.dipPercent[2]) && std::isnan(raw.piPercent[2]),
+                   "both carbon contrasts share the sideband and reference support mask");
+            const auto smooth = contrast(.025);
+            const double w = std::exp(-8.) / (1. + 2. * std::exp(-8.));
+            expect(std::abs(smooth.dipPercent[0] - 500. * (1. - w) / (29. + 31. * w)) < 1e-8 &&
+                       std::abs(smooth.piPercent[0] - 100. * (15. + 45. * w) / (30. + 30. * w)) < 1e-8 &&
+                       std::isnan(smooth.dipPercent[1]),
+                   "carbon Gaussian uses physical X spacing, reflected boundaries and smoothing before division");
+            expect(BondImaging::carbonContrast(v, {3, 4}, 0., 0., 0., 0.).labels == QStringList{"HL-C2", "HL-C3"} &&
+                       throws([&] { BondImaging::carbonContrast(v, {}, 0., 0., 0., 0.); }) &&
+                       throws([&] { BondImaging::carbonContrast(v, {2, 3, 4}, .35, 2., 0., 5.); }),
+                   "carbon candidates are explicit and zero limits disable the corresponding filters");
+            v.channelCovered[302 - 284] = false;
+            expect(throws([&] { contrast(0.); }), "carbon windows reject missing channels");
+            v.channelCovered[302 - 284] = true;
+            v.crystals[0].analyzerKev = 9.01;
+            expect(throws([&] { contrast(0.); }), "carbon windows reject extrapolation");
         }
         {
             BondVolume volume;
@@ -752,6 +842,12 @@ int main(int argc, char **argv) {
             expect(divided.diagnostics["I0_ref"].toDouble() == 3. &&
                        divided.select(0).diagnostics["units"].toString().contains("I0_ref=3"),
                    "monitor-normalized rate records the scan median and unit qualifier");
+            expect(BondDirect::monitorReference({7., 1., 3.}, stop) == 3. &&
+                       BondDirect::monitorReference({8., 2., 1., 4.}, stop) == 3. &&
+                       throws([&] { BondDirect::monitorReference({}, stop); }) &&
+                       throws([&] { BondDirect::monitorReference({1., NAN, 2.}, stop); }) &&
+                       throws([&] { BondDirect::monitorReference({1.}, std::atomic_bool{true}); }),
+                   "monitor preview uses the binning median for odd and even scans and respects cancellation");
             auto noAnalyzer = canonical;
             noAnalyzer["direct"] = QJsonObject{{"geometry_source", "reference"}, {"monitor_normalized", false}};
             const auto uncalibrated = BondImaging::run(noAnalyzer, stop);
@@ -765,7 +861,9 @@ int main(int argc, char **argv) {
             missingCrystal["direct"] = QJsonObject{{"geometry_source", "reference"},
                                                    {"q_geometry", incomplete.fileName()}};
             const auto partial = BondImaging::run(missingCrystal, stop);
-            expect(partial.crystals[0].analyzerKev == 1. && std::isnan(partial.crystals[1].analyzerKev),
+            const auto partialSources = partial.diagnostics["energy_zero_source"].toObject();
+            expect(partial.crystals[0].analyzerKev == 1. && std::isnan(partial.crystals[1].analyzerKev) &&
+                       partialSources["1_test"] == "table" && partialSources["2_second"] == "missing",
                    "a partial energy calibration keeps uncalibrated crystals");
 
             const auto elasticFile = tmp.filePath("elastic.nxs");
@@ -782,10 +880,11 @@ int main(int argc, char **argv) {
                 detector[frame * height * width] = peak(9.694);
                 detector[frame * height * width + 19] = peak(9.697);
             }
-            const auto writeElastic = [&](const QString &path) {
+            const auto writeElastic = [&](const QString &path, bool withMonitor = true) {
                 ImagingH5 elastic(path, true);
                 elastic.write("/entry/instrument/M_DCM_B5Energy_readback", {points}, elasticEnergy.constData());
-                elastic.write("/entry/data/D_SiC_Current1", {points}, monitor.constData());
+                if (withMonitor)
+                    elastic.write("/entry/data/D_SiC_Current1", {points}, monitor.constData());
                 elastic.write("/entry/data/D_LAMBDA", {points, height, width}, detector.constData());
             };
             writeElastic(elasticFile);
@@ -793,7 +892,18 @@ int main(int argc, char **argv) {
             auto elasticSettings = noAnalyzer["direct"].toObject();
             elasticSettings["elastic_scan_nxs"] = elasticFile;
             elasticConfig["direct"] = elasticSettings;
-            const auto calibrated = BondImaging::run(elasticConfig, stop);
+            const auto elasticInputs = BondImaging::prepareInputs(elasticConfig, stop);
+            const auto elasticGeometry = BondImaging::prepareGeometry(*elasticInputs, elasticInputs->config, stop);
+            const auto &preview = elasticGeometry->elasticScan;
+            const auto fit = elasticGeometry->elasticFits.value("1_test");
+            expect(preview.energyKev == elasticEnergy && preview.energyPath == "/entry/instrument/M_DCM_B5Energy_readback" &&
+                       preview.i0Path == "/entry/data/D_SiC_Current1" && preview.i0Before == preview.i0After &&
+                       preview.i0After.size() == points && preview.i0After.first() == 2. && preview.i0After.last() == 6. &&
+                       preview.raw.size() == 2 && std::abs(preview.raw[0].value(60) - 103.) < 1e-8 &&
+                       std::abs(preview.raw[1].value(30) - 103.) < 1e-8 && fit.accepted && fit.converged &&
+                       fit.fitted.size() == points && std::abs(fit.centerKev - elasticGeometry->crystals[0].analyzerKev) < 1e-12,
+                   "elastic preview retains the fit input, measured energy and absolute I0 in crystal order");
+            const auto calibrated = BondImaging::build(*BondImaging::prepareCounts(elasticGeometry, stop), {}, stop);
             const auto report = calibrated.diagnostics["elastic_calibration"].toObject();
             expect(calibrated.rate == direct.rate && report["monitor_normalized"].toBool() &&
                        report["crystals"].toObject()["2_second"].toObject()["accepted"].toBool() &&
@@ -813,10 +923,24 @@ int main(int argc, char **argv) {
             const auto saved = BondImaging::loadV2(fallbackFile);
             const auto failedFit = saved.diagnostics["elastic_calibration"].toObject()["crystals"]
                                        .toObject()["2_second"].toObject();
+            const auto sources = saved.diagnostics["energy_zero_source"].toObject();
             expect(std::abs(saved.crystals[0].analyzerKev - 9.694) < 1e-7 &&
                        saved.crystals[1].analyzerKev == 9.69 && failedFit["accepted"].isBool() &&
+                       sources["1_test"] == "elastic" && sources["2_second"] == "fallback" &&
                        !failedFit["accepted"].toBool() && !failedFit["reason"].toString().isEmpty(),
                    "an unfit crystal keeps its fallback while the good fit and rejection survive the result round-trip");
+            const auto noMonitorFile = tmp.filePath("elastic_no_monitor.nxs");
+            writeElastic(noMonitorFile, false);
+            elasticSettings["elastic_scan_nxs"] = noMonitorFile;
+            elasticSettings["geometry_table"] = tablePath;
+            elasticConfig["direct"] = elasticSettings;
+            const auto noMonitor = BondImaging::prepareGeometry(*elasticInputs, elasticConfig, stop);
+            expect(noMonitor->elasticScan.i0Path.isEmpty() &&
+                       noMonitor->elasticScan.raw.value(0).value(60) == detector[60 * height * width] &&
+                       !noMonitor->elasticFits.value("2_second").reason.isEmpty() &&
+                       noMonitor->diagnostics["energy_zero_source"].toObject()["2_second"] == "table" &&
+                       noMonitor->crystals[1].analyzerKev == 2.,
+                   "missing elastic I0 preserves counts and a rejected peak prefers the table over a fallback");
             auto smallBins = canonical;
             smallBins["grid"] = QJsonObject{{"x_step_mm", 1e-6}};
             expect(throws([&] { BondImaging::run(smallBins, stop); }), "more than 4096 X bins is rejected");

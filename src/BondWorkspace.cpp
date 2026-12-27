@@ -26,9 +26,12 @@ using WorkspacePaths::Kind;
 using WorkspacePaths::Workflow;
 
 const QString volumes = QStringLiteral("XRI HDF5 (*.h5 *.hdf5)");
-enum MapMode { SingleEnergy, EnergyDifference, IntervalIntegral, Concentration };
-constexpr int crystalChoiceColumn = 6;
+enum MapMode { SingleEnergy, EnergyDifference, IntervalIntegral, Concentration, CarbonContrast };
 constexpr int comparisonColumn = 7;
+
+bool hasEnergyZero(const CrystalGeometry &crystal) {
+    return std::isfinite(crystal.analyzerKev) && crystal.analyzerKev > 0.;
+}
 
 class OptionalFloor : public QDoubleSpinBox {
   public:
@@ -189,6 +192,16 @@ QString compact(double value) {
     return QString::number(value, 'g', 9);
 }
 
+QPair<int, int> channelPair(const QVector<bool> &covered, int channel) {
+    const int a = std::max(0, channel - 1), b = std::max(channel, 1);
+    if (!covered[a] || !covered[b]) {
+        const int first = int(covered.indexOf(true)), last = int(covered.lastIndexOf(true));
+        if (first >= 0 && last > first)
+            return {first, last};
+    }
+    return {a, b};
+}
+
 QStringList contributingCrystals(const BondVolume &volume) {
     const auto keys = volume.diagnostics.value("crystal_keys").toArray();
     const auto labels = volume.diagnostics.value("crystal_labels").toArray();
@@ -207,21 +220,22 @@ QStringList contributingCrystals(const BondVolume &volume) {
 } // namespace
 
 BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
-    : QWidget(parent), m_base(Imaging::defaults()) {
+    : AnalysisPage(parent), m_base(Imaging::defaults()) {
     m_ioWorker = new QObject;
     m_ioWorker->moveToThread(&m_ioThread);
     connect(&m_ioThread, &QThread::finished, m_ioWorker, &QObject::deleteLater);
     m_ioThread.start();
     setObjectName("BondWorkspace");
-    auto root = new QVBoxLayout(this);
+    auto root = new QVBoxLayout(steps());
     WorkflowUi::compact(root);
-    m_tabs = new QTabWidget;
+    m_tabs = new WorkflowUi::StageTabs({tr("数据与 ROI"), tr("标定"), tr("晶体分箱"),
+                                        tr("体素谱"), tr("三维结果")});
     m_tabs->setObjectName("BondSteps");
     m_tabs->setUsesScrollButtons(true);
     m_viewBar = new QWidget(this);
     auto viewLayout = new QVBoxLayout(m_viewBar);
     viewLayout->setContentsMargins(0, 0, 0, 0);
-    auto viewFields = controlForm();
+    m_viewFields = controlForm();
     m_dataSource = new QComboBox;
     m_dataSource->setObjectName("BondViewSource");
     m_dataSource->addItem(tr("原始体素"));
@@ -230,18 +244,18 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     m_crystalChoice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_crystalChoice->setMinimumContentsLength(10);
     m_crystalControls = WorkflowUi::spectrumChooser(m_crystalChoice, "BondCrystal", tr("上一晶体"), tr("下一晶体"));
-    viewFields->addRow(tr("晶体"), m_crystalControls);
-    viewFields->addRow(tr("显示数据"), m_dataSource);
-    viewLayout->addLayout(viewFields);
-    m_singleEnergy = new QWidget;
-    auto energyFields = controlForm(m_singleEnergy);
+    m_viewFields->addRow(tr("晶体"), m_crystalControls);
+    m_viewFields->addRow(tr("显示数据"), m_dataSource);
+    viewLayout->addLayout(m_viewFields);
+    m_channelControls = new QWidget;
+    auto energyFields = controlForm(m_channelControls);
     auto energyPicker = new QHBoxLayout;
     m_channel = index("BondSpectrumChannel");
     energyPicker->addWidget(m_channel);
     m_selectedEnergy = new QLabel;
     energyPicker->addWidget(m_selectedEnergy, 1);
     energyFields->addRow(tr("能量通道"), energyPicker);
-    viewLayout->addWidget(m_singleEnergy);
+    viewLayout->addWidget(m_channelControls);
     auto import = WorkflowUi::button("folder-open", tr("载入已有方案…"));
     import->setObjectName("ImportBondConfig");
     auto saveConfig = WorkflowUi::button("save", tr("保存当前配置…"));
@@ -261,7 +275,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         return layout;
     };
     auto left = column(3);
-    auto right = column(2);
+    auto right = column(3);
     auto addText = [this](QFormLayout *form, const QString &key, const QString &label, int kind = 0) {
         auto edit = new QLineEdit;
         edit->setObjectName(key);
@@ -285,7 +299,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         connect(spin, &QSpinBox::valueChanged, this, &BondWorkspace::invalidateInputs);
     };
     ImagingInputUi::build(
-        this, left, right, m_inputs, m_availableFiles, addText, addNumber, [this] { invalidateInputs(); },
+        this, left, left, m_inputs, m_availableFiles, addText, addNumber, [this] { invalidateInputs(); },
         [this](const QString &file) {
             if (!QFileInfo(file).isFile())
                 status(tr("请先选择样品文件。"), true);
@@ -294,18 +308,11 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         }, false, false);
     m_sample = static_cast<QLineEdit *>(m_inputs["input.sample_nxs"]);
     m_roi = static_cast<QLineEdit *>(m_inputs["input.roi_table"]);
-    m_diagnostics = new QPlainTextEdit;
-    m_diagnostics->setObjectName("BondDiagnostics");
-    m_diagnostics->setReadOnly(true);
-    m_quality = infoLabel();
-    m_quality->hide();
-    right->addWidget(m_quality);
-    right->addWidget(m_diagnostics, 1);
+    createCalibrationInputs(left, right);
     left->addStretch();
-
     right->addStretch();
     fileLayout->addLayout(columns, 1);
-    m_checkInputs = WorkflowUi::button("check", tr("校验数据"), UiTheme::Tone::Ready);
+    m_checkInputs = WorkflowUi::button("check", tr("校验并标定"), UiTheme::Tone::Ready);
     m_checkInputs->setObjectName("CheckBondInputs");
     m_tabs->addTab(filePage, tr("1 数据与 ROI"));
 
@@ -410,12 +417,30 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     rangeForm->addRow(fullRange);
     rangeForm->setAlignment(fullRange, Qt::AlignRight);
     connect(fullRange, &QPushButton::clicked, this, &BondWorkspace::resetWaterfallRange);
+    m_diamondFill = new QCheckBox(tr("灰色填充金刚石样谱线"));
+    m_diamondFill->setObjectName("BondDiamondFill");
+    m_diamondFill->setToolTip(tr("按全部晶体筛选后的原始谱定位，沿用第 5 步碳 K 边参数。填充不改变当前谱线。"));
+    rangeForm->addRow(m_diamondFill);
+    auto *waterfallDip = number(2, 0., 100., 8.);
+    waterfallDip->setObjectName("BondWaterfallDipLevel");
+    waterfallDip->setSuffix(" %");
+    rangeForm->addRow(tr("302 eV 谷深 ≥"), waterfallDip);
+    m_diamondInfo = infoLabel();
+    m_diamondInfo->setObjectName("BondDiamondInfo");
+    rangeForm->addRow(m_diamondInfo);
+    rangeForm->setRowVisible(waterfallDip, false);
+    m_diamondInfo->hide();
+    connect(m_diamondFill, &QCheckBox::toggled, this, [this, rangeForm, waterfallDip](bool on) {
+        rangeForm->setRowVisible(waterfallDip, on);
+        m_diamondInfo->setVisible(on);
+        refreshSpectralSection();
+    });
     styleFields->addRow(m_waterfallRange);
     m_voxelControlsLayout->addWidget(m_spectralStyleControl);
 
-    auto energyOptions = new QWidget;
-    auto energyOptionsLayout = controlForm(energyOptions);
-    m_loss = new QCheckBox(tr("显示能量转移"));
+    m_energyControls = new QWidget;
+    auto energyOptionsLayout = controlForm(m_energyControls);
+    m_loss = new QCheckBox(tr("使用能量损失 (eV)"));
     m_loss->setObjectName("BondShowEnergyTransfer");
     m_analyzer = number(8, 0., 100., 0.);
     m_analyzer->setObjectName("BondAnalyzerReference");
@@ -423,8 +448,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     m_analyzer->setToolTip(tr("直接分箱结果使用所选晶体的分析器能量。"));
     energyOptionsLayout->addRow(m_loss);
     energyOptionsLayout->addRow(tr("分析器参考 / keV"), m_analyzer);
-    m_energyControls = WorkflowUi::disclosure(tr("能量坐标设置"), energyOptions);
-    voxelSidebar->addWidget(m_energyControls);
+    viewLayout->addWidget(m_energyControls);
     auto processing = new QWidget;
     auto processingLayout = new QVBoxLayout(processing);
     processingLayout->setContentsMargins(0, 0, 0, 0);
@@ -438,7 +462,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     auto reference = WorkflowUi::button("sliders-horizontal", tr("宽谱与康普顿参数…"));
     reference->setObjectName("BondComptonParameters");
     reference->hide();
-    connect(reference, &QPushButton::clicked, this, [this] { m_comptonOptions->exec(); });
+    connect(reference, &QPushButton::clicked, this, [this] { showDetail(m_comptonOptions, true); });
     processingLayout->addWidget(reference);
     m_background = new QLineEdit;
     m_background->setObjectName("BondBackground");
@@ -505,8 +529,9 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     WorkflowUi::compact(m_resultControlsLayout);
     m_mode = new QComboBox;
     m_mode->setObjectName("BondContrastMode");
-    m_mode->addItems({tr("单能量强度"), tr("四维体素的双能量差值 S(Eb) − S(Ea)"), tr("区间积分强度")});
+    m_mode->addItems({tr("单能量强度"), tr("双能量差值 S(Eb) − S(Ea)"), tr("区间积分强度")});
     m_mode->addItem(tr("边前归一化浓度"));
+    m_mode->addItem(tr("碳 K 边双衬度"));
     m_mode->setItemData(Concentration, tr("用两个已经重建的原始通道计算差值与边前强度的比值。论文式 (15) 另拟合晶体增益。"),
                         Qt::ToolTipRole);
     m_mode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -514,6 +539,14 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     auto mapMode = controlForm();
     mapMode->addRow(tr("显示方式"), m_mode);
     m_resultControlsLayout->addLayout(mapMode);
+    m_energyRange = infoLabel();
+    m_energyRange->setObjectName("BondEnergyRange");
+    m_resultControlsLayout->addWidget(m_energyRange);
+    m_singleEnergy = new QWidget;
+    m_point = number(10, -1e5, 1e5, 0.);
+    m_point->setObjectName("BondSingleEnergy");
+    controlForm(m_singleEnergy)->addRow(tr("能量点"), m_point);
+    m_resultControlsLayout->addWidget(m_singleEnergy);
     m_dualEnergy = new QWidget;
     auto dualEnergyFields = controlForm(m_dualEnergy);
     m_ea = number(10, -1e5, 1e5, 0.);
@@ -544,6 +577,33 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     concentrationFields->addRow(tr("边上通道"), m_onChannel);
     concentrationFields->addRow(tr("分母下限"), m_concentrationFloor);
     m_resultControlsLayout->addWidget(m_concentrationControls);
+    m_carbonControls = new QWidget;
+    auto *carbon = controlForm(m_carbonControls);
+    m_carbonFwhm = number(3, 0., 100., .35);
+    m_carbonRate = number(1, 0., 1e10, 1000.);
+    m_carbonSigma = number(3, 0., 100., .05);
+    m_carbonSupport = number(1, 0., 99.9, 5.);
+    m_carbonFwhm->setObjectName("BondCarbonFwhm");
+    m_carbonRate->setObjectName("BondCarbonRate");
+    m_carbonSigma->setObjectName("BondCarbonSigma");
+    m_carbonSupport->setObjectName("BondCarbonSupport");
+    m_carbonFwhm->setSingleStep(.01);
+    m_carbonRate->setSingleStep(100.);
+    m_carbonSigma->setSingleStep(.01);
+    carbon->addRow(tr("最大 FWHM / mm"), m_carbonFwhm);
+    carbon->addRow(tr("最低计数率 / Hz"), m_carbonRate);
+    carbon->addRow(tr("X 平滑 σ / mm"), m_carbonSigma);
+    carbon->addRow(tr("分母下限 / %"), m_carbonSupport);
+    for (auto *spin : {m_carbonFwhm, m_carbonRate, m_carbonSigma, m_carbonSupport}) {
+        spin->setSpecialValueText(tr("关闭"));
+        connect(spin, &QDoubleSpinBox::valueChanged, this, [this] {
+            m_allCarbon.reset();
+            refreshMap();
+            refreshSpectralSection();
+        });
+    }
+    m_carbonControls->setToolTip(tr("按能量零点对齐原始计数率，求和后沿 X 平滑。分母下限以各参照强度的峰值为基准。"));
+    m_resultControlsLayout->addWidget(m_carbonControls);
     m_mapInfo = infoLabel();
     m_mapInfo->setObjectName("BondMapInfo");
     m_resultControlsLayout->addWidget(m_mapInfo);
@@ -574,11 +634,36 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     WorkflowUi::compact(surfaceFields);
     m_level = number(12, -1e12, 1e12, 0);
     m_level2 = number(12, -1e12, 1e12, 0);
+    m_level->setObjectName("BondSurfaceLevel");
+    m_level2->setObjectName("BondSecondSurfaceLevel");
     m_secondSurface = new QCheckBox(tr("第二等值面"));
     m_buildSurface = WorkflowUi::button("layers", tr("生成等值面"), UiTheme::Tone::Ready);
     m_buildSurface->setObjectName("BuildBondSurface");
-    surfaceFields->addRow(tr("阈值"), m_level);
-    surfaceFields->addRow(m_secondSurface, m_level2);
+    m_standardLevels = new QWidget;
+    auto *levels = controlForm(m_standardLevels);
+    levels->addRow(tr("阈值"), m_level);
+    levels->addRow(m_secondSurface, m_level2);
+    surfaceFields->addRow(m_standardLevels);
+    m_carbonLevels = new QWidget;
+    auto *carbonLevels = controlForm(m_carbonLevels);
+    m_dipLevel = number(2, 0., 100., 8.);
+    m_piLevel = number(2, 0., 1000., 83.);
+    m_dipLevel->setObjectName("BondCarbonDipLevel");
+    connect(waterfallDip, &QDoubleSpinBox::valueChanged, m_dipLevel, &QDoubleSpinBox::setValue);
+    connect(m_dipLevel, &QDoubleSpinBox::valueChanged, waterfallDip, &QDoubleSpinBox::setValue);
+    connect(m_dipLevel, &QDoubleSpinBox::valueChanged, this, &BondWorkspace::refreshSpectralSection);
+    m_piLevel->setObjectName("BondCarbonPiLevel");
+    m_showPi = new QCheckBox(tr("蓝 · 285/292 / %"));
+    m_showPi->setObjectName("BondCarbonShowPi");
+    m_showPi->setChecked(true);
+    carbonLevels->addRow(tr("橙 · 302 谷深 / %"), m_dipLevel);
+    carbonLevels->addRow(m_showPi, m_piLevel);
+    auto *focusDip = new QPushButton(tr("按 302 eV 谱谷聚焦 X 范围"));
+    focusDip->setObjectName("BondFocusCarbonDip");
+    carbonLevels->addRow(focusDip);
+    connect(focusDip, &QPushButton::clicked, this, &BondWorkspace::focusCarbonDip);
+    connect(m_showPi, &QCheckBox::toggled, m_piLevel, &QWidget::setEnabled);
+    surfaceFields->addRow(m_carbonLevels);
     m_surface = new BondFigures;
     m_surface->setObjectName("BondIsosurface");
     m_surface->setMesh({}, {}, {}, {});
@@ -614,7 +699,6 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     footer->addWidget(m_cancel);
     footer->addWidget(m_volumeSaveTools);
     footer->addWidget(m_checkInputs);
-    footer->addWidget(m_calibrate);
     footer->addWidget(m_nextAfterSpatial);
     footer->addWidget(m_run);
     footer->addWidget(m_toFigures);
@@ -665,21 +749,15 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
             return;
         syncViewControls();
         refreshVoxel(false);
-        if (m_mode->currentIndex() == SingleEnergy)
-            refreshMap();
+        if (hasVolume() && !m_spectralMean)
+            m_point->setValue(displayedEnergy(m_volume.axes[0][m_channel->value()]));
     });
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
-        if (m_tabs->currentIndex() != Volume && m_spectralMean) {
-            if (m_busy) {
-                const QSignalBlocker block(m_tabs);
-                m_tabs->setCurrentIndex(Volume);
-                return;
-            }
-            m_crystalChoice->setCurrentIndex(m_activeCrystal);
-        }
         syncViewControls();
         refreshWorkflow();
         refreshSpectralSection();
+        if (m_tabs->currentIndex() == Results && m_mapPending)
+            refreshMap();
     });
     connect(m_plots, &QTabWidget::currentChanged, this, [this] {
         syncViewControls();
@@ -706,7 +784,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
         syncViewControls();
         refreshMap();
     });
-    for (auto e : {m_ea, m_eb, m_integralLo, m_integralHi})
+    for (auto e : {m_point, m_ea, m_eb, m_integralLo, m_integralHi})
         connect(e, &QDoubleSpinBox::valueChanged, this, [this] { refreshMap(); });
     for (auto *channel : {m_offChannel, m_onChannel})
         connect(channel, &QSpinBox::valueChanged, this, &BondWorkspace::refreshMap);
@@ -717,6 +795,15 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     for (auto z : {m_firstZ, m_countZ, m_strideZ})
         connect(z, &QSpinBox::valueChanged, this, [this] { refreshMontage(); });
     connect(m_buildSurface, &QPushButton::clicked, this, &BondWorkspace::buildSurfaces);
+    const auto invalidateCarbonSurface = [this] {
+        if (m_mode->currentIndex() == CarbonContrast && !m_field.isEmpty()) {
+            m_surface->setMesh({}, {}, {}, {});
+            status(tr("碳 K 边等值面设置已更改，请点击「生成等值面」。"));
+        }
+    };
+    connect(m_dipLevel, &QDoubleSpinBox::valueChanged, this, invalidateCarbonSurface);
+    connect(m_piLevel, &QDoubleSpinBox::valueChanged, this, invalidateCarbonSurface);
+    connect(m_showPi, &QCheckBox::toggled, this, invalidateCarbonSurface);
     m_level2->hide();
     connect(m_secondSurface, &QCheckBox::toggled, m_level2, &QDoubleSpinBox::setVisible);
     connect(&m_watcher, &QFutureWatcher<Work>::finished, this, [this] {
@@ -731,20 +818,26 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
             else
                 m_mapInfo->setText(result.error);
         }
+        if (result.inputs) {
+            m_checkedInputs = std::move(result.inputs);
+            showValidation(m_checkedInputs->validation);
+        }
         if (!result.error.isEmpty()) {
+            if (m_openingProjectVolume) {
+                m_openingProjectVolume = false;
+                status(tr("项目的四维结果无法载入：%1").arg(result.error));
+                refreshWorkflow();
+                return;
+            }
             if (!pending.second.isEmpty())
                 useRoiDraft(pending.first, pending.second);
             status(result.error, true);
             return;
         }
-        if (result.inputs) {
-            m_checkedInputs = std::move(result.inputs);
-            showValidation(m_checkedInputs->validation);
-            selectStage(Calibrate);
-        }
         if (result.spatial) {
             m_spatial = std::move(result.spatial);
             showGeometry();
+            selectStage(Calibrate);
         }
         if (result.direct || result.volume || result.savedVolume) {
             m_volumePendingSave = result.direct && result.resultPath.isEmpty();
@@ -793,6 +886,18 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
             m_surface->setMesh(spatialAxes(), (*result.surfaces)[0], (*result.surfaces)[1],
                                result.meshCaption, result.surfaceColors);
         status(result.message);
+        if (m_openingProjectVolume && (result.direct || result.volume || hasVolume())) {
+            m_openingProjectVolume = false;
+            try {
+                restoreVolumeView();
+            } catch (const std::exception &error) {
+                status(tr("已载入四维结果，部分显示参数无法恢复：%1").arg(QString::fromUtf8(error.what())));
+            }
+        }
+        if (result.carbonModel && m_direct && hasVolume())
+            showCarbonModel();
+        else if (!result.waterfall.isEmpty() && m_direct && hasVolume())
+            openDiamondWaterfall(result.waterfall);
         if (!pending.second.isEmpty())
             useRoiDraft(pending.first, pending.second);
     });
@@ -805,14 +910,7 @@ BondWorkspace::BondWorkspace(const QString &sample, QWidget *parent)
     syncViewControls();
 }
 
-QWidget *BondWorkspace::createCalibrationPage() {
-    auto *page = new QWidget;
-    auto *layout = new QVBoxLayout(page);
-    WorkflowUi::compact(layout);
-    auto *settings = new QWidget;
-    auto *sidebar = new QVBoxLayout(settings);
-    WorkflowUi::compact(sidebar);
-
+void BondWorkspace::createCalibrationInputs(QVBoxLayout *left, QVBoxLayout *right) {
     const auto field = [this](QFormLayout *form, const QString &name, const QString &label) {
         auto *edit = new QLineEdit;
         edit->setObjectName(name);
@@ -860,12 +958,7 @@ QWidget *BondWorkspace::createCalibrationPage() {
     chooser(sourceForm, m_referenceFileLabel, m_referenceFile, tr("选择几何参考扫描"), {});
     connect(m_referenceFile, &QLineEdit::textChanged, this, [this] {
         refreshGeometryControls();
-        if (m_geometrySource->currentData().toString() == "reference") {
-            const auto stage = Stage(m_tabs->currentIndex());
-            invalidateInputs();
-            selectStage(stage);
-        } else
-            invalidateGeometry();
+        invalidateGeometry();
     });
 
     m_geometryModeStack = new QStackedWidget;
@@ -884,7 +977,7 @@ QWidget *BondWorkspace::createCalibrationPage() {
     m_trajectoryAngle->setToolTip(tr("0° 沿行向下，90° 沿列向右，180° 沿行向上"));
     m_geometryModeStack->addWidget(analytic);
 
-    // 薄膜自身的采集参数只在几何参考扫描分支出现，不再跨页隐藏采集组里的字段。
+    // 薄膜自身的采集参数只在几何参考扫描分支出现。
     auto *reference = new QWidget;
     auto *referenceLayout = new QVBoxLayout(reference);
     WorkflowUi::compact(referenceLayout);
@@ -904,18 +997,14 @@ QWidget *BondWorkspace::createCalibrationPage() {
     acquisition(referenceForm, "acquisition.foil_thickness_mm", tr("薄膜厚度 / mm"));
     m_geometryModeStack->addWidget(reference);
 
-    auto *geometryTable = new QWidget;
-    auto *geometryTableLayout = new QVBoxLayout(geometryTable);
-    WorkflowUi::compact(geometryTableLayout);
-    auto *geometryTableForm = new QFormLayout;
-    geometryTableForm->setContentsMargins(0, 0, 0, 0);
-    geometryTableLayout->addLayout(geometryTableForm);
+    auto *tableHint = infoLabel();
+    tableHint->setText(tr("参数表须包含逐晶体的行、列位移斜率。"));
+    m_geometryModeStack->addWidget(tableHint);
     m_qGeometry = new QLineEdit;
     m_qGeometry->setObjectName("BondQGeometry");
     connect(m_qGeometry, &QLineEdit::textChanged, this, &BondWorkspace::invalidateGeometry);
-    chooser(geometryTableForm, new QLabel(tr("晶体几何 TSV")), m_qGeometry,
+    chooser(sourceForm, new QLabel(tr("晶体几何 TSV")), m_qGeometry,
             tr("选择晶体几何 TSV"), "TSV (*.tsv *.txt)");
-    m_geometryModeStack->addWidget(geometryTable);
 
     // 深度原点只对相对深度的两种来源有意义。
     m_depthOrigin = new QWidget;
@@ -935,31 +1024,26 @@ QWidget *BondWorkspace::createCalibrationPage() {
     m_xOrigin = field(m_geometryForm, "BondXOrigin", tr("显示偏移 / mm"));
     m_xOrigin->setToolTip(tr("只平移显示坐标，不改变分箱边界。"));
     sourceLayout->addWidget(m_depthOrigin);
-    sidebar->addWidget(sourceCard);
+    right->addWidget(sourceCard);
 
     // 卡片 C：能量零点。
-    auto *energyCard = new QGroupBox(tr("能量零点"));
+    auto *energyCard = new QGroupBox(tr("能量零点（必填）"));
     auto *energyLayout = new QVBoxLayout(energyCard);
     WorkflowUi::compact(energyLayout);
-    m_energySource = infoLabel();
-    m_energySource->setObjectName("BondEnergySource");
-    m_energySource->setText(tr("能量零点：未标定"));
-    energyLayout->addWidget(m_energySource);
+    auto *priority = infoLabel();
+    priority->setText(tr("优先使用通过拟合的弹性峰。没有合格峰时，依次使用晶体几何 TSV 中的 analyzer_kev 和备用值。"));
+    energyLayout->addWidget(priority);
     auto *energyForm = new QFormLayout;
     energyForm->setContentsMargins(0, 0, 0, 0);
     energyLayout->addLayout(energyForm);
     m_elasticScan = new QLineEdit;
     m_elasticScan->setObjectName("BondElasticScan");
-    m_elasticScan->setPlaceholderText(tr("可选"));
+    m_elasticScan->setPlaceholderText(tr("选择弹性峰扫描"));
     connect(m_elasticScan, &QLineEdit::textChanged, this, &BondWorkspace::invalidateGeometry);
     chooser(energyForm, new QLabel(tr("弹性峰扫描")), m_elasticScan, tr("选择弹性峰扫描"), {});
-    auto *fallback = new QWidget;
-    auto *fallbackForm = new QFormLayout(fallback);
-    fallbackForm->setContentsMargins(0, 0, 0, 0);
-    m_defaultAnalyzer = field(fallbackForm, "BondDefaultAnalyzer", tr("备用分析器能量 / keV"));
+    m_defaultAnalyzer = field(energyForm, "BondDefaultAnalyzer", tr("备用分析器能量 / keV"));
     m_defaultAnalyzer->setPlaceholderText(tr("可选"));
-    energyLayout->addWidget(WorkflowUi::disclosure(tr("高级：备用分析器能量"), fallback));
-    sidebar->addWidget(energyCard);
+    left->addWidget(energyCard);
 
     // 卡片 D：参考扫描的用途，用一个三态取代两个互斥复选框。
     m_referenceCard = new QGroupBox(tr("参考扫描校验"));
@@ -975,12 +1059,9 @@ QWidget *BondWorkspace::createCalibrationPage() {
     m_referenceUse->addItem(tr("只比对"), "compare");
     m_referenceUse->addItem(tr("比对并标定 M"), "calibrate");
     referenceUseForm->addRow(tr("用途"), m_referenceUse);
-    m_referenceStatus = infoLabel();
-    m_referenceStatus->setObjectName("BondReferenceStatus");
-    referenceCardLayout->addWidget(m_referenceStatus);
-    sidebar->addWidget(m_referenceCard);
+    right->addWidget(m_referenceCard);
 
-    auto *scattering = new QWidget;
+    auto *scattering = new QGroupBox(tr("散射几何"));
     auto *scatteringLayout = new QVBoxLayout(scattering);
     WorkflowUi::compact(scatteringLayout);
     auto *scatteringForm = new QFormLayout;
@@ -1012,48 +1093,11 @@ QWidget *BondWorkspace::createCalibrationPage() {
         connect(override, &QLineEdit::textChanged, this, &BondWorkspace::invalidateGeometry);
     }
     scatteringLayout->addWidget(m_moduleTable);
-    sidebar->addWidget(WorkflowUi::disclosure(tr("散射几何"), scattering));
+    right->addWidget(scattering);
 
-    m_geometrySummary = infoLabel();
-    m_geometrySummary->setObjectName("BondGeometrySummary");
-    m_geometrySummary->setText(tr("尚未标定。"));
-    sidebar->addStretch();
-    sidebar->addWidget(m_geometrySummary);
-
-    auto *preview = new QWidget;
-    auto *previewLayout = new QVBoxLayout(preview);
-    WorkflowUi::compact(previewLayout);
-    m_spatialTable = new QTableWidget(0, 8);
-    m_spatialTable->setObjectName("BondSpatialCrystals");
-    m_spatialTable->setHorizontalHeaderLabels({tr("晶体编号"), tr("2θ / °"), tr("分析器 / keV"),
-                                               tr("q / Å⁻¹"), tr("位移 / px/mm"), tr("分辨率 / mm"),
-                                               tr("采用"), tr("校验")});
-    m_spatialTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    m_spatialTable->setColumnHidden(comparisonColumn, true);
-    m_spatialTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    previewLayout->addWidget(m_spatialTable, 1);
-    m_spatialStatus = infoLabel();
-    m_spatialStatus->hide();
-    previewLayout->addWidget(m_spatialStatus);
-    auto *splitter = WorkflowUi::analysisSplit("BondGeometrySplitter", settings, preview);
-    splitter->setSizes({320, 860});
-    layout->addWidget(splitter, 1);
-
-    m_calibrate = WorkflowUi::button("play", tr("几何标定"), UiTheme::Tone::Ready);
-    m_calibrate->setObjectName("CalibrateBondGeometry");
-    m_nextAfterSpatial = WorkflowUi::button("chevron-right", tr("下一步"));
-    m_nextAfterSpatial->setObjectName("ContinueBondGeometry");
-    connect(m_calibrate, &QPushButton::clicked, this, &BondWorkspace::calibrate);
-    connect(m_nextAfterSpatial, &QPushButton::clicked, this, [this] { selectStage(Bin); });
     connect(m_geometrySource, &QComboBox::currentIndexChanged, this, [this] {
         refreshGeometryControls();
-        const bool reference = m_geometrySource->currentData().toString() == "reference";
-        if (m_checkedInputs && reference != (m_checkedInputs->config["direct"].toObject()["geometry_source"] == "reference")) {
-            const auto stage = Stage(m_tabs->currentIndex());
-            invalidateInputs();
-            selectStage(stage);
-        } else
-            invalidateGeometry();
+        invalidateGeometry();
     });
     connect(m_geometryAnchor, &QComboBox::currentIndexChanged, this, [this] {
         refreshGeometryControls();
@@ -1063,7 +1107,107 @@ QWidget *BondWorkspace::createCalibrationPage() {
         refreshGeometryControls();
         invalidateGeometry();
     });
-    refreshGeometryControls();
+}
+
+QWidget *BondWorkspace::createCalibrationPage() {
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    WorkflowUi::compact(layout);
+    auto *settings = new QWidget;
+    auto *sidebar = new QVBoxLayout(settings);
+    WorkflowUi::compact(sidebar);
+    m_quality = infoLabel();
+    m_quality->hide();
+    sidebar->addWidget(m_quality);
+    auto *geometry = new QGroupBox(tr("几何标定"));
+    auto *details = new QVBoxLayout(geometry);
+    WorkflowUi::compact(details);
+
+    m_geometrySummary = infoLabel();
+    m_geometrySummary->setObjectName("BondGeometrySummary");
+    m_geometrySummary->setText(tr("尚未标定。"));
+    details->addWidget(m_geometrySummary);
+    m_referenceStatus = infoLabel();
+    m_referenceStatus->setObjectName("BondReferenceStatus");
+    details->addWidget(m_referenceStatus);
+    sidebar->addWidget(geometry);
+    m_energySource = infoLabel();
+    m_energySource->setObjectName("BondEnergySource");
+    sidebar->addWidget(m_energySource);
+    auto *monitor = new QGroupBox(tr("I0 标定"));
+    auto *monitorLayout = new QVBoxLayout(monitor);
+    WorkflowUi::compact(monitorLayout);
+    m_monitorNormalized = new QCheckBox(tr("样品分箱使用 I0 归一"));
+    m_monitorNormalized->setObjectName("BondMonitorNormalized");
+    monitorLayout->addWidget(m_monitorNormalized);
+    m_monitorSummary = infoLabel();
+    m_monitorSummary->setObjectName("BondMonitorSummary");
+    monitorLayout->addWidget(m_monitorSummary);
+    sidebar->addWidget(monitor);
+    sidebar->addStretch();
+
+    auto *preview = new QWidget;
+    auto *previewLayout = new QVBoxLayout(preview);
+    WorkflowUi::compact(previewLayout);
+    auto *split = new QSplitter(Qt::Vertical);
+    split->setChildrenCollapsible(false);
+    m_spatialTable = new QTableWidget(0, 13);
+    m_spatialTable->setObjectName("BondSpatialCrystals");
+    m_spatialTable->setHorizontalHeaderLabels({tr("晶体编号"), tr("2θ / °"), tr("零点 / keV"),
+                                               tr("q / Å⁻¹"), tr("位移 / px/mm"), tr("分辨率 / mm"),
+                                               tr("采用"), tr("校验"), tr("零点来源"), tr("峰位 / keV"),
+                                               tr("拟合"), tr("FWHM / eV"), QStringLiteral("R²")});
+    m_spatialTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_spatialTable->horizontalHeader()->moveSection(crystalChoiceColumn, 1);
+    m_spatialTable->horizontalHeader()->moveSection(8, 4);
+    m_spatialTable->horizontalHeader()->moveSection(10, 5);
+    m_spatialTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_spatialTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_spatialTable->setAlternatingRowColors(true);
+    m_spatialTable->setColumnHidden(comparisonColumn, true);
+    m_spatialTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    split->addWidget(m_spatialTable);
+    m_calibrationPlots = new QTabWidget;
+    m_calibrationPlots->setObjectName("BondCalibrationPlots");
+    const auto plot = [](const char *name) {
+        auto *widget = new SpectrumPlot(nullptr, SpectrumPlot::Style::Spectroscopy);
+        widget->setObjectName(name);
+        widget->setFineGrid(true);
+        return widget;
+    };
+    auto *fit = new QWidget;
+    auto *fitLayout = new QVBoxLayout(fit);
+    WorkflowUi::compact(fitLayout);
+    m_fitInfo = infoLabel();
+    m_fitInfo->setObjectName("BondElasticFitInfo");
+    fitLayout->addWidget(m_fitInfo);
+    m_elasticPeak = plot("BondElasticPeakPlot");
+    fitLayout->addWidget(m_elasticPeak, 1);
+    m_calibrationPlots->addTab(fit, tr("弹性峰拟合"));
+    auto *i0 = new QSplitter(Qt::Horizontal);
+    m_sampleI0 = plot("BondSampleI0Plot");
+    m_elasticI0 = plot("BondElasticI0Plot");
+    i0->addWidget(m_sampleI0);
+    i0->addWidget(m_elasticI0);
+    m_calibrationPlots->addTab(i0, tr("I0 监测"));
+    m_diagnostics = new QPlainTextEdit;
+    m_diagnostics->setObjectName("BondDiagnostics");
+    m_diagnostics->setReadOnly(true);
+    m_calibrationPlots->addTab(m_diagnostics, tr("输入校验"));
+    split->addWidget(m_calibrationPlots);
+    split->setSizes({310, 370});
+    previewLayout->addWidget(split, 1);
+    connect(m_spatialTable, &QTableWidget::currentCellChanged, this, &BondWorkspace::showElasticFit);
+    m_spatialStatus = infoLabel();
+    m_spatialStatus->hide();
+    previewLayout->addWidget(m_spatialStatus);
+    auto *splitter = WorkflowUi::analysisSplit("BondGeometrySplitter", settings, preview);
+    splitter->setSizes({320, 860});
+    layout->addWidget(splitter, 1);
+
+    m_nextAfterSpatial = WorkflowUi::button("chevron-right", tr("下一步"));
+    m_nextAfterSpatial->setObjectName("ContinueBondGeometry");
+    connect(m_nextAfterSpatial, &QPushButton::clicked, this, [this] { selectStage(Bin); });
     return page;
 }
 
@@ -1071,7 +1215,14 @@ void BondWorkspace::refreshGeometryControls() {
     const auto source = m_geometrySource->currentData().toString();
     const bool reference = source == "reference";
     m_geometryModeStack->setCurrentIndex(reference ? 1 : source == "analytic" ? 0 : 2);
-    m_referenceFileLabel->setText(reference ? tr("几何参考扫描（必填）") : tr("几何参考扫描（可选）"));
+    const bool analytic = source == "analytic";
+    if (!analytic && m_referenceUse->currentData() == "calibrate") {
+        const QSignalBlocker block(m_referenceUse);
+        m_referenceUse->setCurrentIndex(m_referenceUse->findData("compare"));
+    }
+    const bool needsFile = reference || m_referenceUse->currentData() == "calibrate";
+    m_referenceFileLabel->setText(needsFile ? tr("几何参考扫描（必填）") : tr("几何参考扫描（可选）"));
+    m_qGeometry->setPlaceholderText(source == "table" ? tr("必填") : tr("可选"));
     m_depthOrigin->setVisible(!reference);
     const bool explicitAnchor = !reference && m_geometryAnchor->currentData().toString() == "explicit";
     m_geometryForm->setRowVisible(m_anchorRow, explicitAnchor);
@@ -1079,12 +1230,7 @@ void BondWorkspace::refreshGeometryControls() {
     m_referenceCard->setTitle(reference ? tr("解析几何比对") : tr("参考扫描校验"));
     if (auto *items = qobject_cast<QStandardItemModel *>(m_referenceUse->model()))
         if (auto *item = items->item(2))
-            item->setEnabled(!reference);
-    if (m_spatial)
-        return;
-    const bool needsFile = m_referenceUse->currentData().toString() == "calibrate" &&
-                           m_referenceFile->text().trimmed().isEmpty();
-    m_referenceStatus->setText(needsFile ? tr("标定 M 需要选择几何参考扫描。") : QString{});
+            item->setEnabled(analytic);
 }
 
 QWidget *BondWorkspace::createBinPage() {
@@ -1102,9 +1248,11 @@ QWidget *BondWorkspace::createBinPage() {
     m_xStep->setPlaceholderText(tr("自动"));
     form->addRow(tr("X 分箱间距 / mm"), m_xStep);
     connect(m_xStep, &QLineEdit::editingFinished, this, &BondWorkspace::updateBinEstimate);
-    m_monitorNormalized = new QCheckBox(tr("I0 归一"));
-    m_monitorNormalized->setObjectName("BondMonitorNormalized");
-    form->addRow(m_monitorNormalized);
+    auto *normalize = new QCheckBox(tr("I0 归一"));
+    normalize->setObjectName("BondBinMonitorNormalized");
+    connect(m_monitorNormalized, &QCheckBox::toggled, normalize, &QCheckBox::setChecked);
+    connect(normalize, &QCheckBox::toggled, m_monitorNormalized, &QCheckBox::setChecked);
+    form->addRow(normalize);
     sidebar->addLayout(form);
     auto *advanced = new QWidget;
     auto *advancedForm = controlForm(advanced);
@@ -1152,14 +1300,13 @@ void BondWorkspace::selectStage(Stage stage) {
 
 void BondWorkspace::refreshWorkflow() {
     const int step = m_tabs->currentIndex();
-    const bool inputsReady = bool(m_checkedInputs);
+    const bool zeroSupplied = !m_elasticScan->text().trimmed().isEmpty() || !m_qGeometry->text().trimmed().isEmpty() ||
+                              m_defaultAnalyzer->text().toDouble() > 0.;
     const bool geometryReady = bool(m_spatial) && !selectedGeometry().isEmpty();
     m_previous->setVisible(step > Inputs);
     m_previous->setEnabled(!m_busy && step > Inputs);
-    m_checkInputs->setVisible(step == Inputs || (step == Calibrate && !inputsReady));
-    m_checkInputs->setEnabled(!m_busy);
-    m_calibrate->setVisible(step == Calibrate && inputsReady);
-    m_calibrate->setEnabled(!m_busy && inputsReady);
+    m_checkInputs->setVisible(step == Inputs);
+    m_checkInputs->setEnabled(!m_busy && zeroSupplied);
     m_nextAfterSpatial->setVisible(step == Calibrate && geometryReady);
     m_nextAfterSpatial->setEnabled(!m_busy && geometryReady);
     m_toFigures->setVisible(step == Volume);
@@ -1169,18 +1316,22 @@ void BondWorkspace::refreshWorkflow() {
     m_applyProcessing->setEnabled(!m_busy && hasVolume() &&
                                  (!m_spectralMean || !m_spectralMean->energyEv().isEmpty()));
     m_crystalControls->setEnabled(!m_busy);
-    m_buildSurface->setEnabled(hasVolume() && (m_mode->currentIndex() != Concentration ||
-                                               (!m_field.isEmpty() && m_volume.diagnostics.value("concentration")
-                                                       .toObject().value("valid_voxels").toInteger() > 0)));
-    m_fitReference->setEnabled(hasVolume() && (!m_direct || m_referenceAnalyzer->value() > 0.));
+    const bool mapReady = m_mode->currentIndex() != Concentration ||
+                          m_volume.diagnostics.value("concentration").toObject().value("valid_voxels").toInteger() > 0;
+    m_buildSurface->setEnabled(hasVolume() && !m_field.isEmpty() && mapReady);
+    m_fitReference->setEnabled(hasVolume() && !m_spectralMean && (!m_direct || m_referenceAnalyzer->value() > 0.));
 
     QString hint;
-    if (step >= Volume && !hasVolume())
+    if (step == Inputs && !zeroSupplied)
+        hint = tr("请设置能量零点。选择弹性峰扫描、提供含能量的晶体几何 TSV，或填写备用分析器能量。");
+    else if (step == Inputs && m_referenceUse->currentData() == "calibrate" && m_referenceFile->text().trimmed().isEmpty())
+        hint = tr("标定 M 需要选择几何参考扫描。");
+    else if ((step == Calibrate || step == Bin) && !m_spatial)
+        hint = tr("请先在第 1 步校验数据并完成标定。");
+    else if ((step == Calibrate || step == Bin) && !geometryReady)
+        hint = tr("请至少采用一个具有有效能量零点的晶体。");
+    else if (step >= Volume && !hasVolume())
         hint = tr("请先完成逐晶体分箱，或打开已有结果。");
-    else if (step == Bin && !inputsReady)
-        hint = tr("请先校验数据。");
-    else if (step == Bin && !geometryReady)
-        hint = tr("请先完成几何标定并采用至少一个晶体。");
     m_stepHint->setText(hint);
     m_stepHint->setVisible(!hint.isEmpty());
 }
@@ -1189,6 +1340,13 @@ void BondWorkspace::syncViewControls() {
     const int step = m_tabs->currentIndex();
     const bool voxel = m_plots->currentIndex() == 0;
     const int mode = m_mode->currentIndex();
+    const auto referenceIndex = m_figures->indexOf(m_referencePage);
+    m_figures->setTabEnabled(referenceIndex, !m_spectralMean);
+    m_figures->setTabToolTip(referenceIndex, m_spectralMean ? tr("请先选择单晶体。") : QString{});
+    if (auto *items = qobject_cast<QStandardItemModel *>(m_mode->model())) {
+        items->item(Concentration)->setEnabled(!m_spectralMean);
+        items->item(CarbonContrast)->setEnabled(bool(m_direct));
+    }
     const bool referenceMaps = m_figures->currentWidget() == m_referencePage;
     m_mapControls->setVisible(!referenceMaps);
     const bool showViewTools = hasVolume() && (step == Volume || (step == Results && !referenceMaps));
@@ -1196,23 +1354,27 @@ void BondWorkspace::syncViewControls() {
     auto viewLayout = step == Volume ? m_voxelControlsLayout : step == Results ? m_resultControlsLayout : nullptr;
     if (viewLayout && viewLayout->indexOf(m_viewBar) < 0)
         viewLayout->insertWidget(0, m_viewBar);
-    m_singleEnergy->setVisible((step == Volume && voxel) || (step == Results && mode == SingleEnergy));
+    m_channelControls->setVisible(step == Volume && voxel);
+    m_singleEnergy->setVisible(mode == SingleEnergy);
     m_viewBar->setVisible(showViewTools);
-    m_crystalControls->setVisible(bool(m_direct));
-    for (auto *arrow : m_crystalControls->findChildren<QToolButton *>(QString{}, Qt::FindDirectChildrenOnly))
-        arrow->setVisible(step == Volume);
-    m_energyControls->setVisible(!m_spectralMean);
-    if (m_direct)
-        if (auto *list = qobject_cast<QListView *>(m_crystalChoice->view()))
-            for (qsizetype i = m_direct->crystals.size(); i < m_crystalChoice->count(); ++i)
-                list->setRowHidden(int(i), step != Volume);
+    const bool carbon = mode == CarbonContrast;
+    const bool energyMode = mode != Concentration && !carbon;
+    m_viewFields->setRowVisible(m_crystalControls, bool(m_direct));
+    m_viewFields->setRowVisible(m_dataSource, step == Volume || energyMode);
+    m_energyControls->setVisible(!m_spectralMean && (step == Volume || energyMode));
+    m_energyRange->setVisible(hasVolume() && energyMode);
+    m_carbonControls->setVisible(carbon);
+    m_carbonLevels->setVisible(carbon);
+    m_standardLevels->setVisible(!carbon);
     m_dualEnergy->setVisible(mode == EnergyDifference);
     m_integralBounds->setVisible(mode == IntervalIntegral);
     m_concentrationControls->setVisible(mode == Concentration);
     m_xControl->setVisible(voxel);
     m_voxelInfo->setVisible(voxel && hasVolume());
+    m_volumeQuality->setVisible(hasVolume() && (voxel || !m_spectralMean));
     m_spectralStyleControl->setVisible(!voxel);
     m_waterfallRange->setVisible(!voxel && hasVolume() && m_spectralStyle->currentIndex() == 1);
+    m_diamondFill->setVisible(bool(m_direct));
     m_volumeSaveTools->setVisible(step == Volume && m_volumePendingSave);
     m_volumeFileStatus->setVisible((step == Volume || step == Results) && !m_volumeFileStatus->text().isEmpty());
     if (hasVolume() && m_channel->value() < m_volume.axes[0].size()) {
@@ -1230,6 +1392,10 @@ void BondWorkspace::invalidateInputs() {
     if (step >= Calibrate && step <= Bin)
         selectStage(Inputs);
     m_checkedInputs.reset();
+    for (int row = 0; row < m_moduleTable->rowCount(); ++row) {
+        m_moduleTable->item(row, 1)->setText(QStringLiteral("—"));
+        m_moduleTable->item(row, 1)->setToolTip({});
+    }
     invalidateGeometry();
     m_quality->hide();
     m_diagnostics->clear();
@@ -1330,9 +1496,8 @@ bool BondWorkspace::importConfiguration(const QString &path) {
     }
 }
 
-bool BondWorkspace::saveConfiguration(const QString &path) {
-    try {
-        auto config = configuration();
+QJsonObject BondWorkspace::savedConfiguration(bool validate) const {
+        auto config = configuration(validate);
         if (m_spatial) {
             const auto selected = selectedGeometry();
             auto roi = config["roi"].toObject();
@@ -1349,7 +1514,14 @@ bool BondWorkspace::saveConfiguration(const QString &path) {
             config["roi"] = roi;
         }
         config["last_saved_results"] = m_lastSavedResults;
-        ConfigDoc::save(path, ConfigDoc::Type::IxsConfig, config);
+        return config;
+}
+
+QJsonObject BondWorkspace::sampleState() const { return savedConfiguration(false); }
+
+bool BondWorkspace::saveConfiguration(const QString &path) {
+    try {
+        ConfigDoc::save(path, ConfigDoc::Type::IxsConfig, savedConfiguration(true));
         status(tr("配置已保存到 %1").arg(path));
         return true;
     } catch (const std::exception &error) {
@@ -1369,6 +1541,7 @@ void BondWorkspace::applyConfiguration(const QJsonObject &config) {
     if (isBusy())
         return;
     m_base = config;
+    m_lastSavedResults = config.value("last_saved_results").toObject();
     for (auto it = m_inputs.cbegin(); it != m_inputs.cend(); ++it) {
         const auto keys = it.key().split('.');
         const QSignalBlocker block(it.value());
@@ -1401,8 +1574,7 @@ void BondWorkspace::applyConfiguration(const QJsonObject &config) {
     select(m_geometrySource, direct["geometry_source"]);
     select(m_geometryAnchor, analytic["anchor"]);
     {
-        const QSignalBlocker table(m_qGeometry), elastic(m_elasticScan), monitor(m_monitorNormalized),
-                             use(m_referenceUse);
+        const QSignalBlocker table(m_qGeometry), elastic(m_elasticScan), use(m_referenceUse);
         m_qGeometry->setText(direct["geometry_table"].toString(direct["q_geometry"].toString()));
         m_elasticScan->setText(direct["elastic_scan_nxs"].toString());
         m_monitorNormalized->setChecked(direct["monitor_normalized"].toBool(true));
@@ -1417,7 +1589,7 @@ void BondWorkspace::applyConfiguration(const QJsonObject &config) {
     invalidateInputs();
 }
 
-QJsonObject BondWorkspace::configuration() const {
+QJsonObject BondWorkspace::configuration(bool validate) const {
     auto c = m_base;
     if (hasVolume() && m_mode->currentIndex() == Concentration)
         c["concentration"] = QJsonObject{{"off_channel", m_offChannel->value()}, {"on_channel", m_onChannel->value()},
@@ -1475,6 +1647,8 @@ QJsonObject BondWorkspace::configuration() const {
     auto runtime = c["runtime"].toObject();
     runtime.remove("output_dir");
     c["runtime"] = runtime;
+    if (!validate)
+        return binConfiguration(c);
     ImagingInputUi::withSharedCalibrationCache(c);
     return BondDirect::configuration(binConfiguration(c), QDir::currentPath());
 }
@@ -1498,33 +1672,22 @@ QJsonObject BondWorkspace::binConfiguration(QJsonObject config) const {
 }
 
 void BondWorkspace::validateInputs() {
-    if (isBusy())
+    if (isBusy() || !m_checkInputs->isEnabled())
         return;
     invalidateInputs();
     try {
         const auto config = configuration();
-        launch(tr("正在校验扫描、剂量与 ROI…"), [this, config] {
+        launch(tr("正在校验扫描、标定晶体几何与能量零点…"), [this, config] {
             Work out;
             out.inputs = BondImaging::prepareInputs(config, m_stop);
-            out.message = tr("输入已校验。");
-            return out;
-        }, true);
-    } catch (const std::exception &error) {
-        status(QString::fromUtf8(error.what()), true);
-    }
-}
-
-void BondWorkspace::calibrate() {
-    if (isBusy() || !m_checkedInputs)
-        return;
-    try {
-        const auto config = configuration();
-        invalidateGeometry();
-        launch(tr("正在标定晶体几何…"), [this, config, inputs = m_checkedInputs] {
-            Work out;
-            out.spatial = BondImaging::prepareGeometry(*inputs, config, m_stop,
-                [this](const QString &text, int percent) { reportProgress(text, percent); });
-            out.message = tr("晶体几何标定完成。");
+            try {
+                out.spatial = BondImaging::prepareGeometry(*out.inputs, config, m_stop,
+                    [this](const QString &text, int percent) { reportProgress(text, percent); });
+                out.message = tr("标定完成。请核对能量零点、I0 和采用的晶体。");
+            } catch (const std::runtime_error &error) {
+                // Keep the validated module readbacks available for correcting geometry inputs.
+                out.error = QString::fromUtf8(error.what());
+            }
             return out;
         }, true);
     } catch (const std::exception &error) {
@@ -1537,7 +1700,7 @@ QString BondWorkspace::outputPath() const {
     const auto source = QFileInfo(input.value("sample_nxs").toString()).completeBaseName();
     const auto automatic = SavePaths::uniqueFile(Workflow::Ixs, Kind::Result, source, "voxels", "h5");
     if (!automatic.isEmpty())
-        return QDir(SavePaths::root()).filePath(automatic);
+        return QDir(SavePaths::outputRoot()).filePath(automatic);
     auto path = m_output->text().trimmed();
     if (path.isEmpty())
         return {};
@@ -1549,7 +1712,7 @@ QString BondWorkspace::outputPath() const {
 }
 
 void BondWorkspace::binCrystals() {
-    if (isBusy() || !m_spatial)
+    if (isBusy() || !m_spatial || selectedGeometry().isEmpty())
         return;
     try {
         auto geometry = std::make_shared<DirectSpatial>(*m_spatial);
@@ -1570,6 +1733,7 @@ void BondWorkspace::binCrystals() {
                 return;
         }
         m_direct.reset();
+        m_allCarbon.reset();
         m_spectralMean.reset();
         m_volume = {};
         m_processed.clear();
@@ -1627,13 +1791,15 @@ void BondWorkspace::reportProgress(const QString &text, int percent) {
         Qt::QueuedConnection);
 }
 
-void BondWorkspace::openVolume(const QString &path) {
+void BondWorkspace::openVolume(const QString &path, bool carbonModel, const QString &waterfall) {
     if (isBusy())
         return;
-    launch(tr("正在打开四维体素结果…"), [this, path] {
+    launch(tr("正在打开四维体素结果…"), [this, path, carbonModel, waterfall] {
         Work out;
         if (auto direct = BondImaging::tryLoadV2(path, m_stop)) {
             out.direct = std::make_shared<DirectVolume>(std::move(*direct));
+            out.carbonModel = carbonModel;
+            out.waterfall = waterfall;
             out.message = tr("已载入四维结果。");
         } else {
             out.volume = BondImaging::loadLegacyV1(path);
@@ -1652,7 +1818,8 @@ void BondWorkspace::showValidation(const ImagingValidation &validation) {
                            .arg(validation.sample.monitor.size())
                            .arg(incident.size()));
     m_quality->show();
-    const auto angles = AnalyzerGeometry::readAngles(validation.sample.file);
+    const auto angles = QFileInfo(validation.sample.file).isFile() ? AnalyzerGeometry::readAngles(validation.sample.file)
+                                                                  : QMap<QString, double>{};
     for (int row = 0; row < m_moduleTable->rowCount(); ++row) {
         auto *readback = m_moduleTable->item(row, 1);
         const auto key = m_moduleTable->item(row, 0)->text();
@@ -1675,6 +1842,11 @@ void BondWorkspace::showGeometry() {
     if (!m_spatial) {
         m_geometrySummary->setText(tr("尚未标定。"));
         m_energySource->setText(tr("能量零点：未标定"));
+        m_referenceStatus->clear();
+        m_fitInfo->clear();
+        m_monitorSummary->clear();
+        for (auto *plot : {m_elasticPeak, m_sampleI0, m_elasticI0})
+            plot->setCurves({}, {});
         return;
     }
     const auto &crystals = m_spatial->crystals;
@@ -1685,6 +1857,7 @@ void BondWorkspace::showGeometry() {
     const auto rows = comparison["crystals"].toObject();
     const auto rejected = diagnostics["geometry_rejected"].toObject();
     const auto elasticPeaks = diagnostics["elastic_calibration"].toObject()["crystals"].toObject();
+    const auto origins = diagnostics["energy_zero_source"].toObject();
     const auto display = [](double value) { return std::isfinite(value) ? compact(value) : QStringLiteral("—"); };
     const auto median = [](QVector<double> values) {
         if (values.isEmpty())
@@ -1703,18 +1876,31 @@ void BondWorkspace::showGeometry() {
         speeds.append(speed);
         if (std::isfinite(g.fwhmMm))
             resolutions.append(g.fwhmMm);
+        const auto origin = origins[g.key].toString();
+        const auto sourceName = origin == "elastic" ? tr("弹性峰") : origin == "table" ? tr("参数表")
+                                : origin == "fallback" ? tr("备用值") : tr("缺失");
+        const auto fit = m_spatial->elasticFits.value(g.key);
+        const bool attempted = m_spatial->elasticFits.contains(g.key);
+        const auto fitStatus = !attempted ? tr("未拟合") : fit.accepted ? tr("通过") : tr("未通过");
         const QStringList columns{g.key, display(g.angleDeg), display(g.analyzerKev), display(g.qInvAngstrom),
-                                  display(speed), display(g.fwhmMm), {}, {}};
+                                  display(speed), display(g.fwhmMm), {}, {}, sourceName, display(fit.centerKev),
+                                  fitStatus, display(fit.fwhmEv), display(fit.rSquared)};
         for (int col = 0; col < columns.size(); ++col)
             if (col != crystalChoiceColumn && col != comparisonColumn)
                 m_spatialTable->setItem(row, col, new QTableWidgetItem(columns[col]));
         m_spatialTable->item(row, 4)->setToolTip(tr("尺度 %1 mm/px").arg(display(g.mmPerPixel)));
-        const auto peak = elasticPeaks[g.key].toObject();
-        if (!peak.isEmpty() && !peak["accepted"].toBool())
-            m_spatialTable->item(row, 2)->setToolTip(peak["reason"].toString());
+        if (attempted && !fit.accepted) {
+            auto *state = m_spatialTable->item(row, 10);
+            state->setToolTip(fit.reason);
+            state->setBackground(QColor("#ffe9ad"));
+            state->setForeground(QColor("#472d00"));
+        }
         auto *choice = new QTableWidgetItem;
-        choice->setCheckState(Qt::Checked);
-        if (std::isfinite(g.trajectoryRms))
+        choice->setCheckState(hasEnergyZero(g) ? Qt::Checked : Qt::Unchecked);
+        if (!hasEnergyZero(g)) {
+            choice->setFlags(choice->flags() & ~(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled));
+            choice->setToolTip(tr("缺少有效能量零点，不能参与分箱。"));
+        } else if (std::isfinite(g.trajectoryRms))
             choice->setToolTip(tr("轨迹 RMS %1 像素").arg(compact(g.trajectoryRms)));
         m_spatialTable->setItem(row, crystalChoiceColumn, choice);
         if (!rows.isEmpty()) {
@@ -1780,13 +1966,13 @@ void BondWorkspace::showGeometry() {
     int elastic = 0;
     for (auto i = elasticPeaks.constBegin(); i != elasticPeaks.constEnd(); ++i)
         elastic += i.value().toObject()["accepted"].toBool() ? 1 : 0;
-    int analyzers = 0;
-    for (const auto &crystal : crystals)
-        analyzers += std::isfinite(crystal.analyzerKev) ? 1 : 0;
-    m_energySource->setText(elasticPeaks.isEmpty()
-        ? tr("能量零点：分析器能量 %1/%2（未提供弹性峰扫描）").arg(analyzers).arg(crystals.size())
-        : tr("能量零点：弹性峰 %1/%2 · 分析器能量 %3/%2")
-              .arg(elastic).arg(crystals.size()).arg(analyzers));
+    const auto analyzers = std::count_if(crystals.cbegin(), crystals.cend(), hasEnergyZero);
+    QString zeros = tr("有效能量零点 %1 / %2").arg(analyzers).arg(crystals.size());
+    if (!elasticPeaks.isEmpty())
+        zeros += tr("\n弹性峰拟合通过 %1 / %2").arg(elastic).arg(elasticPeaks.size());
+    if (analyzers < crystals.size())
+        zeros += tr("\n已排除 %1 个缺少零点的晶体。").arg(crystals.size() - analyzers);
+    m_energySource->setText(zeros);
 
     QString check = tr("校验：未进行");
     if (!rows.isEmpty()) {
@@ -1812,7 +1998,75 @@ void BondWorkspace::showGeometry() {
                          signs ? tr("符号一致") : tr("符号不一致"));
     }
     m_referenceStatus->setText(check);
+    showMonitorCalibration();
+    m_calibrationPlots->setTabVisible(0, !elasticPeaks.isEmpty());
+    m_calibrationPlots->setCurrentIndex(elasticPeaks.isEmpty() ? 1 : 0);
+    m_spatialTable->setCurrentCell(0, 0);
+    showElasticFit(0);
     updateBinEstimate();
+}
+
+void BondWorkspace::showElasticFit(int row) {
+    m_elasticPeak->setCurves({}, {});
+    m_fitInfo->clear();
+    if (!m_spatial || row < 0)
+        return;
+    if (row >= m_spatial->crystals.size()) {
+        m_fitInfo->setText(m_spatialTable->item(row, 0)->toolTip());
+        return;
+    }
+    const auto &crystal = m_spatial->crystals[row];
+    const auto &scan = m_spatial->elasticScan;
+    if (row >= scan.raw.size())
+        return;
+    const auto fit = m_spatial->elasticFits.value(crystal.key);
+    const auto &signal = scan.raw[row];
+    const auto used = hasEnergyZero(crystal)
+        ? tr("采用零点 %1 keV（%2）").arg(compact(crystal.analyzerKev), m_spatialTable->item(row, 8)->text())
+        : tr("缺少有效能量零点，不能参与分箱。");
+    m_fitInfo->setText(used + QStringLiteral(" · ") +
+                       (fit.accepted ? tr("拟合通过") : tr("拟合未通过 · %1").arg(fit.reason)));
+    QVector<SpectrumCurve> curves{{tr("实测"), scan.energyKev, signal, QColor("#1768aa"), false,
+                                   SpectrumCurve::Draw::Circles}};
+    if (!fit.fitted.isEmpty())
+        curves.append({tr("拟合"), scan.energyKev, fit.fitted, QColor("#cb4d20"), false, SpectrumCurve::Draw::Line});
+    if (std::isfinite(fit.centerKev) && fit.centerKev >= std::min(scan.energyKev.first(), scan.energyKev.last()) &&
+        fit.centerKev <= std::max(scan.energyKev.first(), scan.energyKev.last())) {
+        const auto bounds = std::minmax_element(signal.cbegin(), signal.cend());
+        curves.append({tr("拟合峰位"), {fit.centerKev, fit.centerKev}, {*bounds.first, *bounds.second},
+                       QColor("#40546a"), true, SpectrumCurve::Draw::Line});
+    }
+    m_elasticPeak->setCurves(curves, tr("%1 · 弹性峰").arg(crystal.label), tr("入射能量 (keV)"),
+                              scan.i0Path.isEmpty() ? tr("计数") : tr("计数 / I0"));
+}
+
+void BondWorkspace::showMonitorCalibration() {
+    const auto &sample = m_spatial->inputs.validation.sample;
+    const auto &scan = m_spatial->elasticScan;
+    const auto reference = m_spatial->diagnostics["I0_ref"].toDouble();
+    const auto range = [](const QVector<double> &readings) {
+        const auto bounds = std::minmax_element(readings.cbegin(), readings.cend());
+        return compact(*bounds.first) + QStringLiteral(" – ") + compact(*bounds.second);
+    };
+    QVector<double> frames(sample.monitor.size());
+    std::iota(frames.begin(), frames.end(), 1.);
+    m_sampleI0->setCurves({{tr("样品 I0"), frames, sample.monitor, QColor("#1768aa"), false, SpectrumCurve::Draw::Line},
+                           {QStringLiteral("I0_ref"), {frames.first(), frames.last()}, {reference, reference},
+                            QColor("#cb4d20"), true, SpectrumCurve::Draw::Line}},
+                          tr("样品逐帧 I0"), tr("帧号"), QStringLiteral("I0"));
+    QStringList lines{m_spatial->config["acquisition"].toObject()["monitor"].toString(),
+                      tr("样品 I0 %1").arg(range(sample.monitor)),
+                      tr("中位数 I0_ref = %1").arg(compact(reference))};
+    const bool measured = !scan.i0Path.isEmpty();
+    m_elasticI0->setVisible(measured);
+    if (measured) {
+        m_elasticI0->setCurves({{tr("弹性扫描 I0"), scan.energyKev, scan.i0After, QColor("#1768aa")}},
+                              tr("弹性扫描 I0"), tr("入射能量 (keV)"), QStringLiteral("I0"));
+        lines << tr("弹性扫描 I0 %1").arg(range(scan.i0After)) << tr("弹性峰已按逐帧 I0 归一。");
+    } else if (!scan.energyKev.isEmpty()) {
+        lines << tr("弹性扫描无 I0 通道，按原始计数拟合。");
+    }
+    m_monitorSummary->setText(lines.join('\n'));
 }
 
 QVector<CrystalGeometry> BondWorkspace::selectedGeometry() const {
@@ -1820,7 +2074,7 @@ QVector<CrystalGeometry> BondWorkspace::selectedGeometry() const {
     if (m_spatial)
         for (qsizetype row = 0; row < m_spatial->crystals.size(); ++row) {
             const auto *choice = m_spatialTable->item(int(row), crystalChoiceColumn);
-            if (choice && choice->checkState() == Qt::Checked)
+            if (choice && choice->checkState() == Qt::Checked && hasEnergyZero(m_spatial->crystals[row]))
                 crystals.append(m_spatial->crystals[row]);
         }
     return crystals;
@@ -1928,57 +2182,48 @@ void BondWorkspace::installDirect(std::shared_ptr<DirectVolume> volume) {
 }
 
 void BondWorkspace::selectCrystal(int index) {
-    if (!m_direct || index < 0 || isBusy())
+    if (!m_direct || index < 0 || m_busy)
         return;
-    const auto stage = Stage(m_tabs->currentIndex());
-    const auto mode = m_mode->currentIndex();
+    m_concentrationTimer.stop();
     try {
-        const auto reference = m_referenceKev > 0. ? std::optional<double>(m_referenceKev) : std::nullopt;
-        if (index >= m_direct->crystals.size()) {
-            if (stage != Volume) {
-                const QSignalBlocker block(m_crystalChoice);
-                m_crystalChoice->setCurrentIndex(m_activeCrystal);
-                return;
-            }
-            if (!m_spectralMean && !m_transfer) {
-                if (reference)
-                    convertSpectralWindows({}, reference);
-                else {
-                    m_background->clear();
-                    m_normalization->clear();
-                }
-            }
-            const auto group = m_crystalChoice->itemData(index).toString();
-            m_spectralMean.emplace(*m_direct, group == "all" ? QString{} : group);
-            resetProcessing();
-            updateSpectralWindowLabels();
-            syncViewControls();
-            refreshWorkflow();
-            refreshVoxel();
+        if (index < m_direct->crystals.size() && index != m_activeCrystal) {
+            m_activeCrystal = index;
+            installVolume(m_direct->select(index), true);
             return;
         }
-        if (m_spectralMean) {
-            m_spectralMean.reset();
-            if (index == m_activeCrystal) {
-                resetProcessing();
-                if (!m_transfer) {
-                    if (reference)
-                        convertSpectralWindows(reference, {});
-                    else {
-                        m_background->clear();
-                        m_normalization->clear();
-                    }
-                }
-                updateSpectralWindowLabels();
-                syncViewControls();
-                refreshWorkflow();
-                refreshVoxel();
-                refreshMap();
-                return;
+        const auto previous = mapAxis();
+        const auto reference = m_referenceKev > 0. ? std::optional<double>(m_referenceKev) : std::nullopt;
+        const bool mean = index >= m_direct->crystals.size();
+        if (mean != bool(m_spectralMean) && !m_transfer) {
+            if (reference) {
+                if (mean)
+                    convertSpectralWindows({}, reference);
+                else
+                    convertSpectralWindows(reference, {});
+            } else {
+                m_background->clear();
+                m_normalization->clear();
             }
         }
-        m_activeCrystal = index;
-        installVolume(m_direct->select(index), true);
+        if (mean) {
+            const auto group = m_crystalChoice->itemData(index).toString();
+            m_spectralMean.emplace(*m_direct, group == "all" ? QString{} : group);
+            if (m_mode->currentIndex() == Concentration) {
+                const QSignalBlocker block(m_mode);
+                m_mode->setCurrentIndex(SingleEnergy);
+            }
+            if (m_figures->currentWidget() == m_referencePage)
+                m_figures->setCurrentWidget(m_montage);
+        } else {
+            m_spectralMean.reset();
+        }
+        resetProcessing();
+        configureMapEnergies(previous);
+        updateSpectralWindowLabels();
+        syncViewControls();
+        refreshWorkflow();
+        refreshVoxel();
+        refreshMap();
     } catch (const std::bad_alloc &) {
         m_volume = {};
         m_refreshing = false;
@@ -1987,8 +2232,6 @@ void BondWorkspace::selectCrystal(int index) {
         status(tr("可用内存不足，无法显示晶体预览。"), true);
         return;
     }
-    selectStage(stage);
-    m_mode->setCurrentIndex(mode);
 }
 
 QString BondWorkspace::spectralMeanTitle() const {
@@ -2035,7 +2278,13 @@ void BondWorkspace::resetProcessing() {
 
 void BondWorkspace::installVolume(BondVolume volume, bool keepWaterfallRange) {
     const bool keepSelection = keepWaterfallRange && hasVolume();
+    const auto previous = keepSelection ? std::optional<MapAxis>(mapAxis()) : std::nullopt;
     m_refreshing = true;
+    if (!keepSelection) {
+        m_allCarbon.reset();
+        m_diamondFill->setChecked(false);
+    }
+    m_spectralMean.reset();
     m_volume = std::move(volume);
     m_surface->setMeshDepthAxis(m_volume.axes[1]);
     if (!keepWaterfallRange)
@@ -2087,50 +2336,20 @@ void BondWorkspace::installVolume(BondVolume volume, bool keepWaterfallRange) {
         setIndex(m_y, ny, int((brightest / nz) % ny));
         setIndex(m_z, nz, int(brightest % nz));
     }
-    setIndex(m_firstZ, m_volume.axes[3].size(), 0);
-    m_strideZ->setMaximum(std::max(1, int(m_volume.axes[3].size() - 1)));
-    m_strideZ->setValue(std::max(1, int(m_volume.axes[3].size() / 6)));
-    for (auto spin : {m_ea, m_eb, m_integralLo, m_integralHi}) {
-        spin->setRange(e.first(), e.last());
-        spin->setSingleStep(e[1] - e[0]);
+    if (!keepSelection) {
+        setIndex(m_firstZ, m_volume.axes[3].size(), 0);
+        m_strideZ->setMaximum(std::max(1, int(m_volume.axes[3].size() - 1)));
+        m_strideZ->setValue(std::max(1, int(m_volume.axes[3].size() / 6)));
+        m_mode->setCurrentIndex(SingleEnergy);
     }
-    for (auto spin : {m_integralLo, m_integralHi})
-        spin->setSuffix(m_transfer ? QStringLiteral(" eV") : QStringLiteral(" keV"));
-    int a = std::max(0, channel - 1), b = std::max(channel, 1);
-    if (!m_volume.converged[a] || !m_volume.converged[b]) {
-        QVector<int> valid;
-        for (int i = 0; i < e.size(); ++i)
-            if (m_volume.converged[i])
-                valid.append(i);
-        if (valid.size() >= 2) {
-            a = valid.first();
-            b = valid.last();
-        }
-    }
-    m_ea->setValue(e[a]);
-    m_eb->setValue(e[b]);
+    configureMapEnergies(previous);
+    const auto [a, b] = channelPair(m_volume.converged, channel);
     auto ratio = m_volume.diagnostics.value("concentration").toObject();
     if (ratio.isEmpty())
         ratio = m_base["concentration"].toObject();
     setIndex(m_offChannel, e.size(), ratio["off_channel"].toInt(a));
     setIndex(m_onChannel, e.size(), ratio["on_channel"].toInt(b));
     m_concentrationFloor->setValue(ratio["automatic_floor"].toBool() ? 0. : ratio["floor"].toDouble());
-    int start = 0, lo = 0, hi = 1;
-    double widest = 0.;
-    for (int i = 0; i < e.size(); ++i) {
-        if (!m_volume.converged[i]) {
-            start = i + 1;
-            continue;
-        }
-        if (const double width = e[i] - e[start]; width > widest) {
-            widest = width;
-            lo = start;
-            hi = i;
-        }
-    }
-    m_integralLo->setValue(e[lo]);
-    m_integralHi->setValue(e[hi]);
-    m_mode->setCurrentIndex(SingleEnergy);
     const auto converged = std::count(m_volume.converged.cbegin(), m_volume.converged.cend(), true);
     if (m_direct) {
         auto summary = tr("%1 · %2 · X 分箱 %3 mm · 覆盖 %4 / %5")
@@ -2174,9 +2393,11 @@ void BondWorkspace::installVolume(BondVolume volume, bool keepWaterfallRange) {
         map->setAxisLabels(xLabel, tr("Y / mm"));
         map->setData({});
     }
+    m_projectReference.reset();
     m_referenceSpectra->setCurves({}, tr("D · 分区平均谱与参考谱"));
     refreshWorkflow();
-    selectStage(Volume);
+    if (!keepSelection)
+        selectStage(Volume);
     m_refreshing = false;
     syncViewControls();
     refreshVoxel();
@@ -2247,13 +2468,16 @@ QString BondWorkspace::intensityLabel() const {
 }
 
 QString BondWorkspace::mapIntensityLabel() const {
+    if (m_mode->currentIndex() == CarbonContrast)
+        return tr("302 eV 谱谷深度 (%)");
     if (m_mode->currentIndex() == Concentration)
         return tr("相对浓度（无量纲）");
+    const auto intensity = m_spectralMean ? meanIntensityLabel() : intensityLabel();
     if (m_mode->currentIndex() != IntervalIntegral)
-        return intensityLabel();
-    if (showingProcessed() && m_normalized)
+        return intensity;
+    if (m_dataSource->currentIndex() == 1 && m_normalized)
         return tr("积分面积（无量纲）");
-    return m_direct ? tr("%1 × keV").arg(intensityLabel()) : tr("积分强度（相对单位 × keV）");
+    return intensity + (mapAxis().loss ? QStringLiteral(" × eV") : QStringLiteral(" × keV"));
 }
 
 bool BondWorkspace::showingProcessed() const {
@@ -2264,35 +2488,114 @@ const QVector<double> &BondWorkspace::values() const {
     return showingProcessed() ? m_processed : m_volume.intensity;
 }
 
-void BondWorkspace::changeEnergyUnits() {
-    const bool transfer = m_loss->isChecked() && m_analyzer->value() > 0;
-    if (m_loss->isChecked() && !transfer)
-        status(tr("请先填写适用于所选晶体的分析器参考能量。"), true);
-    if (transfer == m_transfer && (!transfer || m_referenceKev == m_analyzer->value()))
+BondWorkspace::MapAxis BondWorkspace::mapAxis() const {
+    return {m_transfer || bool(m_spectralMean), m_referenceKev};
+}
+
+void BondWorkspace::configureMapEnergies(std::optional<MapAxis> previous) {
+    // The locator slice in step 4 always uses the selected crystal's native channels.
+    // Only the contrast controls switch to the shared grid of a spectral mean.
+    const auto e = m_spectralMean ? m_spectralMean->energyEv() : energy();
+    const auto axis = mapAxis();
+    const std::array spins{m_point, m_ea, m_eb, m_integralLo, m_integralHi};
+    const bool available = e.size() >= 2;
+    if (!m_point->specialValueText().isEmpty())
+        previous.reset();
+    for (auto *spin : spins) {
+        const QSignalBlocker block(spin);
+        spin->setEnabled(available);
+        spin->setSpecialValueText(available ? QString{} : QStringLiteral("—"));
+        if (!available)
+            spin->setRange(0., 0.);
+        spin->setSuffix(axis.loss ? QStringLiteral(" eV") : QStringLiteral(" keV"));
+    }
+    if (!available) {
+        m_energyRange->clear();
         return;
-    const std::array spins{m_ea, m_eb, m_integralLo, m_integralHi};
-    std::array<double, spins.size()> incident{};
-    for (size_t i = 0; i < spins.size(); ++i)
-        incident[i] = incidentEnergy(spins[i]->value());
-    const auto previousReference = m_transfer ? std::optional<double>(m_referenceKev) : std::nullopt;
-    m_referenceKev = m_analyzer->value();
+    }
+    m_energyRange->setText(tr("%1 · %2 至 %3").arg(axis.loss ? tr("能量损失 (eV)") : energyLabel(),
+                                                  compact(e.first()), compact(e.last())));
+    const auto covered = m_spectralMean ? m_spectralMean->coverage() : m_volume.converged;
+    int channel = m_spectralMean ? int(e.size() / 2) : m_channel->value();
+    if (!covered[channel] && covered.contains(true))
+        channel = int(covered.indexOf(true));
+    const auto [a, b] = channelPair(covered, channel);
+    int start = 0, lo = 0, hi = 1;
+    double widest = 0.;
+    for (int i = 0; i < e.size(); ++i) {
+        if (!covered[i]) {
+            start = i + 1;
+            continue;
+        }
+        if (const double width = e[i] - e[start]; width > widest) {
+            widest = width;
+            lo = start;
+            hi = i;
+        }
+    }
+    const std::array defaults{e[channel], e[a], e[b], e[lo], e[hi]};
+    auto points = defaults;
+    if (previous) {
+        std::array<bool, 5> retained{};
+        for (size_t i = 0; i < spins.size(); ++i) {
+            double value = spins[i]->value();
+            // Keep the same energy loss when comparing calibrated crystals.
+            if (previous->loss != axis.loss) {
+                const double ref = axis.loss ? previous->referenceKev : axis.referenceKev;
+                if (!(ref > 0.))
+                    continue;
+                value = axis.loss ? (value - ref) * 1000. : value / 1000. + ref;
+            } else if (axis.loss && !m_direct) {
+                value += (previous->referenceKev - axis.referenceKev) * 1000.;
+            }
+            if (value >= e.first() - 1e-9 && value <= e.last() + 1e-9) {
+                points[i] = value;
+                retained[i] = true;
+            }
+        }
+        const bool resetPair = !retained[1] || !retained[2] || points[1] == points[2];
+        const bool resetInterval = !retained[3] || !retained[4] || points[3] >= points[4];
+        if (resetPair) {
+            points[1] = defaults[1];
+            points[2] = defaults[2];
+        }
+        if (resetInterval) {
+            points[3] = defaults[3];
+            points[4] = defaults[4];
+        }
+        const int mode = m_mode->currentIndex();
+        if ((mode == SingleEnergy && !retained[0]) || (mode == EnergyDifference && resetPair) ||
+            (mode == IntervalIntegral && resetInterval))
+            m_energyRange->setText(m_energyRange->text() + '\n' + tr("原能量设置不适用，已重置为当前能区的默认值。"));
+    }
+    for (size_t i = 0; i < spins.size(); ++i) {
+        const QSignalBlocker block(spins[i]);
+        spins[i]->setRange(e.first(), e.last());
+        spins[i]->setSingleStep(e[1] - e[0]);
+        spins[i]->setValue(points[i]);
+    }
+}
+
+void BondWorkspace::changeEnergyUnits() {
+    // The read-only display rounds the calibrated reference to eight decimals.
+    const double reference = m_direct ? m_referenceKev : m_analyzer->value();
+    const bool transfer = m_loss->isChecked() && reference > 0.;
+    if (m_loss->isChecked() && !transfer) {
+        const QSignalBlocker block(m_loss);
+        m_loss->setChecked(false);
+        status(tr("请先填写适用于所选晶体的分析器参考能量。"), true);
+    }
+    const auto previous = mapAxis();
+    m_referenceKev = reference;
+    if (transfer == m_transfer && (!transfer || previous.referenceKev == reference))
+        return;
     m_transfer = transfer;
     updateSpectralWindowLabels();
-    if (!m_spectralMean)
-        convertSpectralWindows(previousReference, m_transfer ? std::optional<double>(m_referenceKev) : std::nullopt);
-    if (!hasVolume())
+    if (!hasVolume() || m_spectralMean)
         return;
-    m_refreshing = true;
-    const auto e = energy();
-    for (size_t i = 0; i < spins.size(); ++i) {
-        auto spin = spins[i];
-        spin->setRange(e.first(), e.last());
-        spin->setSingleStep(e[1] - e[0]);
-        spin->setValue(displayedEnergy(incident[i]));
-    }
-    for (auto spin : {m_integralLo, m_integralHi})
-        spin->setSuffix(transfer ? QStringLiteral(" eV") : QStringLiteral(" keV"));
-    m_refreshing = false;
+    convertSpectralWindows(previous.loss ? std::optional<double>(previous.referenceKev) : std::nullopt,
+                           m_transfer ? std::optional<double>(m_referenceKev) : std::nullopt);
+    configureMapEnergies(previous);
     syncViewControls();
     refreshVoxel();
     refreshMap();
@@ -2373,11 +2676,40 @@ void BondWorkspace::resetWaterfallRange() {
     refreshSpectralSection();
 }
 
+void BondWorkspace::openDiamondWaterfall(const QString &settings) {
+    const auto fields = settings.split(',');
+    bool yOk, zOk, fromOk, toOk;
+    const int iy = fields.value(0).toInt(&yOk), iz = fields.value(1).toInt(&zOk);
+    const auto from = fields.value(2).toDouble(&fromOk), to = fields.value(3).toDouble(&toOk);
+    if (fields.size() < 4 || fields.size() > 6 || !yOk || !zOk || !fromOk || !toOk ||
+        iy < 0 || iy > m_y->maximum() || iz < 0 || iz > m_z->maximum() ||
+        !(from >= m_waterfallFrom->minimum() && from <= to && to <= m_waterfallTo->maximum())) {
+        status(tr("请检查瀑布图的 Y、Z 索引和 X 范围。"), true);
+        return;
+    }
+    m_crystalChoice->setCurrentIndex(m_crystalChoice->findData("all"));
+    m_y->setValue(iy);
+    m_z->setValue(iz);
+    m_waterfallFrom->setValue(from);
+    m_waterfallTo->setValue(to);
+    m_mode->setCurrentIndex(CarbonContrast);
+    m_spectralStyle->setCurrentIndex(1);
+    m_diamondFill->setChecked(true);
+    m_spectralFigure->setWaterfallView();
+    m_plots->setCurrentWidget(m_spectralFigure);
+    m_backgroundMode->setCurrentIndex(0);
+    m_background->setText(fields.value(4));
+    m_normalization->setText(fields.value(5));
+    if (!m_background->text().isEmpty() || !m_normalization->text().isEmpty())
+        applySpectralProcessing();
+}
+
 void BondWorkspace::refreshSpectralSection() {
     if (m_refreshing || !hasVolume() || m_tabs->currentIndex() != Volume ||
         m_plots->currentWidget() != m_spectralFigure)
         return;
     const bool waterfall = m_spectralStyle->currentIndex() == 1;
+    m_diamondInfo->clear();
     const auto style = waterfall ? BondFigures::SpectralStyle::Waterfall : BondFigures::SpectralStyle::Surface;
     const auto e = m_spectralMean ? m_spectralMean->energyEv() : energy();
     const auto axisLabel = m_spectralMean ? tr("能量转移 (eV)") : energyLabel();
@@ -2443,17 +2775,118 @@ void BondWorkspace::refreshSpectralSection() {
     } else if (energyCount < e.size() || positionCount < x.size()) {
         title += tr(" · 显示抽样");
     }
+    QVector<bool> filled;
+    QString fillLabel;
+    if (waterfall && m_direct && m_diamondFill->isChecked()) {
+        try {
+            const auto &carbon = allCrystalCarbon();
+            const auto threshold = m_dipLevel->value();
+            filled.fill(false, positionCount);
+            qsizetype count = 0, begin = -1, end = -1;
+            for (qsizetype j = 0; j < positionCount; ++j) {
+                const double dip = carbon.dipPercent[m_volume.voxel(int(first + j), iy, iz)];
+                if (!std::isfinite(dip) || dip < threshold)
+                    continue;
+                const auto &row = std::as_const(lines)[j];
+                const auto pair = std::adjacent_find(row.cbegin(), row.cend(), [](double a, double b) {
+                    return std::isfinite(a) && std::isfinite(b);
+                });
+                if (pair == row.cend())
+                    continue;
+                filled[j] = true;
+                if (count == 0)
+                    begin = j;
+                ++count;
+                end = j;
+            }
+            fillLabel = tr("金刚石样 · 谷深 ≥ %1% · %2 层").arg(compact(threshold)).arg(count);
+            if (count && end - begin + 1 == count)
+                fillLabel += count == 1 ? tr(" · X = %1 mm").arg(compact(positions[begin]))
+                                        : tr(" · X = %1–%2 mm").arg(compact(positions[begin]), compact(positions[end]));
+            m_diamondInfo->setText(tr("定位用 %1 个晶体的原始谱\n已填灰 %2 / %3 层")
+                                       .arg(carbon.labels.size()).arg(count).arg(positionCount));
+            m_diamondInfo->setToolTip(carbon.labels.join(", "));
+        } catch (const std::exception &error) {
+            m_diamondInfo->setToolTip({});
+            m_diamondInfo->setText(QString::fromUtf8(error.what()));
+        }
+    }
     m_spectralFigure->setSpectralSection(style, energySamples, positions, lines, axisLabel, units,
-                                         title, depthRange);
+                                         title, depthRange, filled, fillLabel);
+}
+
+void BondWorkspace::showCarbonModel() {
+    m_diamondFill->setChecked(true);
+    m_crystalChoice->setCurrentIndex(m_crystalChoice->findData("all"));
+    m_mode->setCurrentIndex(CarbonContrast);
+    m_figures->setCurrentWidget(m_surface);
+    selectStage(Results);
+    if (m_field.isEmpty())
+        return;
+    focusCarbonDip();
+    buildSurfaces();
+}
+
+void BondWorkspace::focusCarbonDip() {
+    if (m_field.isEmpty() || m_mode->currentIndex() != CarbonContrast)
+        return;
+    // Frame all points above the dip threshold, leaving room for the surrounding spectrum.
+    const auto &x = m_volume.axes[1];
+    const auto yz = m_volume.axes[2].size() * m_volume.axes[3].size();
+    double first = INFINITY, last = -INFINITY;
+    for (qsizetype i = 0; i < m_field.size(); ++i) {
+        if (std::as_const(m_field)[i] >= m_dipLevel->value()) {
+            first = std::min(first, x[i / yz]);
+            last = std::max(last, x[i / yz]);
+        }
+    }
+    if (first <= last) {
+        const double margin = std::max({x[1] - x[0], 3. * m_carbonSigma->value(), .4 * (last - first)});
+        m_surface->setMeshDepthRange(first - margin, last + margin);
+    } else {
+        status(tr("没有达到谷深阈值的体素，X 范围保持不变。"));
+    }
+}
+
+const BondCarbonContrast &BondWorkspace::allCrystalCarbon() {
+    // A spatial mask follows the specimen even when the displayed spectrum changes.
+    if (!m_allCarbon) {
+        QVector<qsizetype> candidates(m_direct->crystals.size());
+        std::iota(candidates.begin(), candidates.end(), qsizetype{0});
+        m_allCarbon = BondImaging::carbonContrast(*m_direct, candidates, m_carbonFwhm->value(),
+                                                 m_carbonRate->value(), m_carbonSigma->value(), m_carbonSupport->value());
+    }
+    return *m_allCarbon;
+}
+
+void BondWorkspace::calculateCarbonMap() {
+    BondCarbonContrast contrast;
+    if (m_spectralMean && m_crystalChoice->currentData() == "all")
+        contrast = allCrystalCarbon();
+    else {
+        const auto candidates = m_spectralMean ? m_spectralMean->crystals() : QVector<qsizetype>{m_activeCrystal};
+        contrast = BondImaging::carbonContrast(*m_direct, candidates, m_carbonFwhm->value(),
+                                              m_carbonRate->value(), m_carbonSigma->value(), m_carbonSupport->value());
+    }
+    m_field = std::move(contrast.dipPercent);
+    m_piField = std::move(contrast.piPercent);
+    m_fieldLabel = tr("原始谱 · 筛选后 %1 个晶体").arg(contrast.labels.size()) + '\n' + mapIntensityLabel();
+    m_mapInfo->setToolTip(contrast.labels.join(", "));
 }
 
 void BondWorkspace::refreshMap() {
     if (m_refreshing || !hasVolume())
         return;
+    // Do not evaluate every voxel of a mean while browsing spectra in step 4.
+    m_mapPending = m_tabs->currentIndex() != Results;
+    if (m_mapPending)
+        return;
     const int mode = m_mode->currentIndex();
     m_concentrationTimer.stop();
     const bool dual = mode == EnergyDifference;
     m_field.clear();
+    m_piField.clear();
+    m_mapInfo->setToolTip({});
     m_surface->setMesh({}, {}, {}, {});
     if (mode == Concentration) {
         m_mapInfo->clear();
@@ -2464,30 +2897,10 @@ void BondWorkspace::refreshMap() {
         return;
     }
     try {
-        const auto e = energy();
-        const auto &samples = values();
-        const int channel = m_channel->value();
-        if (mode == IntervalIntegral) {
-            const double lo = m_integralLo->value(), hi = m_integralHi->value();
-            m_field = BondImaging::energyIntegral(m_volume, samples, {incidentEnergy(lo), incidentEnergy(hi)});
-            m_fieldLabel = tr("区间积分强度 · %1 至 %2 · %3").arg(compact(lo), compact(hi), mapIntensityLabel());
-        } else if (dual) {
-            if (m_ea->value() == m_eb->value())
-                ImageUtil::fail(tr("请选择两个不同的能量。"));
-            m_field = BondImaging::energySlice(m_volume, samples, e, m_eb->value(), true);
-            auto a = BondImaging::energySlice(m_volume, samples, e, m_ea->value(), true);
-            for (qsizetype i = 0; i < a.size(); ++i)
-                m_field[i] -= a[i];
-            m_fieldLabel = tr("双能量衬度 · S(%1) − S(%2) · %3")
-                               .arg(compact(m_eb->value()), compact(m_ea->value()), intensityLabel());
-        } else {
-            m_field = BondImaging::energySlice(m_volume, samples, e, e[channel], showingProcessed());
-            m_fieldLabel = tr("单能量 %1 · %2%3")
-                               .arg(compact(e[channel]), intensityLabel(),
-                                    m_volume.converged[channel] ? QString{} : tr(" · 通道未覆盖"));
-        }
-        if (m_direct)
-            m_fieldLabel.prepend(m_volume.diagnostics["crystal_label"].toString() + QStringLiteral(" · "));
+        if (mode == CarbonContrast && m_direct)
+            calculateCarbonMap();
+        else
+            calculateEnergyMap();
         m_lo = INFINITY;
         m_hi = -INFINITY;
         qsizetype valid = 0;
@@ -2499,6 +2912,7 @@ void BondWorkspace::refreshMap() {
             }
         if (!valid)
             ImageUtil::fail(tr("当前设置下没有有效体素。"));
+        const auto limits = tr("范围 %1 至 %2").arg(compact(m_lo), compact(m_hi));
         const double range = m_hi - m_lo;
         m_level->setValue(m_lo + .65 * range);
         m_level2->setValue(m_lo + .35 * range);
@@ -2508,27 +2922,64 @@ void BondWorkspace::refreshMap() {
         } else if (m_lo == m_hi) {
             m_hi = m_lo + std::max(1e-10, std::abs(m_lo) * .001);
         }
-        m_mapInfo->setText(tr("%1    ·    %2    ·    有效体素 %3 / %4")
-                               .arg(m_fieldLabel, energyLabel())
-                               .arg(valid)
-                               .arg(m_field.size()) +
+        m_mapInfo->setText(m_fieldLabel + '\n' + limits + '\n' +
+                           tr("有效体素 %1 / %2").arg(valid).arg(m_field.size()) +
                            (valid < m_field.size() ? tr("    灰色为无效") : QString{}));
     } catch (const std::exception &error) {
         m_field.clear();
         m_mapInfo->setText(QString::fromUtf8(error.what()));
     }
-    {
-        const auto nz = int(m_volume.axes[3].size());
-        const QSignalBlocker firstBlock(m_firstZ), strideBlock(m_strideZ);
-        m_firstZ->setMaximum(nz - 1);
-        m_strideZ->setMaximum(std::max(1, nz - 1));
-    }
     refreshMontage();
     refreshWorkflow();
 }
 
+void BondWorkspace::calculateEnergyMap() {
+    const bool dual = m_mode->currentIndex() == EnergyDifference;
+    const bool integral = m_mode->currentIndex() == IntervalIntegral;
+    const double first = integral ? m_integralLo->value() : dual ? m_ea->value() : m_point->value();
+    const double second = integral ? m_integralHi->value() : m_eb->value();
+    if (m_spectralMean && m_spectralMean->energyEv().isEmpty())
+        ImageUtil::fail(spectralMeanTitle());
+    if (dual && first == second)
+        ImageUtil::fail(tr("请选择两个不同的能量。"));
+    if (m_spectralMean) {
+        const auto end = dual || integral ? std::optional<double>(second) : std::nullopt;
+        if (m_meanProcessing && m_dataSource->currentIndex() == 1)
+            m_field = m_spectralMean->field(*m_direct, first, end, integral, m_meanProcessing->crystals,
+                                            m_meanProcessing->mean);
+        else
+            m_field = m_spectralMean->field(*m_direct, first, end, integral);
+    } else if (integral) {
+        m_field = BondImaging::energyIntegral(m_volume, values(), {incidentEnergy(first), incidentEnergy(second)});
+        // Single-crystal area normalization was performed on the keV axis.
+        if (m_transfer && !(showingProcessed() && m_normalized))
+            for (auto &value : m_field)
+                value *= 1000.;
+    } else {
+        const auto e = energy();
+        m_field = BondImaging::energySlice(m_volume, values(), e, first, true);
+        if (dual) {
+            const auto b = BondImaging::energySlice(m_volume, values(), e, second, true);
+            for (qsizetype i = 0; i < b.size(); ++i)
+                m_field[i] = b[i] - m_field[i];
+        }
+    }
+    const auto unit = mapAxis().loss ? QStringLiteral(" eV") : QStringLiteral(" keV");
+    if (integral)
+        m_fieldLabel = tr("区间积分强度 · %1 至 %2 · %3").arg(compact(first), compact(second) + unit, mapIntensityLabel());
+    else if (dual)
+        m_fieldLabel = tr("双能量衬度 · S(%1) − S(%2) · %3")
+                           .arg(compact(second) + unit, compact(first) + unit, mapIntensityLabel());
+    else
+        m_fieldLabel = tr("单能量 %1 · %2").arg(compact(first) + unit, mapIntensityLabel());
+    if (m_spectralMean)
+        m_fieldLabel.prepend(spectralMeanTitle() + '\n');
+    else if (m_direct)
+        m_fieldLabel.prepend(m_volume.diagnostics["crystal_label"].toString() + QStringLiteral(" · "));
+}
+
 void BondWorkspace::calculateConcentration() {
-    if (m_busy || !hasVolume() || m_mode->currentIndex() != Concentration)
+    if (m_busy || !hasVolume() || m_spectralMean || m_mode->currentIndex() != Concentration)
         return;
     const int off = m_offChannel->value(), on = m_onChannel->value();
     const double floor = m_concentrationFloor->value() > 0. ? m_concentrationFloor->value() : NAN;
@@ -2636,6 +3087,7 @@ QWidget *BondWorkspace::createReferenceMaps(QWidget *controls) {
     const QStringList titles{tr("A · 总强度"), tr("B · 基体拟合残差平方和"), tr("C · 目标谱有符号系数")};
     for (int i = 0; i < 3; ++i) {
         auto plot = new ScientificPlot;
+        plot->setNavigationEnabled(true);
         plot->setMinimumSize(300, 225);
         plot->setAxisLabels(tr("X / mm"), tr("Y / mm"));
         plot->setObjectName(QStringLiteral("BondReferenceMap%1").arg(i));
@@ -2663,6 +3115,7 @@ QWidget *BondWorkspace::createReferenceMaps(QWidget *controls) {
             blank.path = titles[i];
             m_referenceMaps[i]->setData(blank);
         }
+        m_projectReference.reset();
         m_referenceSpectra->setCurves({}, tr("D · 分区平均谱与参考谱"));
     };
     for (auto *edit : {m_referenceFiles[0], m_referenceFiles[1], m_referenceWindow})
@@ -2674,7 +3127,7 @@ QWidget *BondWorkspace::createReferenceMaps(QWidget *controls) {
 }
 
 void BondWorkspace::fitReferenceMaps() {
-    if (!hasVolume() || isBusy())
+    if (!hasVolume() || isBusy() || m_spectralMean)
         return;
     try {
         const auto matrix = m_referenceFiles[0]->text().trimmed(), target = m_referenceFiles[1]->text().trimmed();
@@ -2713,6 +3166,7 @@ void BondWorkspace::fitReferenceMaps() {
 }
 
 void BondWorkspace::showReferenceMaps(const BondReferenceSlice &result) {
+    m_projectReference = result;
     const auto &x = m_volume.axes[1], &y = m_volume.axes[2];
     const auto z = compact(m_volume.axes[3][result.z]);
     const QStringList titles{tr("A · 拟合通道总强度"), tr("B · 基体拟合残差平方和"),
@@ -2744,8 +3198,15 @@ void BondWorkspace::showReferenceMaps(const BondReferenceSlice &result) {
 
 void BondWorkspace::createComptonOptions() {
     m_comptonOptions = new QDialog(this);
+    m_comptonOptions->setObjectName("BondComptonOptions");
+    m_comptonOptions->setWindowFlags(Qt::Widget);
+    m_comptonOptions->hide();
     m_comptonOptions->setWindowTitle(tr("按 q 分流的参考与参数"));
-    auto form = new QFormLayout(m_comptonOptions);
+    auto *content = new QWidget;
+    auto form = new QFormLayout(content);
+    auto *page = new QVBoxLayout(m_comptonOptions);
+    WorkflowUi::compact(page);
+    page->addWidget(WorkflowUi::scrollBody(content), 1);
     auto fileRow = [&](const QString &label, const QString &name, const QString &filter) {
         auto edit = new QLineEdit;
         edit->setObjectName(name);
@@ -2788,7 +3249,8 @@ void BondWorkspace::createComptonOptions() {
     m_comptonWindows.back()->setToolTip(tr("选择与宽谱共有、避开待分析吸收边的能区。"));
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, m_comptonOptions, &QDialog::reject);
-    form->addRow(buttons);
+    buttons->button(QDialogButtonBox::Close)->setText(tr("返回衬度分析"));
+    page->addWidget(buttons);
 }
 
 void BondWorkspace::applySpectralProcessing() {
@@ -2905,23 +3367,33 @@ void BondWorkspace::buildSurfaces() {
     }
     const auto axes = spatialAxes();
     const auto field = m_field;
-    const double level = m_level->value(), second = m_level2->value();
-    const bool includeSecond = m_secondSurface->isChecked();
+    const bool carbon = m_mode->currentIndex() == CarbonContrast;
+    const auto secondField = carbon ? m_piField : field;
+    const double level = carbon ? m_dipLevel->value() : m_level->value();
+    const double second = carbon ? m_piLevel->value() : m_level2->value();
+    const bool includeSecond = carbon ? m_showPi->isChecked() : m_secondSurface->isChecked();
     const bool diverging = m_mode->currentIndex() == EnergyDifference || m_lo < 0.;
     const auto color = [&](double value) {
         return BondFigures::fieldColor((value - m_lo) / (m_hi - m_lo), diverging);
     };
-    const std::array colors{color(level), color(second)};
-    launch(tr("正在提取三维等值面…"), [this, axes, field, level, second, includeSecond, colors] {
+    const std::array colors = carbon ? std::array{QColor("#e57918"), QColor(19, 110, 173, 65)}
+                                     : std::array{color(level), color(second)};
+    launch(tr("正在提取三维等值面…"), [this, axes, field, secondField, level, second, includeSecond, colors, carbon] {
         Work out;
         out.surfaceColors = colors;
         out.surfaces.emplace();
         (*out.surfaces)[0] = Isosurface::extract(axes, field.constData(), field.size(), level, m_stop);
         if (includeSecond)
-            (*out.surfaces)[1] = Isosurface::extract(axes, field.constData(), field.size(), second, m_stop);
-        out.meshCaption =
-            tr("阈值 %1%2")
+            (*out.surfaces)[1] = Isosurface::extract(axes, secondField.constData(), secondField.size(), second, m_stop);
+        if (carbon) {
+            if (!(*out.surfaces)[0].isEmpty())
+                out.meshCaption = tr("橙 · 金刚石样谱谷 %1%").arg(compact(level));
+            if (!(*out.surfaces)[1].isEmpty())
+                out.meshCaption += tr("    蓝 · 石墨样 285/292 比值 %1%").arg(compact(second));
+        } else {
+            out.meshCaption = tr("阈值 %1%2")
                 .arg(compact(level), includeSecond ? tr("    /    %1").arg(compact(second)) : QString{});
+        }
         const auto triangles = (*out.surfaces)[0].size() + (*out.surfaces)[1].size();
         out.message = triangles ? tr("等值面已生成，共 %1 个三角形。").arg(triangles)
                                 : tr("当前阈值没有等值面，请调整阈值。");

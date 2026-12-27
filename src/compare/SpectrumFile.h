@@ -19,6 +19,7 @@ struct SpectrumFile {
     static bool isEnergyColumn(const QString &name);
     static bool hasHeader(const QString &path);
     static QString displayName(const QString &path);
+    static double medianStep(const QVector<double> &ascendingEnergy);
 };
 
 double interpolate(const QVector<double> &x, const QVector<double> &y, double position);

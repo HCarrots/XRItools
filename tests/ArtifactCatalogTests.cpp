@@ -140,7 +140,9 @@ void ArtifactTests::declared(const QJsonObject &golden) {
     } allowedOptional[]{
         {"imaging.diagnostics_png", "The headless save fixture disables plot output."},
         {"imaging.reconstruction_am", "The baseline fixture uses the HDF5 output only."},
-        {"roi.spot_rois", "ROI detector export depends on optional external model weights."},
+        {"roi.spot_rois", "Read-only legacy detector export, superseded by the unified ROI plan."},
+        {"spectroscopy.air_background", "SpectroscopyTests verifies the optional air correction export."},
+        {"spectroscopy.air_diagnostics", "SpectroscopyTests verifies the optional air diagnostics."},
     };
     QStringList unknown;
     const auto used = covered(golden, unknown);

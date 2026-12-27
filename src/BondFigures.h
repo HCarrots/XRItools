@@ -2,12 +2,14 @@
 #include "Isosurface.h"
 #include <QColor>
 #include <QImage>
+#include <QJsonObject>
 #include <QLineF>
 #include <QWidget>
 #include <functional>
 #include <optional>
 #include <utility>
 
+class QCheckBox;
 class QDoubleSpinBox;
 class QPainter;
 
@@ -22,13 +24,22 @@ class BondFigures : public QWidget {
     void setSpectralSection(SpectralStyle style, const QVector<double> &energy, const QVector<double> &x,
                             const QVector<QVector<double>> &rows, const QString &energyLabel,
                             const QString &intensityLabel, const QString &sectionLabel,
-                            std::optional<std::pair<double, double>> depthRange);
+                            std::optional<std::pair<double, double>> depthRange,
+                            const QVector<bool> &filledRows = {}, const QString &fillLabel = {});
+    bool hasWaterfallFill() const { return m_filledRows.contains(true); }
+    void setWaterfallView();
     void setMesh(const QVector<QVector<double>> &axes, const QVector<SurfaceTriangle> &first,
                  const QVector<SurfaceTriangle> &second, const QString &caption,
                  const std::array<QColor, 2> &colors = {});
     QWidget *createMeshControls(const QString &prefix);
     void setMeshDepthAxis(const QVector<double> &axis);
+    void setMeshDepthRange(double from, double to);
     bool hasMesh() const;
+    using SurfaceLayers = std::array<QVector<SurfaceTriangle>, 2>;
+    const SurfaceLayers &surfaces() const { return m_mesh; }
+    QJsonObject projectView() const;
+    void restoreProjectView(const QJsonObject &, const QVector<QVector<double>> &axes = {},
+                            const SurfaceLayers &layers = {});
     void setDepthAxisLabel(const QString &label) {
         m_depthAxisLabel = label;
         update();
@@ -61,6 +72,8 @@ class BondFigures : public QWidget {
     Kind m_kind = Kind::Montage;
     SpectralStyle m_spectralStyle = SpectralStyle::Surface;
     std::optional<std::pair<double, double>> m_spectralDepthRange;
+    QVector<bool> m_filledRows;
+    QString m_fillLabel;
     QVector<QVector<double>> m_axes, m_rows;
     QVector<double> m_field;
     QVector<int> m_z;
@@ -71,6 +84,7 @@ class BondFigures : public QWidget {
     QDoubleSpinBox *m_meshFrom = nullptr, *m_meshTo = nullptr;
     QWidget *m_meshDepthControls = nullptr;
     bool m_meshAxesVisible = true;
+    QCheckBox *m_meshAxes = nullptr;
     std::array<QColor, 2> m_meshColors;
     double m_min = 0, m_max = 1, m_yaw = -.7, m_pitch = .46, m_zoom = 1.;
     bool m_signed = false;

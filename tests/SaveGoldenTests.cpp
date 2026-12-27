@@ -1,4 +1,6 @@
 #include "ArtifactCatalogTests.h"
+#include "AirFixture.h"
+#include "AirImageData.h"
 #include "BondVolume.h"
 #include "save/ArtifactCatalogQt.h"
 #include "ImagingFixture.h"
@@ -171,6 +173,8 @@ void checkManifestsAndStrip(QJsonObject &actual) {
     }
 }
 
+const QJsonObject fixtureZeroSources{{"1_test", "table"}, {"2_second", "table"}};
+
 QJsonObject permittedChanges(QJsonObject expected) {
     // P2 renames three IXS artifacts, removes duplicate spectroscopy exports by default,
     // and adds versioned root schema attributes. All other nodes still come from P0.
@@ -190,6 +194,25 @@ QJsonObject permittedChanges(QJsonObject expected) {
     ixs["volume_inputs/bond_inputs.h5"] = ixs.take("volume_inputs/tomography_inputs.h5");
     ixs["volume_inputs/bond_validation.json"] = ixs.take("volume_inputs/input_validation.json");
     ixs["volume_inputs/bond_summary.json"] = ixs.take("volume_inputs/summary.json");
+    // The new per-crystal zero provenance is present in both diagnostic records.
+    const auto withZeroSources = [](QJsonObject record, const QString &prefix) {
+        auto fields = record["keys"].toVariant().toStringList();
+        const auto path = prefix + "/energy_zero_source";
+        fields.append(path);
+        for (const auto &key : fixtureZeroSources.keys())
+            fields.append(path + "/" + key);
+        fields.sort();
+        record["keys"] = QJsonArray::fromStringList(fields);
+        return record;
+    };
+    auto volume = ixs["volume.h5"].toObject();
+    auto embedded = withZeroSources(volume["embedded_diagnostics"].toObject(), "/diagnostics");
+    const auto extra = QJsonDocument(QJsonObject{{"energy_zero_source", fixtureZeroSources}}).toJson(QJsonDocument::Compact);
+    // Replace the enclosing braces with a single separating comma.
+    embedded["normalized_bytes"] = embedded["normalized_bytes"].toInteger() + extra.size() - 1;
+    volume["embedded_diagnostics"] = embedded;
+    ixs["volume.h5"] = volume;
+    ixs["volume_inputs/bond_summary.json"] = withZeroSources(ixs["volume_inputs/bond_summary.json"].toObject(), {});
     expected["ixs"] = ixs;
     auto spectroscopy = expected["spectroscopy"].toObject();
     for (const auto &path : {"spectrum_info.txt", "VB-A1_data.txt", "VB-A2_data.txt", "VD-A1_data.txt"})
@@ -389,6 +412,9 @@ QJsonObject capture(const QTemporaryDir &scratch) {
     directConfig["direct"] = QJsonObject{{"q_geometry", geometry}, {"geometry_source", "reference"},
                                           {"monitor_normalized", false}};
     BondImaging::saveV2(ixs.filePath("volume.h5"), BondImaging::run(directConfig, stop), stop);
+    require(BondImaging::loadV2(ixs.filePath("volume.h5")).diagnostics["energy_zero_source"].toObject() ==
+                fixtureZeroSources,
+            "IXS volume lost the analyzer energy sources");
 
     const auto spectroscopySource = scratch.filePath("spectroscopy");
     require(QDir().mkpath(spectroscopySource), spectroscopySource);
@@ -414,7 +440,21 @@ QJsonObject capture(const QTemporaryDir &scratch) {
     SpectrumProcessing::save(edge.filePath("edge.h5"), nearEdge, fits, components);
     SpectrumProcessing::saveText(edge.filePath("edge.txt"), nearEdge, fits, components);
 
-    return {{"imaging", fingerprint(QDir(result.directory), scratch.path())},
+    const auto airSource = scratch.filePath("air-source");
+    require(QDir().mkpath(airSource), airSource);
+    const auto airFile = AirFixture::create(airSource, AirFixture::Sample);
+    AirImage::Parameters parameters;
+    parameters.method = AirImage::Method::FrameDark;
+    const auto image = AirImageData::read(airFile, "MINIPIX", {0, 2}, parameters, stop);
+    QImage preview(16, 16, QImage::Format_RGB32);
+    preview.fill(Qt::black);
+    const auto airOutput = scratch.filePath("air-output");
+    image->save(airOutput, preview);
+    const auto airLayout = RunDirectory::open(airOutput, "air_image");
+    require(!airLayout.legacy && QFileInfo::exists(airLayout.path("frames.csv")), "Missing per-frame air results");
+
+    return {{"air_image", fingerprint(QDir(airOutput), scratch.path())},
+            {"imaging", fingerprint(QDir(result.directory), scratch.path())},
             {"imaging-reports", fingerprint(reports, scratch.path())},
             {"ixs", fingerprint(ixs, scratch.path())},
             {"spectroscopy", fingerprint(QDir(spectra), scratch.path())},

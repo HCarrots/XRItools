@@ -10,11 +10,22 @@ bool Range::valid() const {
     return high > low && std::isfinite(high - low);
 }
 
+Range Normalization::preRange(Range window) const {
+    if (mode == NormalizationMode::EdgeStep)
+        return edge;
+    return preEdge.value_or(Range{window.low, window.low + (window.high - window.low) / 6});
+}
+
+Range Normalization::postRange(Range window) const {
+    return postEdge.value_or(Range{window.high - (window.high - window.low) / 6, window.high});
+}
+
 QString modeKey(NormalizationMode mode) {
     switch (mode) {
     case NormalizationMode::None: return QStringLiteral("none");
     case NormalizationMode::Area: return QStringLiteral("area");
     case NormalizationMode::Peak: return QStringLiteral("peak");
+    case NormalizationMode::EdgeJump: return QStringLiteral("edge-jump");
     case NormalizationMode::EdgeStep: return QStringLiteral("edge-step");
     }
     return {};
@@ -23,6 +34,19 @@ QString modeKey(NormalizationMode mode) {
 namespace {
 Range clipped(const QVector<double> &x, Range range) {
     return {std::max(range.low, x.first()), std::min(range.high, x.last())};
+}
+
+std::optional<double> sampleMean(const QVector<double> &x, const QVector<double> &y, Range range) {
+    if (!range.valid())
+        return std::nullopt;
+    const auto first = std::lower_bound(x.begin(), x.end(), range.low) - x.begin();
+    const auto last = std::upper_bound(x.begin(), x.end(), range.high) - x.begin();
+    if (first >= last)
+        return std::nullopt;
+    double sum = 0;
+    for (auto i = first; i < last; ++i)
+        sum += y[i];
+    return sum / double(last - first);
 }
 
 double integrate(const QVector<double> &x, const QVector<double> &y, Range range) {
@@ -95,6 +119,7 @@ NormalizedSpectrum normalize(const QVector<double> &x, const QVector<double> &y,
         return result;
     }
     result.area = integrate(x, corrected, overlap);
+    double offset = 0;
     switch (settings.mode) {
     case NormalizationMode::None:
         break;
@@ -108,17 +133,36 @@ NormalizedSpectrum normalize(const QVector<double> &x, const QVector<double> &y,
         result.divisor = maximum;
         break;
     }
-    case NormalizationMode::EdgeStep: {
-        const auto first = std::lower_bound(x.begin(), x.end(), settings.edge.low) - x.begin();
-        const auto last = std::upper_bound(x.begin(), x.end(), settings.edge.high) - x.begin();
-        if (!settings.edge.valid() || first >= last) {
-            result.error = QCoreApplication::translate("CompareNormalization", "前边区内没有可用能量点。");
+    case NormalizationMode::EdgeStep:
+    case NormalizationMode::EdgeJump: {
+        const auto pre = settings.preRange(window);
+        const auto mean = sampleMean(x, corrected, pre);
+        if (!mean) {
+            result.error = QCoreApplication::translate("CompareNormalization", "边前区内没有可用能量点。");
             return result;
         }
-        double sum = 0;
-        for (auto i = first; i < last; ++i)
-            sum += corrected[i];
-        result.divisor = sum / double(last - first);
+        result.preMean = *mean;
+        result.divisor = result.preMean;
+        if (settings.mode == NormalizationMode::EdgeJump) {
+            const auto post = settings.postRange(window);
+            if (pre.high >= post.low) {
+                result.error = QCoreApplication::translate("CompareNormalization", "边前区必须位于边后区之前，两个区间不能重叠。");
+                return result;
+            }
+            const auto after = sampleMean(x, corrected, post);
+            if (!after) {
+                result.error = QCoreApplication::translate("CompareNormalization", "边后区内没有可用能量点。");
+                return result;
+            }
+            result.postMean = *after;
+            offset = result.preMean;
+            result.divisor = result.postMean - result.preMean;
+            const double scale = std::max(std::abs(result.preMean), std::abs(result.postMean));
+            if (!std::isfinite(result.divisor) || result.divisor <= 16 * std::numeric_limits<double>::epsilon() * scale) {
+                result.error = QCoreApplication::translate("CompareNormalization", "跳高必须为正，请检查边前、边后区间和基线。");
+                return result;
+            }
+        }
         break;
     }
     }
@@ -128,7 +172,7 @@ NormalizedSpectrum normalize(const QVector<double> &x, const QVector<double> &y,
     }
     const double multiplier = settings.mode == NormalizationMode::Area && settings.percent ? 100.0 : 1.0;
     for (double &value : corrected) {
-        value = (value / result.divisor) * multiplier;
+        value = ((value - offset) / result.divisor) * multiplier;
         if (!std::isfinite(value)) {
             result.error = QCoreApplication::translate("CompareNormalization", "归一化产生非有限值。");
             return result;

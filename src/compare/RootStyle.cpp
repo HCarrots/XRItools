@@ -7,6 +7,14 @@ QColor color(qsizetype index) {
     return colors[index % 7];
 }
 
+QColor seriesColor(qsizetype index) {
+    // Keep the manual palette intact and vary hue and brightness for large imports.
+    if (index < 7)
+        return color(index);
+    const auto n = index - 7;
+    return QColor::fromHsv(int((270 + n * 137) % 360), 188 + int(n % 3) * 25, n % 2 ? 148 : 203);
+}
+
 QFont font(int pixels) {
     QFont result;
     result.setFamilies({QStringLiteral("Noto Sans"), QStringLiteral("Source Han Sans CN")});

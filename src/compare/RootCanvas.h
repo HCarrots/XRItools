@@ -11,19 +11,25 @@ struct PreparedSeries {
     SpectrumSeries style;
     QVector<double> energy;
     QVector<double> raw;
+    QVector<double> originalEnergy, smoothed;
     NormalizedSpectrum normalized;
     SeriesNormalization effective;
+    QVector<double> compared; // Ratio or difference before display scaling, also for hidden series.
     QVector<double> plotted;
+    QVector<double> originalPoints; // Original intensities on the smoothed curve's display scale.
     QString error;
     QStringList warnings;
 };
 
+QString referenceLabel(const EnergyGroup &group);
 QVector<PreparedSeries> prepare(const EnergyGroup &group, const QHash<QString, SpectrumFile> &files);
 
 class RootCanvas : public QWidget {
     Q_OBJECT
 public:
-    enum Band { Window, PreEdge, Baseline };
+    enum Band { Window, PreEdge, PostEdge, Baseline, BandCount };
+    static Range bandRange(const EnergyGroup &group, Band band);
+    static QColor bandColor(Band band);
     struct View {
         Range x{0, 1};
         Range y{0, 1};
@@ -31,7 +37,6 @@ public:
 
     explicit RootCanvas(QWidget *parent = nullptr);
     void setData(const EnergyGroup &group, QVector<PreparedSeries> curves);
-    void setAxisLabels(const QString &x, const QString &y);
     const QVector<PreparedSeries> &curves() const { return curves_; }
     void paintFigure(QPainter &painter, QSizeF size) const;
     void paintDisplay(QPainter &painter, QSizeF size) const;
@@ -68,10 +73,9 @@ private:
     QPointF toData(QPointF position) const;
     QPointF toScreen(double energy, double intensity) const;
     void paintPlot(QPainter &painter, QSizeF size, bool interactive) const;
-    QString hitSeries(QPointF point) const;
+    const PreparedSeries *hitSeries(QPointF point) const;
     int hitBand(QPointF point) const;
     void positionBands();
-    Range bandRange(int band) const;
     double screenEnergy(double x, const View &view) const;
 
     EnergyGroup group_;
@@ -80,8 +84,6 @@ private:
     View home_;
     std::optional<QPointF> dragStart_;
     View dragView_;
-    QString xLabel_;
-    QString yLabel_;
     struct BandDrag {
         int band;
         int edge;
@@ -89,7 +91,7 @@ private:
         Range current;
     };
     std::optional<BandDrag> bandDrag_;
-    QWidget *bands_[3]{};
+    QWidget *bands_[BandCount]{};
     bool editing_ = false, moved_ = false;
     QStringList selected_;
     mutable QVector<QPair<QRectF, QString>> legendHits_;

@@ -449,6 +449,22 @@ void BondDirect::setGrid(DirectSpatial &spatial, const QVector<CrystalGeometry> 
     spatial.diagnostics["memory_warning"] = peak > memoryWarningBytes;
 }
 
+double BondDirect::monitorReference(QVector<double> monitor, const std::atomic_bool &stop) {
+    cancel(stop);
+    if (monitor.isEmpty() || std::any_of(monitor.cbegin(), monitor.cend(), [](double value) {
+            return !std::isfinite(value) || value <= 0.;
+        }))
+        fail(message("该能量点缺少有效采集时间。"));
+    qsizetype comparisons = 0;
+    std::sort(monitor.begin(), monitor.end(), [&](double a, double b) {
+        if (comparisons++ % 128 == 0)
+            cancel(stop);
+        return a < b;
+    });
+    const auto midpoint = (monitor.size() - 1) / 2;
+    return monitor[midpoint] + .5 * (monitor[monitor.size() / 2] - monitor[midpoint]);
+}
+
 std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_ptr<const DirectSpatial> spatial,
                                                                    const std::atomic_bool &stop,
                                                                    Imaging::Progress progress) {
@@ -460,19 +476,8 @@ std::shared_ptr<const DirectProjections> BondImaging::prepareCounts(std::shared_
     const qsizetype sites = qsizetype(ny) * nz, cells = ne * sites;
     const auto direct = spatial->config["direct"].toObject();
     const bool normalized = direct["monitor_normalized"].toBool();
-    auto monitor = sample.monitor;
-    if (monitor.isEmpty())
-        fail(message("该能量点缺少有效采集时间。"));
-    qsizetype comparisons = 0;
-    std::sort(monitor.begin(), monitor.end(), [&](double a, double b) {
-        if (comparisons++ % 128 == 0)
-            cancel(stop);
-        return a < b;
-    });
-    const auto midpoint = (monitor.size() - 1) / 2;
-    const double reference = monitor[midpoint] +
-                             .5 * (monitor[monitor.size() / 2] - monitor[midpoint]);
-    if (!(reference > 0 && std::isfinite(reference)) || sample.dwell.size() != cells || sample.dose.size() != cells)
+    const double reference = BondDirect::monitorReference(sample.monitor, stop);
+    if (sample.dwell.size() != cells || sample.dose.size() != cells)
         fail(message("该能量点缺少有效采集时间。"));
     auto out = std::make_shared<DirectProjections>();
     out->spatial = spatial;

@@ -3,6 +3,7 @@
 #include "RootStyle.h"
 #include "UiTheme.h"
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -15,6 +16,7 @@
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGridLayout>
+#include <QJsonArray>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
@@ -34,6 +36,7 @@
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #ifdef Q_OS_WIN
 #include <QProcess>
@@ -99,6 +102,25 @@ QString rangeText(Range range) {
     return ProjectWindow::tr("%1 – %2 eV").arg(range.low, 0, 'g', 10).arg(range.high, 0, 'g', 10);
 }
 
+QString sourceDetails(const SourceSnapshot &source) {
+    QStringList lines;
+    if (!source.description.isEmpty())
+        lines << source.description;
+    if (!source.scans.isEmpty())
+        lines << ProjectWindow::tr("扫描 %1").arg(source.scans.join(", "));
+    if (!source.crystal.isEmpty())
+        lines << ProjectWindow::tr("晶体 %1").arg(source.crystal);
+    else if (!source.module.isEmpty())
+        lines << ProjectWindow::tr("模组 %1").arg(source.module);
+    if (source.q)
+        lines << QStringLiteral("q = %1 Å⁻¹").arg(*source.q, 0, 'f', 4);
+    if (source.dq)
+        lines << QStringLiteral("Δq = %1 Å⁻¹").arg(*source.dq, 0, 'f', 4);
+    if (source.normalizeXrs)
+        lines << (*source.normalizeXrs ? ProjectWindow::tr("XRS 已按 I₀ 归一化") : ProjectWindow::tr("XRS 未按 I₀ 归一化"));
+    return lines.join('\n');
+}
+
 QString axisText(const std::optional<Range> &range) {
     return range ? QStringLiteral("%1, %2").arg(range->low, 0, 'g', 12).arg(range->high, 0, 'g', 12) : QString{};
 }
@@ -120,7 +142,7 @@ public:
         setToolTip(caption_);
         setFocusPolicy(Qt::StrongFocus);
         setCursor(Qt::PointingHandCursor);
-        setMinimumSize(20, 20);
+        setMinimumSize(120, 154);
     }
 
 protected:
@@ -233,19 +255,24 @@ void ProjectWindow::updateRecent() {
 void ProjectWindow::startProject() {
     if (!finishPending())
         return;
-    auto draft = CompareProject::create(tr("未命名项目"));
+    auto draft = CompareProject::create(embedded_ ? tr("数据比较") : tr("未命名项目"));
+    if (embedded_)
+        draft.groups.front().name = tr("能区 %1").arg(1);
     if (!overview_)
         draft.groups.front().comparison.mode = ComparisonMode(viewMode_);
     resetProject(std::move(draft), {});
-    changed();
+    if (!embedded_)
+        changed();
     groupName_->setFocus();
 }
 
 void ProjectWindow::chooseProject() {
     if (busy_)
         return;
-    const auto path = QFileDialog::getOpenFileName(this, tr("打开项目"), QFileInfo(path_).absolutePath(),
-                                                  tr("XRICompare 项目 (*.compare.json)"));
+    const auto path = QFileDialog::getOpenFileName(this, embedded_ ? tr("导入旧版比较文件") : tr("打开项目"),
+                                                  embedded_ ? hostFolder_ : QFileInfo(path_).absolutePath(),
+                                                  embedded_ ? tr("旧版比较文件 (*.compare.json)") :
+                                                              tr("XRICompare 项目 (*.compare.json)"));
     if (!path.isEmpty())
         openProject(path);
 }
@@ -256,8 +283,34 @@ bool ProjectWindow::openProject(const QString &path) {
     CompareProject loaded;
     QString error;
     if (!CompareProject::load(path, loaded, error)) {
-        feedback(tr("打开项目失败：%1").arg(error), true);
+        feedback(embedded_ ? tr("导入比较文件失败：%1").arg(error) : tr("打开项目失败：%1").arg(error), true);
         return false;
+    }
+    if (embedded_) {
+        // Import a copy. Never make a legacy project the host's save target.
+        if (project_ && (dirty_ || !project_->attachments.isEmpty() ||
+            std::any_of(project_->groups.cbegin(), project_->groups.cend(),
+                        [](const EnergyGroup &entry) { return !entry.series.isEmpty(); }))) {
+            auto merged = *project_;
+            for (auto &entry : loaded.groups) {
+                const bool active = loaded.activeGroup == entry.id;
+                entry.id = newId();
+                if (active)
+                    merged.activeGroup = entry.id;
+                const auto base = entry.name;
+                int index = 2;
+                while (std::any_of(merged.groups.cbegin(), merged.groups.cend(),
+                                   [&](const auto &existing) { return existing.name == entry.name; }))
+                    entry.name = base + " (" + QString::number(index++) + ')';
+                merged.groups.append(std::move(entry));
+            }
+            merged.attachments += loaded.attachments;
+            merged.sourceCache.insert(loaded.sourceCache);
+            loaded = std::move(merged);
+        }
+        restoreComparison(std::move(loaded));
+        changed();
+        return true;
     }
     resetProject(std::move(loaded), QFileInfo(path).absoluteFilePath());
     auto paths = settings_.value("compare/recentProjects").toStringList();
@@ -265,16 +318,59 @@ bool ProjectWindow::openProject(const QString &path) {
     paths.prepend(path_);
     settings_.setValue("compare/recentProjects", paths);
     updateRecent();
+    loadSources();
+    return true;
+}
+
+void ProjectWindow::loadSources() {
     QStringList sources;
     for (const auto &entry : std::as_const(project_->groups))
         for (const auto &series : entry.series)
             if (!series.source)
                 sources.append(series.sourcePath);
     addFiles(sources, true);
-    return true;
 }
 
-void ProjectWindow::resetProject(CompareProject project, const QString &path) {
+void ProjectWindow::restoreComparison(CompareProject comparison, bool overview, const QJsonObject &views) {
+    comparison.name = tr("数据比较");
+    overview_ = overview;
+    resetProject(std::move(comparison), {}, views);
+    loadSources();
+}
+
+QJsonObject ProjectWindow::comparisonState() const {
+    if (!project_)
+        return {};
+    auto state = project_->state();
+    state["overview"] = overview_;
+    QJsonObject views;
+    for (auto it = sessions_.cbegin(); it != sessions_.cend(); ++it) {
+        if (it->selected.isEmpty() && !it->view)
+            continue;
+        QJsonObject item{{"selected", QJsonArray::fromStringList(it->selected)}, {"anchor", it->anchor}};
+        if (it->view) {
+            const auto &view = *it->view;
+            item["zoom"] = QJsonArray{view.x.low, view.x.high, view.y.low, view.y.high};
+        }
+        views.insert(it.key(), item);
+    }
+    if (!views.isEmpty())
+        state["views"] = views;
+    return state;
+}
+
+void ProjectWindow::setHostContext(const QString &caption, const QString &folder) {
+    hostCaption_ = caption;
+    hostFolder_ = folder;
+    title();
+}
+
+void ProjectWindow::markStored() {
+    dirty_ = false;
+    title();
+}
+
+void ProjectWindow::resetProject(CompareProject project, const QString &path, const QJsonObject &views) {
     closeImport();
     project_ = std::move(project);
     path_ = path;
@@ -283,6 +379,29 @@ void ProjectWindow::resetProject(CompareProject project, const QString &path) {
     retryPath_.clear();
     issues_.clear();
     sessions_.clear();
+    // Restore view-only state by stable IDs. A missing or outdated selection
+    // must never disable an otherwise usable spectrum.
+    for (const auto &entry : std::as_const(project_->groups)) {
+        const auto saved = views.value(entry.id).toObject();
+        if (saved.isEmpty())
+            continue;
+        auto &session = sessions_[entry.id];
+        QSet<QString> ids;
+        for (const auto &curve : entry.series)
+            ids.insert(curve.id);
+        session.anchor = saved["anchor"].toString();
+        if (!ids.contains(session.anchor))
+            session.anchor.clear();
+        for (const auto &id : saved["selected"].toArray())
+            if (ids.remove(id.toString()))
+                session.selected.append(id.toString());
+        const auto zoom = saved["zoom"].toArray();
+        if (zoom.size() == 4 && std::all_of(zoom.cbegin(), zoom.cend(), [](const auto &v) { return v.isDouble(); })) {
+            const RootCanvas::View view{{zoom[0].toDouble(), zoom[1].toDouble()}, {zoom[2].toDouble(), zoom[3].toDouble()}};
+            if (view.x.valid() && view.y.valid())
+                session.view = view;
+        }
+    }
     groupWarnings_.clear();
     files_ = project_->sourceCache;
     undo_->clear();
@@ -298,7 +417,9 @@ void ProjectWindow::resetProject(CompareProject project, const QString &path) {
 
 void ProjectWindow::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
-    if (project_)
+    // The stacked editor is shown again on every return from the browser.
+    // Only the standalone window needs a second layout after its first resize.
+    if (project_ && !embedded_)
         applyPanelLayout();
 }
 
@@ -314,11 +435,11 @@ bool ProjectWindow::finishPending() {
         feedback(tr("操作仍在进行。"));
         return false;
     }
-    return !dirty_ || save();
+    return embedded_ || !dirty_ || save();
 }
 
 bool ProjectWindow::save(bool asNew) {
-    if (!project_)
+    if (embedded_ || !project_)
         return false;
     const auto previous = path_;
     QString destination = retryPath_.isEmpty() ? previous : retryPath_;
@@ -374,10 +495,20 @@ bool ProjectWindow::save(bool asNew) {
 void ProjectWindow::changed(bool immediate) {
     dirty_ = true;
     title();
-    autosave_->start(immediate ? 0 : 500);
+    if (embedded_)
+        emit comparisonEdited();
+    else
+        autosave_->start(immediate ? 0 : 500);
 }
 
 void ProjectWindow::title() {
+    if (embedded_) {
+        projectName_->setText(hostCaption_);
+        projectName_->setToolTip(hostCaption_);
+        UiTheme::setTone(savedState_, dirty_ ? UiTheme::Tone::Warning : UiTheme::Tone::Neutral);
+        savedState_->setText(dirty_ ? tr("未保存 · Ctrl+S") : tr("随主程序保存"));
+        return;
+    }
     setWindowTitle(project_ ? tr("%1[*] — XRICompare").arg(project_->name) : QStringLiteral("XRICompare"));
     setWindowModified(dirty_);
     projectName_->setText(project_ ? project_->name : QString{});
@@ -386,11 +517,16 @@ void ProjectWindow::title() {
     savedState_->setText(dirty_ ? tr("未保存") : tr("已保存"));
 }
 
-void ProjectWindow::closeEvent(QCloseEvent *event) {
-    closing_ = finishPending();
-    if (closing_)
+bool ProjectWindow::prepareToClose() {
+    if (!finishPending())
+        return false;
+    if (!embedded_ || project_)
         storeLayout();
-    event->setAccepted(closing_);
+    return true;
+}
+
+void ProjectWindow::closeEvent(QCloseEvent *event) {
+    event->setAccepted(prepareToClose());
 }
 
 bool ProjectWindow::restartForLanguage(const QString &language) {
@@ -403,7 +539,6 @@ bool ProjectWindow::restartForLanguage(const QString &language) {
     const bool result = closed && relaunch_ && relaunch_(arguments);
     QApplication::setQuitOnLastWindowClosed(quitOnClose);
     if (closed && !result) {
-        closing_ = false;
         show();
         feedback(tr("无法重新启动 XRICompare。"), true);
     }
@@ -455,12 +590,13 @@ void ProjectWindow::storeLayout() {
         leftWidth_ = sizes[0];
     if (sizes[2] > 0)
         rightWidth_ = sizes[2];
-    settings_.setValue("compare/layout/geometry", saveGeometry());
+    if (!embedded_)
+        settings_.setValue("compare/layout/geometry", saveGeometry());
     settings_.setValue("compare/layout/leftWidth", leftWidth_);
     settings_.setValue("compare/layout/rightWidth", rightWidth_);
     settings_.setValue("compare/layout/leftCollapsed", leftCollapsed_);
     settings_.setValue("compare/layout/rightCollapsed", rightCollapsed_);
-    settings_.setValue("compare/layout/view", viewMode_);
+    settings_.setValue("compare/layout/viewIndex", viewMode_);
     settings_.sync();
 }
 
@@ -511,6 +647,8 @@ void ProjectWindow::updateSeries(const QString &field, const std::function<void(
         if (index >= 0)
             change(entry, int(index));
     }
+    if (field == "energyShift")
+        resolveWindow(*group());
     commit(std::move(before), project_->activeGroup + '/' + ids.join('/') + '/' + field);
 }
 
@@ -519,6 +657,8 @@ void ProjectWindow::addGroup() {
         return;
     auto before = snapshot();
     auto &entry = project_->addGroup();
+    if (embedded_)
+        entry.name = tr("能区 %1").arg(project_->groups.size());
     if (!overview_)
         viewMode_ = int(entry.comparison.mode);
     commit(std::move(before));
@@ -532,8 +672,11 @@ void ProjectWindow::deleteGroups() {
         return;
     if (ids.isEmpty() && group())
         ids.append(group()->id);
-    if (ids.isEmpty() || QMessageBox::question(this, tr("删除能区组"),
-        tr("删除选中的 %1 个能区组？").arg(ids.size()), QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes)
+    if (ids.isEmpty() ||
+        QMessageBox::question(
+            this, (embedded_ ? tr("删除能区") : tr("删除能区组")),
+            (embedded_ ? tr("删除选中的 %1 个能区？") : tr("删除选中的 %1 个能区组？")).arg(ids.size()),
+            QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes)
         return;
     auto before = snapshot();
     project_->groups.removeIf([&ids](const EnergyGroup &entry) { return ids.contains(entry.id); });
@@ -557,7 +700,7 @@ void ProjectWindow::removeSeries() {
     auto *active = group();
     active->series.removeIf([&ids](const SpectrumSeries &entry) { return ids.contains(entry.id); });
     if (ids.contains(active->comparison.reference))
-        active->comparison.reference.clear();
+        active->comparison.reference = active->series.isEmpty() ? QString{} : active->series.first().id;
     session().selected.clear();
     session().anchor.clear();
     commit(std::move(before));
@@ -576,7 +719,7 @@ void ProjectWindow::copySeries(const QString &destination) {
         }
         if (menu->isEmpty()) {
             menu->deleteLater();
-            feedback(tr("先添加另一个能区组。"));
+            feedback((embedded_ ? tr("先添加另一个能区。") : tr("先添加另一个能区组。")));
         } else {
             menu->popup(seriesBar_->mapToGlobal(QPoint(0, seriesBar_->height())));
         }
@@ -684,14 +827,13 @@ void ProjectWindow::selectSeries(const QString &id, Qt::KeyboardModifiers modifi
 void ProjectWindow::selectionChanged() {
     const auto ids = selected();
     canvas_->setSelection(ids);
-    for (int row = 0; row < seriesBar_->count(); ++row) {
-        auto *item = seriesBar_->item(row);
-        if (const auto *chip = seriesBar_->itemWidget(item)) {
-            auto *caption = chip->findChild<QLabel *>("SeriesChipLabel");
-            auto colors = seriesBar_->palette();
-            if (ids.contains(itemId(item)))
-                colors.setBrush(QPalette::WindowText, colors.highlightedText());
-            caption->setPalette(colors);
+    {
+        const QSignalBlocker block(seriesList_);
+        for (int i = 0; i < seriesList_->count(); ++i) {
+            auto *item = seriesList_->item(i);
+            item->setSelected(ids.contains(itemId(item)));
+            if (ids.size() == 1 && item->isSelected() && !item->isHidden())
+                seriesList_->scrollToItem(item);
         }
     }
     controls();
@@ -715,12 +857,50 @@ void ProjectWindow::groupContext(QPoint point) {
             groupName_->selectAll();
         });
     }
-    connect(menu->addAction(tr("删除能区组")), &QAction::triggered, this, &ProjectWindow::deleteGroups);
+    connect(menu->addAction((embedded_ ? tr("删除能区") : tr("删除能区组"))), &QAction::triggered, this,
+            &ProjectWindow::deleteGroups);
     menu->popup(groups_->viewport()->mapToGlobal(point));
 }
 
-void ProjectWindow::seriesContext(QPoint point) {
-    const auto id = itemId(seriesBar_->itemAt(point));
+void ProjectWindow::showOnlySelected(bool all) {
+    const auto ids = selected();
+    if (!group() || busy_ || (!all && ids.isEmpty()))
+        return;
+    updateGroup(all ? "showAll" : "isolate", [=](EnergyGroup &entry) {
+        for (auto &series : entry.series)
+            series.visible = all || ids.contains(series.id);
+    });
+}
+
+void ProjectWindow::sortByMomentum() {
+    if (!group() || busy_)
+        return;
+    updateGroup("sortQ", [](EnergyGroup &entry) {
+        const auto momentum = [](const SpectrumSeries &series) {
+            return series.source && series.source->q ? *series.source->q : std::numeric_limits<double>::infinity();
+        };
+        std::stable_sort(entry.series.begin(), entry.series.end(), [&](const SpectrumSeries &a, const SpectrumSeries &b) {
+            return momentum(a) < momentum(b);
+        });
+    });
+}
+
+void ProjectWindow::compareWith(const QString &id, ComparisonMode mode) {
+    if (!group() || busy_)
+        return;
+    viewMode_ = int(mode);
+    settings_.setValue("compare/layout/viewIndex", viewMode_);
+    session().view.reset();
+    updateGroup("comparison", [=](EnergyGroup &entry) {
+        entry.comparison.mode = mode;
+        entry.comparison.reference = id;
+        if (mode == ComparisonMode::Difference)
+            entry.plot.logY = false;
+    });
+}
+
+void ProjectWindow::seriesContext(QListWidget *list, QPoint point) {
+    const auto id = itemId(list->itemAt(point));
     if (id.isEmpty())
         return;
     if (!selected().contains(id))
@@ -728,6 +908,11 @@ void ProjectWindow::seriesContext(QPoint point) {
     auto *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     if (selected().size() == 1) {
+        connect(named(menu->addAction(tr("以此谱为参考作差")), "ReferenceDifference"), &QAction::triggered,
+                this, [this, id] { compareWith(id, ComparisonMode::Difference); });
+        connect(named(menu->addAction(tr("以此谱为参考求比值")), "ReferenceRatio"), &QAction::triggered,
+                this, [this, id] { compareWith(id, ComparisonMode::Ratio); });
+        menu->addSeparator();
         connect(menu->addAction(tr("重命名")), &QAction::triggered, this, [this] {
             if (rightPanel_->isHidden())
                 togglePanel(false);
@@ -735,32 +920,42 @@ void ProjectWindow::seriesContext(QPoint point) {
             seriesName_->selectAll();
         });
     }
+    connect(menu->addAction(tr("只看选中")), &QAction::triggered, this, [this] { showOnlySelected(false); });
+    connect(menu->addAction(tr("显示全部")), &QAction::triggered, this, [this] { showOnlySelected(true); });
+    menu->addSeparator();
     connect(menu->addAction(tr("移除")), &QAction::triggered, this, &ProjectWindow::removeSeries);
-    auto *destinations = menu->addMenu(tr("复制到其他能区组"));
+    auto *destinations = menu->addMenu((embedded_ ? tr("复制到其他能区") : tr("复制到其他能区组")));
     for (const auto &entry : std::as_const(project_->groups))
         if (entry.id != project_->activeGroup)
             connect(destinations->addAction(entry.name), &QAction::triggered, this, [this, id = entry.id] { copySeries(id); });
     destinations->setEnabled(!destinations->isEmpty());
-    menu->popup(seriesBar_->viewport()->mapToGlobal(point));
+    menu->popup(list->viewport()->mapToGlobal(point));
 }
 
 void ProjectWindow::setViewMode(int index) {
-    if (updating_ || !group() || index < 0 || index > 3)
+    if (updating_ || !group() || index < 0 || index > overviewIndex)
         return;
     viewMode_ = index;
-    overview_ = index == 3;
-    settings_.setValue("compare/layout/view", viewMode_);
+    overview_ = index == overviewIndex;
+    settings_.setValue("compare/layout/viewIndex", viewMode_);
     if (!overview_ && group()->comparison.mode != ComparisonMode(index)) {
         QString reference = group()->comparison.reference;
-        if (index == int(ComparisonMode::Ratio) && reference.isEmpty())
-            for (const auto &curve : canvas_->curves())
-                if (curve.error.isEmpty()) {
+        if (usesReference(ComparisonMode(index))) {
+            const auto ids = selected();
+            for (const auto &curve : canvas_->curves()) {
+                if (!curve.error.isEmpty())
+                    continue;
+                if (reference.isEmpty() && curve.style.visible)
                     reference = curve.style.id;
-                    break;
-                }
-        updateGroup("comparison", [index, reference](EnergyGroup &entry) {
+                if (group()->comparison.reference.isEmpty() && ids.size() == 1 && ids.first() == curve.style.id)
+                    reference = curve.style.id;
+            }
+            compareWith(reference, ComparisonMode(index));
+            return;
+        }
+        session().view.reset();
+        updateGroup("comparison", [index](EnergyGroup &entry) {
             entry.comparison.mode = ComparisonMode(index);
-            entry.comparison.reference = reference;
         });
     } else {
         refresh();
@@ -812,9 +1007,34 @@ Range ProjectWindow::bandRange(RootCanvas::Band band) const {
     const auto &entries = project_->groups;
     for (const auto &entry : entries)
         if (entry.id == project_->activeGroup)
-            return band == RootCanvas::Window ? entry.window
-                : band == RootCanvas::PreEdge ? entry.normalization.edge : entry.normalization.baseline;
+            return RootCanvas::bandRange(entry, band);
     return {};
+}
+
+void ProjectWindow::updateBandReadouts(const EnergyGroup &entry) {
+    for (int i = 0; i < RootCanvas::BandCount; ++i)
+        bandLabels_[i]->setText(rangeText(RootCanvas::bandRange(entry, RootCanvas::Band(i))));
+
+    const bool jump = entry.normalization.mode == NormalizationMode::EdgeJump;
+    const auto &curves = canvas_->curves();
+    jumpStatus_->setVisible(jump);
+    if (!jump)
+        return;
+    QString message = tr("拖动色带或双击区间调整能量范围。");
+    bool invalid = false;
+    for (const auto &curve : curves) {
+        if (curve.effective.settings.mode != NormalizationMode::EdgeJump)
+            continue;
+        if (!curve.normalized.error.isEmpty()) {
+            message = tr("%1：%2").arg(curve.style.displayName, curve.normalized.error);
+            invalid = true;
+            break;
+        }
+        if (curves.size() == 1 && !curve.normalized.values.isEmpty())
+            message = tr("跳高 = %1").arg(curve.normalized.divisor, 0, 'g', 6) + '\n' + message;
+    }
+    UiTheme::setTone(jumpStatus_, invalid ? UiTheme::Tone::Error : UiTheme::Tone::Neutral);
+    jumpStatus_->setText(message);
 }
 
 void ProjectWindow::setBand(EnergyGroup &entry, RootCanvas::Band band, Range value) const {
@@ -822,7 +1042,12 @@ void ProjectWindow::setBand(EnergyGroup &entry, RootCanvas::Band band, Range val
         entry.window = value;
         entry.autoWindow = false;
     } else if (band == RootCanvas::PreEdge) {
-        entry.normalization.edge = value;
+        if (entry.normalization.mode == NormalizationMode::EdgeStep)
+            entry.normalization.edge = value;
+        else
+            entry.normalization.preEdge = value;
+    } else if (band == RootCanvas::PostEdge) {
+        entry.normalization.postEdge = value;
     } else {
         entry.normalization.baseline = value;
     }
@@ -881,7 +1106,7 @@ bool ProjectWindow::eventFilter(QObject *watched, QEvent *event) {
     const auto type = event->type();
     if (type == QEvent::DragEnter || type == QEvent::DragMove || type == QEvent::Drop) {
         auto *widget = qobject_cast<QWidget *>(watched);
-        if (widget && widget != this && widget->window() == this) {
+        if (widget && widget != this && isVisible() && isAncestorOf(widget) && widget->window() == window()) {
             auto *drag = static_cast<QDropEvent *>(event);
             if (drag->mimeData()->hasUrls()) {
                 if (busy_)
@@ -897,6 +1122,11 @@ bool ProjectWindow::eventFilter(QObject *watched, QEvent *event) {
     if (watched == seriesBar_ && event->type() == QEvent::Resize)
         QTimer::singleShot(0, this, &ProjectWindow::sizeSeriesBar);
     if (event->type() == QEvent::MouseButtonDblClick && splitter_) {
+        for (int i = 0; i < RootCanvas::BandCount; ++i)
+            if (watched == bandLabels_[i]) {
+                editBand(RootCanvas::Band(i), static_cast<QMouseEvent *>(event)->globalPosition().toPoint());
+                return true;
+            }
         for (int i = 1; i <= 2; ++i)
             if (watched == splitter_->handle(i)) {
                 togglePanel(i == 1);
@@ -905,12 +1135,19 @@ bool ProjectWindow::eventFilter(QObject *watched, QEvent *event) {
     }
     if (event->type() == QEvent::KeyPress) {
         const auto *key = static_cast<QKeyEvent *>(event);
-        for (int i = 0; i < 3; ++i)
-            if (watched == bandLabels_[i] && (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {
+        for (int i = 0; i < RootCanvas::BandCount; ++i) {
+            if (watched != bandLabels_[i])
+                continue;
+            if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+                editBand(RootCanvas::Band(i), bandLabels_[i]->mapToGlobal(bandLabels_[i]->rect().center()));
+                return true;
+            }
+            if (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down) {
                 moveBand(RootCanvas::Band(i), (key->key() == Qt::Key_Up ? 1 : -1) *
                          (key->modifiers().testFlag(Qt::ShiftModifier) ? 2. : .2));
                 return true;
             }
+        }
         if (watched == seriesBar_ && key->key() == Qt::Key_Space) {
             selectSeries(itemId(seriesBar_->currentItem()), key->modifiers());
             return true;
@@ -937,7 +1174,8 @@ void ProjectWindow::working(bool active, const QString &message) {
     addGroupButton_->setEnabled(project_ && !busy_);
     addButton_->setEnabled(project_ && !busy_);
     exportButton_->setEnabled(group() && !busy_);
-    settingsAction_->setEnabled(project_ && !busy_);
+    if (settingsAction_)
+        settingsAction_->setEnabled(project_ && !busy_);
     if (active) {
         progress_->setRange(0, 0);
         busyDelay_->start();
@@ -950,7 +1188,7 @@ void ProjectWindow::working(bool active, const QString &message) {
 }
 
 void ProjectWindow::chooseFiles(bool folder) {
-    if (!project_ || busy_)
+    if (busy_)
         return;
     const auto start = settings_.value("compare/lastDirectory").toString();
     QStringList paths;
@@ -961,11 +1199,7 @@ void ProjectWindow::chooseFiles(bool folder) {
     } else {
         paths = QFileDialog::getOpenFileNames(this, tr("添加谱"), start, tr("所有文件 (*)"));
     }
-    if (paths.isEmpty())
-        return;
-    if (!group())
-        addGroup();
-    addFiles(paths);
+    openPaths(paths);
 }
 
 void ProjectWindow::dragEnterEvent(QDragEnterEvent *event) {
@@ -976,22 +1210,42 @@ void ProjectWindow::dragEnterEvent(QDragEnterEvent *event) {
 }
 
 void ProjectWindow::dropEvent(QDropEvent *event) {
-    if (busy_)
-        return;
     QStringList paths;
     for (const auto &url : event->mimeData()->urls())
         if (url.isLocalFile())
             paths.append(url.toLocalFile());
-    if (paths.isEmpty())
-        return;
+    if (browsingSamples() && paths.size() == 1 && QFileInfo(paths.first()).isDir()) {
+        emit sampleDirectoryDropped(paths.first());
+        event->acceptProposedAction();
+    } else if (openPaths(paths))
+        event->acceptProposedAction();
+}
+
+bool ProjectWindow::openPaths(const QStringList &paths, const QHash<QString, QString> &sampleLabels,
+                              const QHash<QString, QString> &projectPaths) {
+    if (paths.isEmpty() || busy_)
+        return false;
+    if (embedded_ && paths.size() == 1 && (paths.first().endsWith(".xri", Qt::CaseInsensitive) ||
+                                           paths.first().endsWith(".sample.json", Qt::CaseInsensitive) ||
+                                           paths.first().endsWith(".workspace.json", Qt::CaseInsensitive))) {
+        emit sessionOpenRequested(paths.first());
+        return true;
+    }
+    if (paths.size() == 1 && paths.first().endsWith(".compare.json", Qt::CaseInsensitive) &&
+        QFileInfo(paths.first()).isFile() && !SpectrumFile::hasHeader(paths.first()))
+        return openProject(paths.first());
     if (!project_)
         startProject();
     if (!group())
         addGroup();
-    if (group()) {
+    if (!group())
+        return false;
+    showSampleBrowser(false);
+    if (sampleLabels.isEmpty())
         addFiles(paths);
-        event->acceptProposedAction();
-    }
+    else
+        scanImport(paths, sampleLabels, projectPaths);
+    return true;
 }
 
 void ProjectWindow::addFiles(const QStringList &paths, bool opening) {
@@ -1042,7 +1296,7 @@ std::optional<Range> ProjectWindow::groupExtent(const EnergyGroup &entry) const 
         const auto file = files_.constFind(series.dataKey());
         if (file == files_.cend() || !file->error.isEmpty() || file->energy.isEmpty() || !file->channels.contains(series.channel))
             return {};
-        const Range span{file->energy.front(), file->energy.back()};
+        const Range span{file->energy.front() + series.energyShiftEv, file->energy.back() + series.energyShiftEv};
         extent = extent ? Range{std::max(extent->low, span.low), std::min(extent->high, span.high)} : span;
     }
     return extent;
@@ -1122,6 +1376,21 @@ void ProjectWindow::rebuildGroups() {
 void ProjectWindow::rebuildSeries() {
     const auto ids = selected();
     seriesBar_->clear();
+    const auto &curves = canvas_->curves();
+    const bool haveQ = std::any_of(curves.cbegin(), curves.cend(), [](const PreparedSeries &curve) {
+        return curve.style.source && curve.style.source->q;
+    });
+    const auto current = group() ? group()->id : QString{};
+    if (seriesList_->property("group").toString() != current) {
+        seriesList_->setProperty("group", current);
+        seriesFilter_->clear();
+        seriesList_->clear();
+    }
+    browserPanel_->setVisible(!overview_ && (curves.size() >= 5 || (haveQ && curves.size() > 1)));
+    sortQ_->setVisible(haveQ);
+    while (seriesList_->count() > curves.size())
+        delete seriesList_->takeItem(seriesList_->count() - 1);
+    int index = 0;
     for (const auto &curve : canvas_->curves()) {
         const auto &entry = curve.style;
         auto *item = new QListWidgetItem(seriesBar_);
@@ -1130,7 +1399,24 @@ void ProjectWindow::rebuildSeries() {
         if (!curve.error.isEmpty())
             notes.prepend(curve.error);
         const bool warning = !notes.isEmpty();
-        item->setToolTip((QStringList{entry.displayName, entry.sourcePath} + notes).join('\n'));
+        QStringList tooltip{entry.displayName, entry.channel};
+        if (entry.source) {
+            const auto details = sourceDetails(*entry.source);
+            if (!details.isEmpty())
+                tooltip.append(details);
+        }
+        tooltip.append(entry.source && entry.source->inProject() ? tr("项目内谱线快照") : entry.sourcePath);
+        item->setToolTip((tooltip + notes).join('\n'));
+        auto *line = index < seriesList_->count() ? seriesList_->item(index) : new QListWidgetItem(seriesList_);
+        ++index;
+        line->setData(Qt::UserRole, entry.id);
+        line->setData(Qt::UserRole + 1, tooltip.join(' '));
+        line->setToolTip(item->toolTip());
+        const auto qText = entry.source && entry.source->q
+            ? QStringLiteral("   q %1").arg(*entry.source->q, 0, 'f', 2) : QString{};
+        line->setText((warning ? QStringLiteral("⚠ ") : QString{}) + entry.displayName + qText);
+        line->setCheckState(entry.visible ? Qt::Checked : Qt::Unchecked);
+        line->setSelected(ids.contains(entry.id));
         item->setData(Qt::AccessibleTextRole, entry.displayName + (warning ? tr("，有问题") : QString{}));
         item->setSizeHint(QSize(std::clamp(seriesBar_->fontMetrics().horizontalAdvance(entry.displayName) + 53, 96, 188), 30));
         auto *chip = named(new QWidget(seriesBar_), "SeriesChip");
@@ -1140,6 +1426,7 @@ void ProjectWindow::rebuildSeries() {
         auto *color = new QLabel(chip);
         QPixmap swatch(12, 12);
         swatch.fill(QColor(entry.colorKey));
+        line->setIcon(QIcon(swatch));
         color->setPixmap(swatch);
         layout->addWidget(color);
         auto *caption = named(new QLabel(chip), "SeriesChipLabel");
@@ -1156,15 +1443,27 @@ void ProjectWindow::rebuildSeries() {
         }
         seriesBar_->setItemWidget(item, chip);
         item->setSelected(ids.contains(entry.id));
-        if (item->isSelected()) {
-            auto colors = seriesBar_->palette();
-            colors.setBrush(QPalette::WindowText, colors.highlightedText());
-            caption->setPalette(colors);
-        }
         if (!ids.isEmpty() && entry.id == ids.last())
             seriesBar_->setCurrentItem(item, QItemSelectionModel::NoUpdate);
     }
+    filterSeries();
     sizeSeriesBar();
+}
+
+void ProjectWindow::filterSeries() {
+    const auto text = seriesFilter_->text().trimmed();
+    int matches = 0, visible = 0;
+    for (int i = 0; i < seriesList_->count(); ++i) {
+        auto *item = seriesList_->item(i);
+        const bool match = item->data(Qt::UserRole + 1).toString().contains(text, Qt::CaseInsensitive);
+        item->setHidden(!match);
+        matches += match;
+        visible += item->checkState() == Qt::Checked;
+    }
+    browserCount_->setText(tr("谱线 %1 / %2 · 显示 %3").arg(matches).arg(seriesList_->count()).arg(visible));
+    showAll_->setEnabled(visible < seriesList_->count());
+    if (!updating_ && !text.isEmpty())
+        seriesList_->clearSelection();
 }
 
 void ProjectWindow::sizeSeriesBar() {
@@ -1233,18 +1532,61 @@ void ProjectWindow::refresh() {
     refreshImportTargets();
 }
 
+void ProjectWindow::previewImport(const ImportRow *entry, const QString &name) {
+    // The preview has its own canvas. It never enters the project, undo history, or export.
+    if (!entry || !group() || !group()->series.isEmpty() || overview_ || !entry->range()) {
+        if (!previewCanvas_->curves().isEmpty()) {
+            previewCanvas_->setData({}, {});
+            loadView();
+        }
+        return;
+    }
+    EnergyGroup preview;
+    preview.window = *entry->range();
+    preview.normalization.mode = NormalizationMode::None;
+    SpectrumSeries trace;
+    trace.id = QStringLiteral("preview");
+    trace.sourcePath = entry->source.path;
+    trace.source = entry->source;
+    trace.channel = entry->column;
+    trace.displayName = name;
+    trace.colorKey = QStringLiteral("#1267ac");
+    trace.available = true;
+    preview.series.append(trace);
+    previewCanvas_->setView({});
+    previewCanvas_->setData(preview, prepare(preview, {{trace.dataKey(), entry->spectrum}}));
+    QStringList details{tr("导入预览 · 原始强度"), name, rangeText(preview.window),
+                        tr("%1 个能量点").arg(entry->spectrum.energy.size())};
+    const auto metadata = sourceDetails(entry->source);
+    if (!metadata.isEmpty())
+        details << metadata;
+    details << QFileInfo(entry->source.path).fileName() << tr("切换清单行可预览其他谱。点击「导入所选」后再应用归一化。");
+    previewDetails_->setText(details.join("\n\n"));
+    loadView();
+}
+
 void ProjectWindow::loadView() {
     const QScopedValueRollback<bool> guard(updating_, true);
     const auto *active = group();
-    view_->setEnabled(active);
-    views_->setCurrentIndex(overview_ && active ? 1 : 0);
-    seriesBar_->setVisible(active && !overview_);
-    view_->setCurrentIndex(overview_ ? 3 : viewMode_);
-    step_->setVisible(active && !overview_ && active->comparison.mode == ComparisonMode::Waterfall);
-    reference_->setVisible(active && !overview_ && active->comparison.mode == ComparisonMode::Ratio);
+    const bool preview = active && active->series.isEmpty() && !overview_ && !previewCanvas_->curves().isEmpty();
+    const bool plot = active && !overview_ && !preview;
+    view_->setEnabled(active && !preview);
+    view_->setVisible(!preview);
+    if (preview)
+        views_->setCurrentWidget(previewCanvas_);
+    else
+        views_->setCurrentIndex(overview_ && active ? 1 : 0);
+    if (preview)
+        inspector_->setCurrentWidget(previewDetails_);
+    else if (inspector_->currentWidget() == previewDetails_)
+        inspector_->setCurrentIndex(0);
+    seriesBar_->setVisible(plot);
+    view_->setCurrentIndex(overview_ ? overviewIndex : viewMode_);
+    step_->setVisible(plot && active->comparison.mode == ComparisonMode::Waterfall);
+    reference_->setVisible(plot && usesReference(active->comparison.mode));
     for (auto *widget : {autoScale_, log_, grid_})
-        widget->setVisible(active && !overview_);
-    findChild<QToolButton *>("ResetView")->setVisible(active && !overview_);
+        widget->setVisible(plot);
+    findChild<QToolButton *>("ResetView")->setVisible(plot);
     if (!active)
         return;
     autoScale_->setChecked(!session().view && !active->plot.xRange && !active->plot.yRange);
@@ -1258,7 +1600,8 @@ void ProjectWindow::controls() {
     addGroupButton_->setEnabled(project_ && !busy_);
     addButton_->setEnabled(project_ && !busy_);
     exportButton_->setEnabled(active && !busy_);
-    settingsAction_->setEnabled(project_ && !busy_);
+    if (settingsAction_)
+        settingsAction_->setEnabled(project_ && !busy_);
     inspector_->setEnabled(active && !overview_);
     problemLink_->setVisible(!issues_.isEmpty());
     problemLink_->setText(QStringLiteral("<a href=\"activate\"><img src=\":/assets/lucide/circle-alert.svg\" width=\"14\" height=\"14\"> %1</a>")
@@ -1270,11 +1613,17 @@ void ProjectWindow::controls() {
     }
 
     groupName_->setText(active->name);
-    for (int i = 0; i < 3; ++i)
-        bandLabels_[i]->setText(rangeText(bandRange(RootCanvas::Band(i))));
-    mode_->setCurrentIndex(int(active->normalization.mode));
-    const bool areaMode = active->normalization.mode == NormalizationMode::Area;
-    percent_->setVisible(areaMode && !mode_->parentWidget()->property("expandedSettings").toBool());
+    const auto &normalization = active->normalization;
+    const bool legacy = normalization.mode == NormalizationMode::EdgeStep;
+    const bool jump = normalization.mode == NormalizationMode::EdgeJump;
+    mode_->button(int(NormalizationMode::EdgeStep))->setVisible(legacy);
+    mode_->button(int(normalization.mode))->setChecked(true);
+    normalizationForm_->setRowVisible(bandLabels_[RootCanvas::PreEdge], jump || legacy);
+    normalizationForm_->setRowVisible(bandLabels_[RootCanvas::PostEdge], jump);
+    resetEdges_->setVisible(jump && (normalization.preEdge || normalization.postEdge));
+    updateBandReadouts(*active);
+    const bool areaMode = normalization.mode == NormalizationMode::Area;
+    percent_->setVisible(areaMode);
     percent_->setChecked(active->normalization.percent);
     groupArea_->setVisible(areaMode);
     groupArea_->setText(tr("A = —"));
@@ -1284,7 +1633,9 @@ void ProjectWindow::controls() {
             groupSources.append(*entry.source);
     QStringList groupNotes;
     if (const auto extent = groupExtent(*active))
-        groupNotes.append(extent->valid() ? tr("组内交集 %1").arg(rangeText(*extent)) : tr("组内能区不相交"));
+        groupNotes.append(extent->valid()
+                              ? (embedded_ ? tr("共有能区 %1") : tr("组内交集 %1")).arg(rangeText(*extent))
+                              : (embedded_ ? tr("所选谱没有共有能区") : tr("组内能区不相交")));
     if (mixedI0(groupSources))
         groupNotes.append(i0Warning());
     groupImportWarning_->setText(groupNotes.join('\n'));
@@ -1294,7 +1645,9 @@ void ProjectWindow::controls() {
     const auto overrides = std::count_if(active->series.cbegin(), active->series.cend(),
         [](const SpectrumSeries &entry) { return entry.normalizationOverride.has_value(); });
     overrideCount_->setVisible(overrides > 0);
-    overrideCount_->setText(tr("%1 条谱保留旧项目中的归一化覆盖。").arg(overrides));
+    overrideCount_->setText(
+        (embedded_ ? tr("%1 条谱保留了旧版的独立归一化设置。") : tr("%1 条谱保留旧项目中的归一化覆盖。"))
+            .arg(overrides));
     xRange_->setText(axisText(active->plot.xRange));
     yRange_->setText(axisText(active->plot.yRange));
     invert_->setChecked(active->plot.invertX);
@@ -1310,6 +1663,7 @@ void ProjectWindow::controls() {
     reference_->setCurrentIndex(std::max(0, reference_->findData(active->comparison.reference)));
 
     const auto ids = selected();
+    isolate_->setEnabled(!ids.isEmpty() && ids.size() < active->series.size());
     const PreparedSeries *first = nullptr;
     qsizetype missing = 0, uncovered = 0;
     bool hasArea = false;
@@ -1331,7 +1685,10 @@ void ProjectWindow::controls() {
     summary_->setProperty("uncovered", uncovered);
     selectedArea_->setText(first && ids.size() == 1 && std::isfinite(first->normalized.area)
         ? tr("A(选中) = %1").arg(first->normalized.area, 0, 'g', 5) : QString{});
-    inspector_->setCurrentIndex(first ? 1 : 0);
+    if (active->series.isEmpty() && !overview_ && !previewCanvas_->curves().isEmpty())
+        inspector_->setCurrentWidget(previewDetails_);
+    else
+        inspector_->setCurrentIndex(first ? 1 : 0);
     if (!first)
         return;
     const auto &entry = first->style;
@@ -1340,10 +1697,18 @@ void ProjectWindow::controls() {
     seriesName_->setText(single ? entry.displayName : tr("已选 %1 条").arg(ids.size()));
     channel_->clear();
     const auto found = files_.constFind(entry.dataKey());
-    if (found != files_.cend())
-        for (const auto &column : found->channels)
-            if (!entry.source || entry.source->detectorGroup.isEmpty() || groupFor(column) == entry.source->detectorGroup)
-                channel_->addItem(column);
+    if (found != files_.cend()) {
+        for (const auto &column : found->channels) {
+            // A crystal's momentum belongs to its detector, not to an arbitrary sibling column.
+            if (entry.source && !entry.source->detectorGroup.isEmpty()) {
+                if (groupFor(column) != entry.source->detectorGroup)
+                    continue;
+            } else if (entry.source && !entry.source->crystal.isEmpty() && column != entry.channel) {
+                continue;
+            }
+            channel_->addItem(column);
+        }
+    }
     if (channel_->findText(entry.channel) < 0)
         channel_->addItem(entry.channel);
     channel_->setCurrentText(entry.channel);
@@ -1356,20 +1721,47 @@ void ProjectWindow::controls() {
     width_->setValue(entry.lineWidth);
     scale_->setValue(entry.scale);
     offset_->setValue(entry.offset);
+    energyShift_->setValue(entry.energyShiftEv);
+    const auto mixed = [&](auto member) {
+        return std::any_of(canvas_->curves().cbegin(), canvas_->curves().cend(), [&](const PreparedSeries &curve) {
+            return ids.contains(curve.style.id) && curve.style.*member != entry.*member;
+        });
+    };
+    smoothing_->setCurrentIndex(mixed(&SpectrumSeries::smoothingWindow) ? -1 : smoothing_->findData(entry.smoothingWindow));
+    smoothingOrder_->setCurrentIndex(mixed(&SpectrumSeries::smoothingOrder) ? -1 : smoothingOrder_->findData(entry.smoothingOrder));
+    smoothingOrder_->setEnabled(smoothing_->currentIndex() != 0);
+    originalPoints_->setVisible(smoothing_->currentIndex() != 0);
+    originalPoints_->setEnabled(!usesReference(active->comparison.mode));
+    const auto mixedPoints = mixed(&SpectrumSeries::showOriginalPoints);
+    originalPoints_->setTristate(mixedPoints);
+    originalPoints_->setCheckState(mixedPoints ? Qt::PartiallyChecked : entry.showOriginalPoints ? Qt::Checked : Qt::Unchecked);
     const auto visibility = std::count_if(canvas_->curves().cbegin(), canvas_->curves().cend(), [&ids](const PreparedSeries &curve) {
         return ids.contains(curve.style.id) && curve.style.visible;
     });
     visible_->setTristate(visibility > 0 && visibility < ids.size());
     visible_->setCheckState(visibility == ids.size() ? Qt::Checked : visibility == 0 ? Qt::Unchecked : Qt::PartiallyChecked);
+    const bool snapshot = entry.source && entry.source->inProject();
     source_->setVisible(single);
-    reloadSource_->setVisible(single);
-    source_->setProperty("path", entry.sourcePath);
-    labelLink(source_, QFileInfo(entry.sourcePath).fileName());
-    source_->setToolTip(entry.sourcePath);
+    reloadSource_->setVisible(single && !snapshot);
+    source_->setProperty("path", snapshot ? QString{} : entry.sourcePath);
+    if (snapshot) {
+        source_->setText(tr("项目内谱线快照"));
+        source_->setToolTip(entry.source->description.isEmpty()
+            ? tr("保留比较时的数值。更新分析后，可从谱线浏览器添加新结果。") : entry.source->description);
+    } else {
+        labelLink(source_, QFileInfo(entry.sourcePath).fileName());
+        source_->setToolTip(entry.sourcePath);
+    }
+    seriesDetails_->setText(entry.source ? sourceDetails(*entry.source) : QString{});
+    seriesDetails_->setVisible(single && !seriesDetails_->text().isEmpty());
     coverage_->setVisible(single);
     coverage_->setText(tr("覆盖率 %1%").arg(first->normalized.coverage * 100, 0, 'f', 1));
     seriesArea_->setVisible(single && std::isfinite(first->normalized.area));
     seriesArea_->setText(tr("A = %1").arg(first->normalized.area, 0, 'g', 5));
+    if (first->effective.settings.mode == NormalizationMode::EdgeJump && !first->normalized.values.isEmpty())
+        seriesArea_->setText(tr("边前均值 = %1\n边后均值 = %2\n跳高 = %3")
+            .arg(first->normalized.preMean, 0, 'g', 6).arg(first->normalized.postMean, 0, 'g', 6)
+            .arg(first->normalized.divisor, 0, 'g', 6));
     seriesError_->setVisible(single);
     auto notes = first->warnings;
     if (!first->error.isEmpty())

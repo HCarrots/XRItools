@@ -69,6 +69,16 @@ void fixtures(const QString &path) {
     H5Dwrite(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, nonfinite);
     H5Dclose(ds);
     H5Sclose(space);
+    hsize_t wideDims[] = {3, 1, 1601};
+    space = H5Screate_simple(3, wideDims, nullptr);
+    ds = H5Dcreate2(file, "wideStack", H5T_IEEE_F64LE, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    QVector<double> detector(3 * 1601, 65535.);
+    detector[0] = NAN;
+    detector[1601 + 1] = INFINITY;
+    detector[3 * 1601 - 1] = -0.25;
+    H5Dwrite(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, detector.constData());
+    H5Dclose(ds);
+    H5Sclose(space);
     H5Lcreate_soft("/absent", file, "broken", H5P_DEFAULT, H5P_DEFAULT);
     H5Lcreate_soft("/", file, "cycle", H5P_DEFAULT, H5P_DEFAULT);
     H5Fclose(file);
@@ -185,6 +195,34 @@ int main(int argc, char **argv) {
     expect(projection.error.isEmpty() && projection.values.first() == 12 && projection.values.last() == 34 &&
                projection.sum == 276,
            "stream frame sum without loading full stack");
+    expect(projection.summedFrames == 2 && projection.starts[0] == 0 && projection.finiteCount == 12,
+           "full stack statistic provenance");
+    std::atomic_int percent{-1};
+    auto part = HdfFile::sumFrames(file, "/cube", cancel, &percent, {1, 1});
+    expect(part.error.isEmpty() && part.width == 4 && part.height == 3 && part.summedFrames == 1 &&
+               part.starts[0] == 1 && part.values.first() == 12 && part.values.last() == 23 &&
+               part.sum == 210 && part.mean == 17.5 && percent == 100,
+           "inclusive one-frame range with local progress");
+    auto transposed = HdfFile::sumFrames(file, "/cube", cancel, nullptr, {0, 1}, true);
+    expect(transposed.error.isEmpty() && transposed.width == 3 && transposed.height == 4 &&
+               transposed.xAxis == 1 && transposed.yAxis == 2 && transposed.values[1] == 20 &&
+               transposed.values[3] == 14 && transposed.sum == projection.sum &&
+               transposed.summedFrames == 2 && transposed.strides == projection.strides,
+           "transpose the sum in detector coordinates");
+    const auto wide = HdfFile::sumFrames(file, "/wideStack", cancel);
+    expect(wide.error.isEmpty() && !wide.sampled && wide.width == 1601 && wide.height == 1 &&
+               std::isnan(wide.values[0]) && std::isinf(wide.values[1]) && wide.finiteCount == 1599 &&
+               wide.minimum == 131069.75 && wide.maximum == 196605. && wide.sum == 1598 * 196605. + 131069.75,
+           "retain all pixels beyond the preview limit and exclude non-finite sums from statistics");
+    const auto tail = HdfFile::sumFrames(file, "/wideStack", cancel, nullptr, {1, -1});
+    expect(tail.error.isEmpty() && tail.summedFrames == 2 && tail.finiteCount == 1600 &&
+               tail.values[0] == 131070. && tail.values.last() == 65534.75,
+           "a non-finite value before the interval cannot affect the selected sum");
+    for (auto range : {FrameRange{-1, 0}, FrameRange{1, 0}, FrameRange{0, 2}, FrameRange{2, -1}}) {
+        const auto invalid = HdfFile::sumFrames(file, "/cube", cancel, &percent, range);
+        expect(!invalid.error.isEmpty() && invalid.values.isEmpty() && percent == 0,
+               "invalid bounds never return a partial frame sum");
+    }
     int visited = 0;
     HdfFile::visitFrames(file, "/cube", cancel, [&](int frame, const double *pixels, int width, int height) {
         const auto preview = HdfFile::read({file, "/cube", {quint64(frame), 0, 0}, 2, 1});
@@ -209,7 +247,7 @@ int main(int argc, char **argv) {
         if (child.name == "cycle")
             cycle = child.group;
     }
-    expect(children.size() == 9 && broken && cycle, "enumerate broken and cyclic links without recursion");
+    expect(children.size() == 10 && broken && cycle, "enumerate broken and cyclic links without recursion");
     auto s = HdfFile::read({file, "/cube", {1, 0, 0}, 2, 1});
     expect(s.error.isEmpty() && s.width == 4 && s.height == 3 && s.values.first() == 12 &&
                s.values.last() == 23 && s.mean == 17.5,

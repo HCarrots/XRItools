@@ -3,6 +3,7 @@ param(
     [string]$Hdf5Root = $QtRoot,
     [string]$BuildDirectory = 'build',
     [string]$OutputDirectory = 'dist\XRI',
+    [string]$RoiSdk,
     [string]$SigningCertificateThumbprint,
     [string]$TimestampUrl = 'http://timestamp.digicert.com'
 )
@@ -39,10 +40,12 @@ if ($PSBoundParameters.ContainsKey('SigningCertificateThumbprint')) {
     if (!$signTool) { throw 'SignTool was not found. Install the Windows SDK signing tools.' }
     if ($TimestampUrl -notmatch '^https?://[^\s]+$') { throw 'TimestampUrl must be an HTTP or HTTPS timestamp service URL.' }
 }
-& "$PSScriptRoot\build.ps1" -QtRoot $QtRoot -Hdf5Root $Hdf5Root -BuildDirectory $BuildDirectory -Test
+if (!$RoiSdk) { $RoiSdk = Join-Path $projectRoot '.deps\roi-native' }
+& "$PSScriptRoot\build.ps1" -QtRoot $QtRoot -Hdf5Root $Hdf5Root -BuildDirectory $BuildDirectory -Test -RoiSdk $RoiSdk
+$RoiSdk = (Resolve-Path -LiteralPath $RoiSdk).Path
 if (![IO.Path]::IsPathRooted($BuildDirectory)) { $BuildDirectory = Join-Path $projectRoot $BuildDirectory }
 if (![IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory = Join-Path $projectRoot $OutputDirectory }
-$executables = @('XRI.exe', 'XRICompare.exe', 'XRIPrediction.exe', 'xri_artifacts.exe')
+$executables = @('XRI.exe', 'XRICompare.exe', 'XRISpot.exe')
 $deploySources = @{}
 $signingCopies = @()
 try {
@@ -71,14 +74,16 @@ try {
         if (Test-Path -LiteralPath $signingCopy) { Remove-Item -LiteralPath $signingCopy }
     }
 }
-$modelSource = "$projectRoot\build\roi-maskrcnn\roi-maskrcnn.pt"
-if (Test-Path -LiteralPath $modelSource -PathType Leaf) {
-    $modelDirectory = Join-Path $OutputDirectory 'models'
-    New-Item -ItemType Directory -Path $modelDirectory -Force | Out-Null
-    Copy-Item -LiteralPath $modelSource -Destination $modelDirectory -Force
-} else {
-    Write-Warning "ROI model weights were not found at $modelSource; spot detection keeps its previous weights."
+$models = Join-Path $OutputDirectory 'models'
+New-Item -ItemType Directory -Force -Path $models | Out-Null
+Copy-Item -LiteralPath "$BuildDirectory\models\roi-maskrcnn.safetensors" -Destination $models -Force
+foreach ($dll in 'c10.dll', 'torch_cpu.dll', 'torch.dll', 'libiomp5md.dll', 'xri_openblas64.dll') {
+    Copy-Item -LiteralPath (Join-Path $BuildDirectory $dll) -Destination $OutputDirectory -Force
 }
+$runtimeNotices = Join-Path $OutputDirectory 'licenses'
+New-Item -ItemType Directory -Path "$runtimeNotices\torchvision" -Force | Out-Null
+Get-ChildItem -LiteralPath "$RoiSdk\notices" -Directory | Copy-Item -Destination $runtimeNotices -Recurse -Force
+Copy-Item -LiteralPath "$RoiSdk\vision-8ac84ee75afb1c327902156b5336f56ad63b7e2f\LICENSE" -Destination "$runtimeNotices\torchvision" -Force
 $foilDirectory = Join-Path $OutputDirectory 'calibration'
 New-Item -ItemType Directory -Path $foilDirectory -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\assets\calibration\target_kapton_55.calibration.h5",
@@ -90,8 +95,6 @@ $qtpaths = @("$QtRoot\bin\qtpaths6.exe", "$QtRoot\bin\qtpaths.exe", "$QtRoot\lib
 if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
 & $deployTool --qtpaths $qtpaths --release --no-translations --no-opengl-sw --compiler-runtime "$OutputDirectory\XRICompare.exe"
 if ($LASTEXITCODE) { throw 'XRICompare Qt deployment failed.' }
-& $deployTool --qtpaths $qtpaths --release --no-translations --no-opengl-sw --compiler-runtime "$OutputDirectory\XRIPrediction.exe"
-if ($LASTEXITCODE) { throw 'XRIPrediction Qt deployment failed.' }
 $qtTranslations = & $qtpaths --query QT_INSTALL_TRANSLATIONS
 if ($LASTEXITCODE -eq 0 -and $qtTranslations) {
     $qtChinese = Join-Path $qtTranslations 'qtbase_zh_CN.qm'
@@ -107,19 +110,21 @@ if (!$cmake) { $cmake = (Get-ChildItem -LiteralPath "$env:ProgramFiles\Microsoft
 if ($LASTEXITCODE) { throw 'Runtime dependency deployment failed.' }
 & $cmake "-DAPP=$OutputDirectory/XRICompare.exe" "-DOUTPUT=$OutputDirectory" "-DSEARCH_PATHS=$QtRoot/bin;$QtRoot/lib/qt6/bin" -P "$PSScriptRoot\copy-runtime.cmake"
 if ($LASTEXITCODE) { throw 'XRICompare runtime dependency deployment failed.' }
-& $cmake "-DAPP=$OutputDirectory/XRIPrediction.exe" "-DOUTPUT=$OutputDirectory" "-DSEARCH_PATHS=$QtRoot/bin;$Hdf5Root/bin;$QtRoot/lib/qt6/bin" -P "$PSScriptRoot\copy-runtime.cmake"
-if ($LASTEXITCODE) { throw 'XRIPrediction runtime dependency deployment failed.' }
+& $cmake "-DAPP=$OutputDirectory/XRISpot.exe" "-DOUTPUT=$OutputDirectory" "-DSEARCH_PATHS=$OutputDirectory;$QtRoot/bin;$Hdf5Root/bin;$QtRoot/lib/qt6/bin" -P "$PSScriptRoot\copy-runtime.cmake"
+if ($LASTEXITCODE) { throw 'Native spot detection runtime deployment failed.' }
 Copy-Item -LiteralPath "$projectRoot\README.md", "$projectRoot\LICENSE", "$projectRoot\THIRD_PARTY.md" -Destination $OutputDirectory -Force
 $docsDirectory = Join-Path $OutputDirectory 'docs'
 New-Item -ItemType Directory -Path $docsDirectory -Force | Out-Null
-Copy-Item -LiteralPath "$projectRoot\docs\data-layout.md", "$projectRoot\docs\artifacts.json",
-    "$projectRoot\docs\spectrum-comparison.md", "$projectRoot\docs\spectrum-prediction.md" -Destination $docsDirectory -Force
-# The portable app loads the Mask R-CNN inference script from scripts/ next to the
-# executable and falls back to the embedded copy, so users can inspect or replace it.
-$scriptsDirectory = Join-Path $OutputDirectory 'scripts'
-New-Item -ItemType Directory -Path $scriptsDirectory -Force | Out-Null
-Copy-Item -LiteralPath "$projectRoot\scripts\roi_maskrcnn.py", "$projectRoot\scripts\export-foil-preset.py",
-    "$projectRoot\scripts\plot-dabax-benchmark.py" -Destination $scriptsDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\docs\workbench.md" -Destination $docsDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\docs\air-image.md" -Destination $docsDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\docs\spectrum-prediction.md" -Destination $docsDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\docs\native-spot-roi.md" -Destination $docsDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\scripts\Start_Spectroscopy.cmd" -Destination $OutputDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\scripts\Start_Prediction.cmd" -Destination $OutputDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\scripts\Start_AirImage.cmd" -Destination $OutputDirectory -Force
+# Native font substitution on some Windows systems collapses the two bundled Noto Sans faces.
+Copy-Item -LiteralPath "$projectRoot\assets\qt.conf" -Destination $OutputDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\docs\data-layout.md", "$projectRoot\docs\artifacts.json", "$projectRoot\docs\spectrum-comparison.md", "$projectRoot\docs\spectroscopy-air.md", "$projectRoot\docs\spectroscopy-extraction.md" -Destination $docsDirectory -Force
 # Conda packages retain their upstream notices in the package cache.
 $binaryNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter '*.dll' | ForEach-Object { [void]$binaryNames.Add($_.Name) }
@@ -176,5 +181,4 @@ foreach ($example in @('DT_Be_ROI.txt', 'imaging.15469.json')) {
 }
 Write-Host "Ready: $OutputDirectory\XRI.exe"
 Write-Host "Ready: $OutputDirectory\XRICompare.exe"
-Write-Host "Ready: $OutputDirectory\XRIPrediction.exe"
-Write-Host "Ready: $OutputDirectory\xri_artifacts.exe"
+Write-Host "Ready: $OutputDirectory\XRISpot.exe"

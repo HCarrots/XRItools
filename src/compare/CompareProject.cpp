@@ -15,7 +15,8 @@
 
 namespace compare {
 namespace {
-const auto schema = QString::fromLatin1(ConfigDoc::info(ConfigDoc::Type::CompareProject).name);
+constexpr auto projectFormat = ConfigDoc::info(ConfigDoc::Type::CompareProject);
+const auto schema = QString::fromLatin1(projectFormat.name);
 
 QJsonArray encodeRange(Range range) {
     return {range.low, range.high};
@@ -29,6 +30,7 @@ QJsonValue encodeRange(const std::optional<Range> &range) {
 
 QJsonObject encodeNormalization(const Normalization &n) {
     return {{"mode", modeKey(n.mode)}, {"percent", n.percent}, {"edge", encodeRange(n.edge)},
+            {"preEdge", encodeRange(n.preEdge)}, {"postEdge", encodeRange(n.postEdge)},
             {"baseline", QJsonObject{{"enabled", n.baselineEnabled}, {"range", encodeRange(n.baseline)}}}};
 }
 
@@ -83,7 +85,7 @@ struct JsonObject {
 
 NormalizationMode decodeMode(const QString &name) {
     for (auto mode : {NormalizationMode::None, NormalizationMode::Area,
-                      NormalizationMode::Peak, NormalizationMode::EdgeStep})
+                      NormalizationMode::Peak, NormalizationMode::EdgeStep, NormalizationMode::EdgeJump})
         if (modeKey(mode) == name)
             return mode;
     JsonObject::fail(QStringLiteral("normalization.mode"));
@@ -95,6 +97,8 @@ Normalization decodeNormalization(const JsonObject &object, Range window) {
     result.mode = decodeMode(object.string("mode"));
     result.percent = object.boolean("percent");
     result.edge = object.optionalRange("edge").value_or(window);
+    result.preEdge = object.optionalRange("preEdge");
+    result.postEdge = object.optionalRange("postEdge");
     if (object.data.contains("baseline")) {
         const auto baseline = object.object("baseline");
         result.baselineEnabled = baseline.boolean("enabled");
@@ -104,7 +108,7 @@ Normalization decodeNormalization(const JsonObject &object, Range window) {
 }
 
 ComparisonMode decodeComparison(const QString &name) {
-    for (auto mode : {ComparisonMode::Overlay, ComparisonMode::Waterfall, ComparisonMode::Ratio})
+    for (auto mode : {ComparisonMode::Overlay, ComparisonMode::Waterfall, ComparisonMode::Ratio, ComparisonMode::Difference})
         if (comparisonKey(mode) == name)
             return mode;
     JsonObject::fail(QStringLiteral("comparison.mode"));
@@ -137,6 +141,8 @@ QJsonObject encodeSource(const SourceSnapshot &source) {
         fields.insert("edge_group", source.edge);
     if (source.edgeConfirmed)
         fields.insert("edge_group_confirmed", true);
+    if (source.external)
+        fields.insert("external", true);
     if (!source.sample.isEmpty())
         fields.insert("sample_name", source.sample);
     if (source.step)
@@ -147,10 +153,24 @@ QJsonObject encodeSource(const SourceSnapshot &source) {
         fields.insert("normalize_elastic", *source.normalizeElastic);
     if (!source.modules.isEmpty())
         fields.insert("modules", QJsonArray::fromStringList(source.modules));
+    if (!source.scans.isEmpty())
+        fields.insert("scans", QJsonArray::fromStringList(source.scans));
+    if (!source.module.isEmpty())
+        fields.insert("module", source.module);
+    if (!source.crystal.isEmpty())
+        fields.insert("crystal", source.crystal);
+    if (source.crystalConflict)
+        fields.insert("crystal_conflict", true);
+    if (source.q)
+        fields.insert("q_ave_A^-1", *source.q);
+    if (source.dq)
+        fields.insert("dq_ave_A^-1", *source.dq);
     if (!source.detectorGroup.isEmpty())
         fields.insert("detector_group", source.detectorGroup);
     if (!source.quantity.isEmpty())
         fields.insert("quantity", source.quantity);
+    if (!source.description.isEmpty())
+        fields.insert("description", source.description);
     return fields;
 }
 
@@ -174,9 +194,11 @@ SourceSnapshot decodeSource(const JsonObject &fields) {
     source.contentSha256 = fields.data.value("content_sha256").toString().toLatin1();
     source.edge = fields.data.value("edge_group").toString();
     source.edgeConfirmed = fields.boolean("edge_group_confirmed");
+    source.external = fields.boolean("external");
     source.sample = fields.data.value("sample_name").toString();
     source.detectorGroup = fields.data.value("detector_group").toString();
     source.quantity = fields.data.value("quantity").toString();
+    source.description = fields.data.value("description").toString();
     if (fields.data.contains("energy_step_eV"))
         source.step = fields.number("energy_step_eV", 0);
     if (fields.data.contains("normalize_xrs"))
@@ -185,6 +207,15 @@ SourceSnapshot decodeSource(const JsonObject &fields) {
         source.normalizeElastic = fields.boolean("normalize_elastic");
     for (const auto &module : fields.data.value("modules").toArray())
         source.modules.append(module.toString());
+    for (const auto &scan : fields.data.value("scans").toArray())
+        source.scans.append(scan.toString());
+    source.module = fields.data.value("module").toString();
+    source.crystal = fields.data.value("crystal").toString();
+    source.crystalConflict = fields.boolean("crystal_conflict");
+    if (fields.data.contains("q_ave_A^-1"))
+        source.q = fields.number("q_ave_A^-1", 0);
+    if (fields.data.contains("dq_ave_A^-1"))
+        source.dq = fields.number("dq_ave_A^-1", 0);
     return source;
 }
 
@@ -244,6 +275,7 @@ QString comparisonKey(ComparisonMode mode) {
     case ComparisonMode::Overlay: return QStringLiteral("overlay");
     case ComparisonMode::Waterfall: return QStringLiteral("waterfall");
     case ComparisonMode::Ratio: return QStringLiteral("ratio");
+    case ComparisonMode::Difference: return QStringLiteral("difference");
     }
     return {};
 }
@@ -282,8 +314,19 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
         error = QCoreApplication::translate("CompareProject", "项目 JSON 无效：%1").arg(parse.errorString());
         return false;
     }
-    const JsonObject root{document.object()};
-    if (root.data.value("schema") != schema || root.data.value("version") != ConfigDoc::info(ConfigDoc::Type::CompareProject).version) {
+    return decode(document.object(), path, project, error);
+}
+
+bool CompareProject::fromState(const QJsonObject &state, CompareProject &project, QString &error) {
+    auto data = state;
+    data["schema"] = schema;
+    data["name"] = QCoreApplication::translate("CompareProject", "数据比较");
+    return decode(data, {}, project, error);
+}
+
+bool CompareProject::decode(const QJsonObject &value, const QString &path, CompareProject &project, QString &error) {
+    const JsonObject root{value};
+    if (root.data.value("schema") != schema || root.data.value("version") != projectFormat.version) {
         error = QCoreApplication::translate("CompareProject", "仅支持 xri.compare.project 版本 1。");
         return false;
     }
@@ -337,12 +380,24 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
                     const auto key = series.dataKey();
                     if (!loaded.sourceCache.contains(key) && cache.contains(key))
                         loaded.sourceCache.insert(key, decodeFile(JsonObject{cache.value(key).toObject()}));
+                    if (series.source->inProject() && (series.sourcePath != series.source->path || !loaded.sourceCache.contains(key)))
+                        JsonObject::fail(QStringLiteral("source_cache"));
                     series.available = QFileInfo(series.sourcePath).isFile() || loaded.sourceCache.contains(key);
                 }
                 series.displayName = fields.string("label");
                 series.colorKey = fields.string("color");
                 series.marker = fields.string("marker");
                 series.offset = fields.number("offset", 0);
+                series.energyShiftEv = fields.number("energy_shift_eV", 0);
+                const double points = fields.number("smoothing_points", 0);
+                const double order = fields.number("smoothing_order", 2);
+                if (std::abs(series.energyShiftEv) > 1e6 ||
+                    (points != 0 && (points < 5 || points > 51 || std::fmod(points, 2.) != 1.)) ||
+                    (order != 2 && order != 3))
+                    JsonObject::fail(QStringLiteral("smoothing / energy_shift_eV"));
+                series.smoothingWindow = int(points);
+                series.smoothingOrder = int(order);
+                series.showOriginalPoints = fields.boolean("show_original_points", true);
                 series.scale = fields.number("scale", 1);
                 series.lineWidth = fields.number("lineWidth", 2);
                 if (!(series.lineWidth > 0 && series.lineWidth <= 20))
@@ -371,7 +426,7 @@ bool CompareProject::load(const QString &path, CompareProject &project, QString 
     }
 }
 
-bool CompareProject::save(const QString &path, QString &error) const {
+QJsonObject CompareProject::encode(const QString &path) const {
     const QDir directory = QFileInfo(path).absoluteDir();
     QJsonArray groupsJson;
     QJsonObject cache;
@@ -384,14 +439,22 @@ bool CompareProject::save(const QString &path, QString &error) const {
                 object.insert("window", encodeRange(series.normalizationOverride->window));
                 over = object;
             }
-            auto storedPath = directory.relativeFilePath(series.sourcePath);
-            if (!series.available && !series.originalPath.isEmpty() &&
+            auto storedPath = path.isEmpty() ? series.sourcePath : directory.relativeFilePath(series.sourcePath);
+            if (!path.isEmpty() && !series.available && !series.originalPath.isEmpty() &&
                 QDir::cleanPath(directory.absoluteFilePath(series.originalPath)) == series.sourcePath)
                 storedPath = series.originalPath;
             QJsonObject record{{"id", series.id}, {"path", storedPath},
                 {"channel", series.channel}, {"label", series.displayName}, {"color", series.colorKey},
                 {"marker", series.marker}, {"lineWidth", series.lineWidth}, {"offset", series.offset},
                 {"scale", series.scale}, {"visible", series.visible}, {"normalizationOverride", over}};
+            if (series.energyShiftEv != 0.)
+                record.insert("energy_shift_eV", series.energyShiftEv);
+            if (series.smoothingWindow)
+                record.insert("smoothing_points", series.smoothingWindow);
+            if (series.smoothingOrder != 2)
+                record.insert("smoothing_order", series.smoothingOrder);
+            if (!series.showOriginalPoints)
+                record.insert("show_original_points", false);
             if (series.source) {
                 record.insert("source", encodeSource(*series.source));
                 const auto key = series.dataKey();
@@ -414,10 +477,21 @@ bool CompareProject::save(const QString &path, QString &error) const {
     QJsonArray attachmentJson;
     for (const auto &source : attachments)
         attachmentJson.append(encodeSource(source));
-    const QJsonDocument document(QJsonObject{{"schema", schema}, {"version", ConfigDoc::info(ConfigDoc::Type::CompareProject).version}, {"name", name},
+    return QJsonObject{{"schema", schema}, {"version", projectFormat.version}, {"name", name},
         {"defaults", QJsonObject{{"normalization", modeKey(defaults.normalization)},
             {"window", encodeRange(defaults.window)}, {"widthMm", defaults.widthMm}}},
-        {"activeGroup", activeGroup}, {"groups", groupsJson}, {"attachments", attachmentJson}, {"source_cache", cache}});
+        {"activeGroup", activeGroup}, {"groups", groupsJson}, {"attachments", attachmentJson}, {"source_cache", cache}};
+}
+
+QJsonObject CompareProject::state() const {
+    auto value = encode({});
+    value.remove("schema");
+    value.remove("name");
+    return value;
+}
+
+bool CompareProject::save(const QString &path, QString &error) const {
+    const QJsonDocument document(encode(path));
     QSaveFile file(path);
     const QByteArray bytes = document.toJson();
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {

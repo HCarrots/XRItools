@@ -11,7 +11,7 @@ QString WorkspacePaths::newPath(Workflow workflow, Kind kind, const QString &sou
     const QFileInfo file(name);
     const auto relative = SavePaths::uniqueFile(workflow, kind, QFileInfo(source.trimmed()).completeBaseName(),
                                                 file.baseName(), file.completeSuffix());
-    return relative.isEmpty() ? QString{} : QDir(root()).filePath(relative);
+    return relative.isEmpty() ? QString{} : QDir(SavePaths::outputRoot()).filePath(relative);
 }
 
 QString WorkspacePaths::saveFile(QWidget *parent, Workflow workflow, Kind kind, const QString &source,

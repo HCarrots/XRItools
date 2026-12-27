@@ -2,6 +2,7 @@ param(
     [string]$QtRoot = "$env:USERPROFILE\miniconda3\envs\xrsabre\Library",
     [string]$Hdf5Root = $QtRoot,
     [string]$BuildDirectory = "build",
+    [string]$RoiSdk,
     [switch]$Clean,
     [switch]$Test,
     [switch]$Run
@@ -53,6 +54,12 @@ if (Test-Path -LiteralPath $cache -PathType Leaf) {
         }
     }
 }
+if (!$RoiSdk) { $RoiSdk = Join-Path $projectRoot '.deps\roi-native' }
+if (!(Test-Path -LiteralPath "$RoiSdk\libtorch\share\cmake\Torch\TorchConfig.cmake")) {
+    & "$PSScriptRoot\prepare-roi-sdk.ps1" -Destination $RoiSdk
+}
+$RoiSdk = (Resolve-Path -LiteralPath $RoiSdk).Path
+$configureOptions += @('-DXRI_ROI_NATIVE=ON', "-DXRI_ROI_SDK:PATH=$RoiSdk")
 & $cmake @configureOptions -S $projectRoot -B $BuildDirectory -G Ninja '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_PREFIX_PATH=$QtRoot" "-DHDF5_ROOT=$Hdf5Root" '-DHDF5_USE_STATIC_LIBRARIES=OFF'
 if ($LASTEXITCODE) { throw 'CMake configuration failed.' }
 if ($Clean) {

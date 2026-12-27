@@ -1494,6 +1494,7 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
         incidentWaveNumbers.append(AnalyzerGeometry::waveNumber(energy));
     }
     model->diagnostics = {{"input_validation", validation.report}, {"geometry_source", source},
+                          {"I0_ref", BondDirect::monitorReference(validation.sample.monitor, stop)},
                           {"x_coordinate", reference ? "absolute" : "relative"},
                           {"anchor", reference ? QJsonValue("reference_intercept") : analytic["anchor"]},
                           {"module_angles_degrees", usedAngles},
@@ -1549,10 +1550,12 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
             elasticSettings.elasticI0 = "/entry/data/" + acquisition["monitor"].toString();
             elasticSettings.normalizeElastic = ImagingH5(elasticFile).contains(elasticSettings.elasticI0);
             const auto elasticFits = Spectroscopy::fitElasticRois(elasticSettings,
-                "/entry/data/" + acquisition["detector"].toString(), validation.sample.imageSize, masks, stop, progress);
+                "/entry/data/" + acquisition["detector"].toString(), validation.sample.imageSize, masks, stop, progress,
+                &model->elasticScan);
             QJsonObject peaks;
             for (qsizetype i = 0; i < keys.size(); ++i) {
                 const auto &fit = elasticFits[i];
+                model->elasticFits.insert(keys[i], fit);
                 if (fit.accepted)
                     optics[keys[i]].energy = fit.centerKev;
                 peaks[keys[i]] = QJsonObject{{"accepted", fit.accepted}, {"center_kev", fit.centerKev},
@@ -1563,12 +1566,18 @@ std::shared_ptr<const DirectSpatial> BondImaging::prepareGeometry(
         }
     }
     QMap<QString, BondDirect::Optics> resolvedOptics;
+    QJsonObject energyZeroSource;
     for (const auto &roi : validation.rois) {
         cancel(stop);
-        if (!roi.excluded && (!reference || fits.models.contains(roi.key)))
-            resolvedOptics.insert(roi.key, BondDirect::crystalOptics(optics, direct, roi, moduleAngles,
-                                                                   incidentWaveNumbers, stop));
+        if (roi.excluded || (reference && !fits.models.contains(roi.key)))
+            continue;
+        const auto resolved = BondDirect::crystalOptics(optics, direct, roi, moduleAngles, incidentWaveNumbers, stop);
+        resolvedOptics.insert(roi.key, resolved);
+        energyZeroSource[roi.key] = model->elasticFits.value(roi.key).accepted ? "elastic"
+                                   : std::isfinite(optics.value(roi.key).energy) ? "table"
+                                   : std::isfinite(resolved.energy) ? "fallback" : "missing";
     }
+    model->diagnostics["energy_zero_source"] = energyZeroSource;
     if (fitMagnification) {
         QVector<double> estimates;
         QJsonObject perCrystal;
@@ -1685,7 +1694,7 @@ ImagingResult Imaging::run(const QJsonObject &supplied, const std::atomic_bool &
         const auto allocated = SavePaths::uniqueDirectory(SavePaths::Workflow::Imaging, SavePaths::Kind::Result,
                                                           sample.completeBaseName(), "imaging");
         destination = allocated.isEmpty() ? SavePaths::newResultDirectory(sample.absolutePath(), "imaging")
-                                          : QDir(SavePaths::root()).filePath(allocated);
+                                          : QDir(SavePaths::outputRoot()).filePath(allocated);
     }
     ImagingResult result;
     RunDirectory::commit(destination, "imaging", [&](const QString &directory) {

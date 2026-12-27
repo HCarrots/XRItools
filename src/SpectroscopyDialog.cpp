@@ -1,6 +1,7 @@
 #include "SpectroscopyDialog.h"
+#include "SpectroscopySession.h"
+#include "AirBackgroundPanel.h"
 #include "ImagingIO.h"
-#include "RoiDialog.h"
 #include "ScientificPlot.h"
 #include "SpectralMaskDialog.h"
 #include "SpectrumPlot.h"
@@ -9,7 +10,6 @@
 #include "WorkspacePaths.h"
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QMetaMethod>
 #include <QMetaProperty>
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
@@ -26,8 +26,7 @@ enum WorkflowPage { InputsPage, MasksPage, ElasticPage, XrsPage, RawPage, Compto
 constexpr auto manualCalculationKey = "manual_calculation_pending";
 const QStringList manualCalculationSteps{"masks", "elastic", "xrs", "combine", "compton", "background"};
 constexpr int pageForJob(int job) { return job + ElasticPage; }
-enum RawSpectrumView { TotalAndModules = -1, AllCrystals = -2, AllModules = -3 };
-const auto moduleCrystalsPrefix = QStringLiteral("crystals:");
+enum RawSpectrumView { TotalAndModules = -1, AllCrystals = -2, AllModules = -3, AirComparison = -4 };
 QString number(double v) {
     return std::isfinite(v) ? QString::number(v, 'g', 9) : QStringLiteral("—");
 }
@@ -55,9 +54,20 @@ void configureTable(QTableWidget *t, const QStringList &headers) {
     t->setAlternatingRowColors(true);
     t->setSelectionBehavior(QAbstractItemView::SelectRows);
     t->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    t->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    WorkflowUi::enableTableCopy(t);
     t->verticalHeader()->hide();
     t->horizontalHeader()->setStretchLastSection(true);
 }
+QGroupBox *editorBody(QDialog *editor, const QString &title) {
+    editor->setWindowTitle(title);
+    auto *frame = new QGroupBox(title);
+    auto *layout = new QVBoxLayout(editor);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(frame);
+    return frame;
+}
+
 QWidget *scrollPanel(QWidget *body) {
     auto s = new QScrollArea;
     s->setWidgetResizable(true);
@@ -126,36 +136,43 @@ bool validConfigValue(QWidget *editor, const QJsonValue &value) {
         return value.toInt(-1) >= 0 && value.toInt(-1) < combo->count();
     return true;
 }
-void appendScan(QListWidget *list, const QString &path, bool enabled) {
-    auto item = new QListWidgetItem(QFileInfo(path).fileName());
-    item->setToolTip(path);
-    item->setData(Qt::UserRole, path);
-    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-    item->setCheckState(enabled ? Qt::Checked : Qt::Unchecked);
-    list->addItem(item);
-}
 QString scanPathKey(const QString &path) {
     const QFileInfo file(path);
     const auto canonical = file.canonicalFilePath();
     return canonical.isEmpty() ? file.absoluteFilePath() : canonical;
 }
+void appendScan(QListWidget *list, const QString &path, bool enabled) {
+    auto item = new QListWidgetItem(QFileInfo(path).fileName());
+    item->setToolTip(path);
+    item->setData(Qt::UserRole, path);
+    item->setData(Qt::UserRole + 1, scanPathKey(path));
+    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+    item->setCheckState(enabled ? Qt::Checked : Qt::Unchecked);
+    list->addItem(item);
+}
 } // namespace
 
-SpectroscopyDialog::SpectroscopyDialog(const QString &initialFile, QWidget *parent) : QDialog(parent) {
+SpectroscopyDialog::SpectroscopyDialog(const QString &initialFile, QWidget *parent, const QString &sampleId)
+    : AnalysisPage(parent), m_sampleId(sampleId) {
     setObjectName("SpectroscopyWorkbench");
     setWindowTitle(tr("谱学处理 — XRI"));
-    setWindowFlag(Qt::Window);
-    resize(1280, 860);
-    setMinimumSize(980, 650);
+    if (isWindow()) {
+        resize(1280, 860);
+        setMinimumSize(960, 610);
+    }
     buildUi();
+    connect(this, &AnalysisPage::detailChanged, this, &SpectroscopyDialog::refreshContext);
     connect(&m_watcher, &QFutureWatcher<Work>::finished, this, [this] {
         auto work = m_watcher.result();
         m_busy = false;
         m_tabs->setEnabled(true);
         m_progress->hide();
+        m_air->showMessage({}, false);
         if (!work.error.isEmpty() || m_cancel.load()) {
             m_nextPage = -1;
             message(work.error.isEmpty() ? tr("已取消。") : work.error, !work.error.isEmpty());
+            if (work.error.isEmpty())
+                m_air->showMessage(statusText(), false);
             refreshState();
             return;
         }
@@ -206,6 +223,29 @@ SpectroscopyDialog::SpectroscopyDialog(const QString &initialFile, QWidget *pare
                 for (const auto &scan : m_scans)
                     m_scanChoice->addItem(QFileInfo(scan.file).fileName());
             }
+            const auto &first = m_scans.first();
+            if (!m_manualCrystalPreview) {
+                // A crystal can pass the elastic fit and still have no inelastic signal.
+                // This selects only the initial display, never the integration mask.
+                const QSignalBlocker block(m_crystalChoice);
+                int candidate = -1;
+                for (int r = 0; r < m_calibration.fits.size(); ++r) {
+                    if (!m_calibration.fits.at(r).accepted)
+                        continue;
+                    const auto signal = first.intensity(r, m_extractionSettings.useFilter);
+                    if (!std::any_of(signal.cbegin(), signal.cend(), [](double v) { return std::isfinite(v) && v != 0.; }))
+                        continue;
+                    if (candidate < 0)
+                        candidate = r;
+                    if (first.air.isEmpty() || first.air.at(r).applied()) {
+                        m_crystalChoice->setCurrentIndex(r);
+                        candidate = -1;
+                        break;
+                    }
+                }
+                if (candidate >= 0)
+                    m_crystalChoice->setCurrentIndex(candidate);
+            }
             refreshScanCurves();
             refreshImages();
             selectStep(XrsPage);
@@ -225,11 +265,19 @@ SpectroscopyDialog::SpectroscopyDialog(const QString &initialFile, QWidget *pare
             int count = 0;
             for (bool v : m_result.included)
                 count += v;
-            message(tr("叠加完成：%1 个晶体，%2 个能量点，范围 %3 至 %4 eV。多扫描与晶体均求和。")
-                        .arg(count)
-                        .arg(m_result.total.size())
-                        .arg(number(m_result.energyTransferEv.first()),
-                             number(m_result.energyTransferEv.last())));
+            auto summary =
+                tr("叠加完成：%1 个晶体，%2 个能量点，范围 %3 至 %4 eV。多扫描与晶体均求和。")
+                    .arg(count)
+                    .arg(m_result.total.size())
+                    .arg(number(m_result.energyTransferEv.first()), number(m_result.energyTransferEv.last()));
+            if (!m_result.airProcessing.isEmpty())
+                summary += tr(" 空气本底已扣 %1 个，保留原谱 %2 个。")
+                               .arg(m_result.airProcessing["applied_crystals"].toArray().size())
+                               .arg(m_result.airProcessing["skipped_crystals"].toArray().size());
+            const auto negative = m_result.airProcessing.value("negative_mean_crystals").toArray();
+            if (!negative.isEmpty())
+                summary += tr(" %1 个晶体扣后均值为负，请检查纳入表。").arg(negative.size());
+            message(summary);
         }
         refreshState();
         if (m_nextPage >= 0)
@@ -245,9 +293,24 @@ bool SpectroscopyDialog::isBusy() const {
     return m_busy || (m_processing && m_processing->isBusy());
 }
 
+void SpectroscopyDialog::keyPressEvent(QKeyEvent *event) {
+    auto *field = focusWidget();
+    if (field == m_scanFilter && event->key() == Qt::Key_Escape) {
+        m_scanFilter->clear();
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
 SpectroscopyDialog::~SpectroscopyDialog() {
     m_cancel.store(true);
     m_watcher.waitForFinished();
+    // The tool may have been reparented to the main workspace stack.
+    delete m_air.data();
+}
+AirBackgroundPanel *SpectroscopyDialog::airBackground() const {
+    return m_air.data();
 }
 void SpectroscopyDialog::selectStep(int step) {
     if (step == ComptonPage && !m_measureCompton->isChecked())
@@ -266,13 +329,76 @@ void SpectroscopyDialog::message(const QString &text, bool error) {
                       : !isBusy() ? UiTheme::Tone::Neutral
                       : m_busy && m_cancel.load() ? UiTheme::Tone::Stop : UiTheme::Tone::Ready;
     UiTheme::setStatus(m_status, text, tone);
+    if (m_air && (m_busy || (error && m_air->isVisible())))
+        m_air->showMessage(text, error);
     emit statusChanged(text);
 }
 
 void SpectroscopyDialog::buildUi() {
-    auto root = new QVBoxLayout(this);
+    auto root = new QVBoxLayout(steps());
     WorkflowUi::compact(root);
-    m_tabs = new QTabWidget;
+    auto *context = new QFrame;
+    context->setObjectName("SpectrumContext");
+    auto *contextRow = new QHBoxLayout(context);
+    WorkflowUi::compact(contextRow);
+    auto *groupLabel = new QLabel(tr("当前测量"));
+    groupLabel->setProperty("sectionTitle", true);
+    contextRow->addWidget(groupLabel);
+    m_groupChoice = new QComboBox;
+    m_groupChoice->setObjectName("ActiveSpectrumGroup");
+    m_groupChoice->setAccessibleName(tr("当前测量"));
+    m_groupChoice->setPlaceholderText(tr("选择测量"));
+    m_groupChoice->setMinimumContentsLength(10);
+    m_groupChoice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_groupChoice->setMinimumWidth(112);
+    m_groupChoice->setMaximumWidth(220);
+    contextRow->addWidget(m_groupChoice, 1);
+    connect(m_groupChoice, &QComboBox::activated, this, &SpectroscopyDialog::switchEdgeGroup);
+    m_groupInfo = new QLabel;
+    m_groupInfo->setObjectName("ActiveSpectrumSummary");
+    m_groupInfo->setTextFormat(Qt::PlainText);
+    m_groupInfo->setProperty("muted", true);
+    contextRow->addSpacing(4);
+    contextRow->addWidget(m_groupInfo);
+    m_guidance = new QLabel;
+    m_guidance->setTextFormat(Qt::PlainText);
+    m_guidance->setObjectName("SpectrumNextAction");
+    m_guidance->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_guidance->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_guidance->setWordWrap(true);
+    contextRow->addWidget(m_guidance, 3);
+    m_linkMonitor = new QToolButton;
+    m_linkMonitor->setText(tr("联动 I₀"));
+    m_linkMonitor->setObjectName("LinkIncidentEnergy");
+    m_linkMonitor->setCheckable(true);
+    m_linkMonitor->setChecked(true);
+    m_linkMonitor->setToolTip(tr("两图联动显示入射能量光标和横轴范围，各自保留纵轴范围。"));
+    contextRow->addWidget(m_linkMonitor);
+    m_lockEnergy = WorkflowUi::tool("sliders-horizontal", tr("切换预览谱时保留相同单位的横轴范围"));
+    m_lockEnergy->setObjectName("LockSpectrumX");
+    m_lockEnergy->setText(tr("固定横轴"));
+    m_lockEnergy->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_lockEnergy->setCheckable(true);
+    contextRow->addWidget(m_lockEnergy);
+    m_resetPlots = WorkflowUi::tool("rotate-ccw", tr("复位当前页的图谱范围"));
+    m_resetPlots->setObjectName("ResetSpectrumView");
+    m_resetPlots->setText(tr("复位"));
+    m_resetPlots->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    contextRow->addWidget(m_resetPlots);
+    auto *guide = new QToolButton;
+    guide->setObjectName("SpectrumShortcuts");
+    guide->setText("?");
+    guide->setToolTip(tr("操作与快捷键…") + "  (F1)");
+    guide->setAccessibleName(guide->toolTip());
+    if (isWindow())
+        guide->setShortcut(QKeySequence("F1"));
+    connect(guide, &QToolButton::clicked, this, [this] {
+        WorkflowUi::showGuide(window(), WorkflowUi::GuidePage::Spectroscopy);
+    });
+    contextRow->addWidget(guide);
+    root->addWidget(context);
+    m_tabs = new WorkflowUi::StageTabs({tr("数据与 ROI"), tr("掩膜"), tr("弹性标定"), QString(),
+                                        tr("原始谱"), "Compton", tr("背景"), tr("近边结构")});
     m_tabs->setObjectName("SpectroscopySteps");
     m_tabs->setUsesScrollButtons(true);
     auto importConfig = WorkflowUi::button("folder-open", tr("载入已有方案…"));
@@ -283,12 +409,16 @@ void SpectroscopyDialog::buildUi() {
     connect(importConfig, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(
             this, tr("载入已有方案"), WorkspacePaths::directory(Workflow::Spectroscopy, Kind::Config),
-            "JSON (*.json)");
+            m_sampleSaving ? tr("XRI 项目与配置 (*.xri *.json)") : QStringLiteral("JSON (*.json)"));
         if (!path.isEmpty())
             importConfiguration(path);
     });
     connect(m_saveConfig, &QPushButton::clicked, this, [this] {
-        const auto name = sampleStem() + "_spectroscopy_groups.config.json";
+        if (m_sampleSaving) {
+            emit sampleSaveRequested();
+            return;
+        }
+        const auto name = sampleStem() + "_spectroscopy.config.json";
         const auto path = SavePaths::saveConfigDialog(this, Workflow::Spectroscopy, {},
                                                    tr("保存谱学配置"), name, "JSON (*.json)");
         if (!path.isEmpty())
@@ -298,12 +428,20 @@ void SpectroscopyDialog::buildUi() {
     auto inputs = new QWidget;
     auto inputLayout = new QHBoxLayout(inputs);
     WorkflowUi::compact(inputLayout);
+    auto *inputSplit = new QSplitter(Qt::Horizontal);
+    inputSplit->setObjectName("SpectroscopyInputSplit");
+    inputSplit->setChildrenCollapsible(false);
+    inputLayout->addWidget(inputSplit);
     auto forms = new QWidget;
     auto formLayout = new QVBoxLayout(forms);
+    WorkflowUi::compact(formLayout);
     auto filesGroup = new QGroupBox(tr("弹性参考与共用 ROI"));
     auto fileForm = new QFormLayout(filesGroup);
+    WorkflowUi::compact(fileForm);
     m_elasticFile = new QLineEdit;
     m_elasticFile->setObjectName("ElasticFile");
+    m_elasticFile->setPlaceholderText(tr("选择弹性参考扫描"));
+    connect(m_elasticFile, &QLineEdit::textChanged, m_elasticFile, &QWidget::setToolTip);
     auto browse = new QPushButton(tr("选择…"));
     auto fileRow = new QWidget;
     auto fl = new QHBoxLayout(fileRow);
@@ -322,6 +460,8 @@ void SpectroscopyDialog::buildUi() {
     m_roiPath = new QLineEdit;
     m_roiPath->setObjectName("SpectrumRoiScheme");
     m_roiPath->setReadOnly(true);
+    m_roiPath->setPlaceholderText(tr("载入方案或选取 ROI"));
+    connect(m_roiPath, &QLineEdit::textChanged, m_roiPath, &QWidget::setToolTip);
     auto load = WorkflowUi::button("folder-open", tr("载入 ROI…"));
     auto edit = WorkflowUi::button("scan", tr("选取 ROI…"));
     edit->setObjectName("EditSpectrumRoi");
@@ -382,16 +522,7 @@ void SpectroscopyDialog::buildUi() {
             message(tr("请先选择弹性扫描。"), true);
             return;
         }
-        if (isSignalConnected(QMetaMethod::fromSignal(&SpectroscopyDialog::roiRequested))) {
-            emit roiRequested(m_elasticFile->text());
-            return;
-        }
-        RoiDialog dialog(m_elasticFile->text(), tr("谱学数据处理"), this);
-        dialog.exec();
-        if (QFileInfo(dialog.currentSchemePath()).isFile())
-            loadRois(dialog.currentSchemePath());
-        else
-            loadDraft();
+        emit roiRequested(m_elasticFile->text());
     });
     formLayout->addWidget(filesGroup);
     auto channels = new QGroupBox(tr("能量与入射光强"));
@@ -450,6 +581,7 @@ void SpectroscopyDialog::buildUi() {
     auto fitting = new QGroupBox(tr("弹性峰拟合与质量阈值"));
     auto ff = new QFormLayout(fitting);
     m_model = new QComboBox;
+    m_model->setObjectName("ElasticFitModel");
     m_model->addItems({"Lorentzian", "Gaussian"});
     m_centerMin = realBox(9.67, 0, 100, 6);
     m_centerMax = realBox(9.69, 0, 100, 6);
@@ -462,21 +594,99 @@ void SpectroscopyDialog::buildUi() {
     ff->addRow(tr("最大 FWHM / eV"), m_fwhm);
     ff->addRow(tr("最小 R²"), m_r2);
 
-    formLayout->addStretch();
-    inputLayout->addWidget(scrollPanel(forms), 3);
-    auto scanGroup = new QGroupBox(tr("IXS 扫描"));
+    auto *sourceBox = new QGroupBox(tr("数据浏览器中的扫描"));
+    auto *sourceLayout = new QVBoxLayout(sourceBox);
+    WorkflowUi::compact(sourceLayout);
+    auto *sourceHeader = new QHBoxLayout;
+    m_scanFilter = new QLineEdit;
+    m_scanFilter->setObjectName("FilterImportedScans");
+    m_scanFilter->setPlaceholderText(tr("按文件名筛选扫描"));
+    m_scanFilter->setClearButtonEnabled(true);
+    sourceHeader->addWidget(m_scanFilter, 1);
+    m_importSources = WorkflowUi::button("folder-open", tr("导入扫描…"));
+    m_importSources->setObjectName("ImportSpectrumScans");
+    connect(m_importSources, &QPushButton::clicked, this, &SpectroscopyDialog::importScansRequested);
+    sourceHeader->addWidget(m_importSources);
+    sourceLayout->addLayout(sourceHeader);
+    m_browserScans = new QListWidget;
+    m_browserScans->setObjectName("ImportedScans");
+    m_browserScans->setAlternatingRowColors(true);
+    m_browserScans->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_browserScans->setMinimumHeight(68);
+    m_browserScans->setTextElideMode(Qt::ElideMiddle);
+    sourceLayout->addWidget(m_browserScans, 1);
+    m_sourceHint = new QLabel;
+    m_sourceHint->setObjectName("ImportedScanHint");
+    m_sourceHint->setWordWrap(true);
+    m_sourceHint->setProperty("muted", true);
+    sourceLayout->addWidget(m_sourceHint);
+    auto *sourceButtons = new QHBoxLayout;
+    m_useReference = WorkflowUi::button("crosshair", tr("设为弹性参考"));
+    m_useReference->setObjectName("UseImportedElastic");
+    m_addImported = WorkflowUi::button("plus", tr("添加扫描"), UiTheme::Tone::Active);
+    m_addImported->setObjectName("AddImportedScans");
+    sourceButtons->addWidget(m_useReference);
+    sourceButtons->addWidget(m_addImported);
+    sourceLayout->addLayout(sourceButtons);
+    formLayout->addWidget(sourceBox, 1);
+    connect(m_scanFilter, &QLineEdit::textChanged, this, [this](const QString &text) {
+        QSignalBlocker blocker(m_browserScans);
+        for (int i = 0; i < m_browserScans->count(); ++i) {
+            auto *item = m_browserScans->item(i);
+            const bool show = item->text().contains(text, Qt::CaseInsensitive);
+            if (!show)
+                item->setSelected(false);
+            item->setHidden(!show);
+        }
+        updateSourceSelection();
+    });
+    connect(m_browserScans, &QListWidget::itemSelectionChanged, this, &SpectroscopyDialog::updateSourceSelection);
+    connect(m_useReference, &QPushButton::clicked, this, [this] {
+        const auto items = m_browserScans->selectedItems();
+        if (items.size() != 1 || isBusy() || items.first()->isHidden())
+            return;
+        const auto path = items.first()->data(Qt::UserRole).toString();
+        if (path != m_elasticFile->text()) {
+            m_elasticFile->setText(path);
+            loadDraft();
+        }
+    });
+    connect(m_addImported, &QPushButton::clicked, this, [this] {
+        QStringList paths;
+        for (int i = 0; i < m_browserScans->count(); ++i) {
+            auto *item = m_browserScans->item(i);
+            if (item->isSelected() && !item->isHidden())
+                paths.append(item->data(Qt::UserRole).toString());
+        }
+        addScans(paths);
+    });
+    connect(m_browserScans, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        if (!isBusy())
+            addScans({item->data(Qt::UserRole).toString()});
+    });
+    auto scanGroup = new QGroupBox(tr("样品与测量"));
     scanGroup->setObjectName("IxsScanGroups");
     auto sl = new QVBoxLayout(scanGroup);
+    WorkflowUi::compact(sl);
     auto sample = new QFormLayout;
     m_sampleName = new QLineEdit;
     m_sampleName->setObjectName("SpectroscopySampleName");
-    m_sampleName->setPlaceholderText(tr("留空时使用弹性扫描编号"));
-    sample->addRow(tr("样品名称"), m_sampleName);
+    m_sampleName->setPlaceholderText(tr("留空时使用弹性扫描名"));
+    auto *sampleRow = new QHBoxLayout;
+    auto *switchSample = new QToolButton;
+    switchSample->setObjectName("SpectrumSampleMenu");
+    switchSample->setIcon(WorkflowUi::icon("layers"));
+    switchSample->setToolTip(tr("切换或添加项目中的样品"));
+    switchSample->setPopupMode(QToolButton::InstantPopup);
+    switchSample->hide();
+    sampleRow->addWidget(m_sampleName, 1);
+    sampleRow->addWidget(switchSample);
+    sample->addRow(tr("样品名称"), sampleRow);
     sl->addLayout(sample);
 
     m_edgeTable = new QTableWidget(0, 4);
     m_edgeTable->setObjectName("SpectroscopyEdgeGroups");
-    configureTable(m_edgeTable, {tr("分组"), tr("已勾选 / 总数"), tr("状态"), tr("扫描类型")});
+    configureTable(m_edgeTable, {tr("测量"), tr("已勾选 / 总数"), tr("状态"), tr("扫描类型")});
     m_edgeTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_edgeTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_edgeTable->horizontalHeader()->setStretchLastSection(false);
@@ -484,14 +694,14 @@ void SpectroscopyDialog::buildUi() {
     m_edgeTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_edgeTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_edgeTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    m_edgeTable->setMinimumHeight(110);
+    m_edgeTable->setMinimumHeight(92);
     m_edgeTable->setMaximumHeight(165);
     sl->addWidget(m_edgeTable);
     auto groupActions = new QHBoxLayout;
-    m_newEdge = WorkflowUi::button("plus", tr("新建分组…"));
+    m_newEdge = WorkflowUi::button("plus", tr("添加测量…"));
     m_newEdge->setObjectName("AddSpectroscopyEdgeGroup");
     m_renameEdge = new QPushButton(tr("重命名…"));
-    m_removeEdge = new QPushButton(tr("删除分组…"));
+    m_removeEdge = new QPushButton(tr("删除测量…"));
     for (auto action : {m_newEdge, m_renameEdge, m_removeEdge}) {
         action->setAutoDefault(false);
         groupActions->addWidget(action);
@@ -502,29 +712,39 @@ void SpectroscopyDialog::buildUi() {
         switchEdgeGroup(row);
     });
     connect(m_newEdge, &QPushButton::clicked, this, &SpectroscopyDialog::chooseNewScanGroup);
+    m_renameEdge->setObjectName("RenameSpectroscopyMeasurement");
     connect(m_renameEdge, &QPushButton::clicked, this, [this] {
         if (isBusy() || m_activeEdge < 0)
             return;
-        bool accepted;
-        auto &group = m_edgeGroups[m_activeEdge];
-        const auto name = QInputDialog::getText(this, tr("重命名分组"), tr("分组名称"),
-                                                QLineEdit::Normal, group.name, &accepted).trimmed();
-        if (!accepted)
-            return;
-        if (!validEdgeName(name, m_activeEdge)) {
-            message(tr("请使用非空且未重复的分组名称。"), true);
-            return;
-        }
-        group.name = name;
-        refreshExportIdentity();
-        refreshEdgeGroups();
+        auto *editor = new QDialog(this);
+        auto *form = new QFormLayout(editorBody(editor, tr("重命名测量")));
+        auto *name = new QLineEdit(m_edgeGroups[m_activeEdge].name);
+        name->setObjectName("RenameMeasurementText");
+        form->addRow(tr("测量名称"), name);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        form->addRow(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, editor, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, editor, &QDialog::reject);
+        connect(name, &QLineEdit::textChanged, editor, [this, buttons](const QString &text) {
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(validEdgeName(text.trimmed(), m_activeEdge));
+        });
+        showInputEditor(editor);
+        name->setFocus();
+        name->selectAll();
+        connect(editor, &QDialog::finished, this, [this, name](int result) {
+            if (result == QDialog::Accepted && m_activeEdge >= 0 && validEdgeName(name->text().trimmed(), m_activeEdge)) {
+                m_edgeGroups[m_activeEdge].name = name->text().trimmed();
+                refreshExportIdentity();
+                refreshEdgeGroups();
+            }
+        });
     });
     connect(m_removeEdge, &QPushButton::clicked, this, [this] {
         if (isBusy() || m_activeEdge < 0)
             return;
         const auto name = m_edgeGroups[m_activeEdge].name;
-        if (QMessageBox::question(this, tr("删除扫描分组"),
-                                 tr("删除方案中的分组「%1」及其扫描配置？扫描和已保存的结果文件会保留。").arg(name),
+        if (QMessageBox::question(this, tr("删除测量"),
+                                 tr("删除样品中的测量「%1」及其扫描配置？扫描和已保存的结果文件会保留。").arg(name),
                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
             return;
         m_edgeGroups.removeAt(m_activeEdge);
@@ -544,12 +764,29 @@ void SpectroscopyDialog::buildUi() {
     chooseShells->setAutoDefault(false);
     hfShellLayout->addWidget(m_hfShells, 1);
     hfShellLayout->addWidget(chooseShells);
-    m_hfShellForm->addRow(tr("当前分组的扣除壳层"), hfShellRow);
+    m_hfShellForm->addRow(tr("当前测量的扣除壳层"), hfShellRow);
     sl->addLayout(m_hfShellForm);
     connect(chooseShells, &QPushButton::clicked, this, &SpectroscopyDialog::chooseEdgeHfShells);
 
-    sl->addWidget(new QLabel(tr("当前分组的扫描")));
+    auto *checkRow = new QHBoxLayout;
+    auto *checkedScans = new QLabel(tr("勾选参与计算的扫描"));
+    checkedScans->setProperty("sectionTitle", true);
+    checkRow->addWidget(checkedScans);
+    checkRow->addStretch();
+    m_markAll = new QToolButton;
+    m_markAll->setText(tr("全选"));
+    m_markAll->setObjectName("CheckAllSpectrumScans");
+    m_markNone = new QToolButton;
+    m_markNone->setText(tr("全不选"));
+    m_markNone->setObjectName("UncheckAllSpectrumScans");
+    checkRow->addWidget(m_markAll);
+    checkRow->addWidget(m_markNone);
+    sl->addLayout(checkRow);
+    connect(m_markAll, &QToolButton::clicked, this, [this] { markScans(Qt::Checked, false); });
+    connect(m_markNone, &QToolButton::clicked, this, [this] { markScans(Qt::Unchecked, false); });
     m_files = new QListWidget;
+    m_files->setAlternatingRowColors(true);
+    m_files->setTextElideMode(Qt::ElideMiddle);
     m_files->setObjectName("XrsFiles");
     m_files->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_files->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -561,7 +798,17 @@ void SpectroscopyDialog::buildUi() {
     sb->addWidget(m_addScans);
     sb->addWidget(m_removeScans);
     sl->addLayout(sb);
-    inputLayout->addWidget(scanGroup, 2);
+    inputSplit->addWidget(scanGroup);
+    m_measurements = scanGroup;
+    auto *inputArea = new QWidget;
+    m_inputPanels = new QStackedLayout(inputArea);
+    m_inputPanels->addWidget(scrollPanel(forms));
+    inputSplit->addWidget(inputArea);
+    inputSplit->setSizes({435, 605});
+    inputSplit->setStretchFactor(1, 1);
+    connect(m_files, &QListWidget::itemSelectionChanged, this, [this] {
+        m_removeScans->setEnabled(!isBusy() && m_activeEdge >= 0 && !m_files->selectedItems().isEmpty());
+    });
     connect(m_addScans, &QPushButton::clicked, this, [this] {
         QMenu menu(this);
         populateScanAddMenu(menu);
@@ -590,12 +837,7 @@ void SpectroscopyDialog::buildUi() {
         const auto action = menu.exec(m_files->viewport()->mapToGlobal(position));
         if (action != check && action != uncheck)
             return;
-        {
-            const QSignalBlocker block(m_files);
-            for (auto *item : m_files->selectedItems())
-                item->setCheckState(action == check ? Qt::Checked : Qt::Unchecked);
-        }
-        calculationParametersEdited(1);
+        markScans(action == check ? Qt::Checked : Qt::Unchecked, true);
     });
     connect(m_removeScans, &QPushButton::clicked, this, [this] {
         if (m_files->selectedItems().isEmpty())
@@ -622,14 +864,11 @@ void SpectroscopyDialog::buildUi() {
     auto log = new QCheckBox(tr("signed log1p 显示"));
     log->setChecked(true);
     maskTools->addWidget(log);
-    maskTools->addWidget(WorkflowUi::disclosureButton(tr("像素掩膜参数"), mask));
     auto saveRoi = WorkflowUi::button("save", tr("保存调整后 ROI…"));
     auto *unmix = WorkflowUi::button("chart-line", tr("像素谱分解…"));
     unmix->setObjectName("OpenSpectralMask");
-    maskTools->addWidget(unmix);
     connect(unmix, &QPushButton::clicked, this, &SpectroscopyDialog::editSpectralMask);
     auto *reset = WorkflowUi::button("rotate-ccw", tr("清除此晶体谱掩膜"));
-    maskTools->addWidget(reset);
     connect(reset, &QPushButton::clicked, this, [this] {
         if (isBusy())
             return;
@@ -648,10 +887,18 @@ void SpectroscopyDialog::buildUi() {
     maskTools->addStretch();
     maskTools->addWidget(saveRoi);
     ml->addLayout(maskTools);
-    ml->addWidget(mask);
     auto maskSplit = new QSplitter;
+    maskSplit->setObjectName("MaskInspectionSplit");
+    maskSplit->setChildrenCollapsible(false);
     auto correctionWidget = new QWidget;
     auto cl = new QVBoxLayout(correctionWidget);
+    WorkflowUi::compact(cl);
+    cl->addWidget(WorkflowUi::disclosureButton(tr("像素掩膜参数"), mask), 0, Qt::AlignLeft);
+    cl->addWidget(mask);
+    auto *maskCommands = new QHBoxLayout;
+    maskCommands->addWidget(unmix);
+    maskCommands->addWidget(reset);
+    cl->addLayout(maskCommands);
     m_corrections = new QTableWidget(75, 5);
     m_corrections->setObjectName("RoiCorrections");
     configureTable(m_corrections, {tr("晶体"), tr("ΔX"), tr("ΔY"), tr("扩 X"), tr("扩 Y")});
@@ -670,6 +917,16 @@ void SpectroscopyDialog::buildUi() {
     for (int d = 0; d < 2; ++d) {
         m_images[d] = new ScientificPlot;
         m_images[d]->setObjectName(d == 0 ? "LambdaMaskPreview" : "MiniPixMaskPreview");
+        m_images[d]->setNavigationEnabled(true);
+        m_images[d]->setToolTip(tr("单击 ROI 定位晶体，拖动放大，双击复位。"));
+        connect(m_images[d], &ScientificPlot::roiClicked, this, [this](const QString &label) {
+            for (int row = 0; row < m_corrections->rowCount(); ++row)
+                if (m_rois.items()[row].label == label) {
+                    m_corrections->setCurrentCell(row, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+                    m_corrections->scrollToItem(m_corrections->item(row, 0));
+                    break;
+                }
+        });
         m_images[d]->setLogarithmic(true);
         detectorTabs->addTab(m_images[d], d == 0 ? "LAMBDA" : "MINIPIX");
     }
@@ -720,10 +977,20 @@ void SpectroscopyDialog::buildUi() {
     m_elasticView = new QComboBox;
     m_elasticView->addItems({tr("所选晶体：原 ROI / 掩膜 / 拟合"), tr("全部合格晶体：弹性零点对齐")});
     elasticTools->addWidget(m_elasticView);
-    elasticTools->addWidget(WorkflowUi::disclosureButton(tr("峰形拟合与质量阈值"), fitting));
-    elasticTools->addStretch();
+    m_fitSummary = new QLabel;
+    m_fitSummary->setObjectName("SelectedFitSummary");
+    m_fitSummary->setTextFormat(Qt::PlainText);
+    m_fitSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_fitSummary->setWordWrap(true);
+    m_fitSummary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    elasticTools->addWidget(m_fitSummary, 1);
+    m_fitFilter = new QComboBox;
+    m_fitFilter->setObjectName("ElasticQualityFilter");
+    m_fitFilter->addItems({tr("所有晶体"), tr("仅合格"), tr("仅未通过")});
+    m_fitFilter->setToolTip(tr("只筛选表中显示的行，不改变晶体的纳入状态。"));
+    m_fitFilter->setEnabled(false);
+    elasticTools->addWidget(m_fitFilter);
     el->addLayout(elasticTools);
-    el->addWidget(fitting);
     auto es = new QSplitter(Qt::Horizontal);
     es->setObjectName("ElasticResultsSplitter");
     es->setChildrenCollapsible(false);
@@ -734,13 +1001,29 @@ void SpectroscopyDialog::buildUi() {
     m_fits->setObjectName("ElasticFits");
     configureTable(m_fits, {tr("晶体"), tr("像素 / 掩膜"), tr("中心 / eV"), tr("FWHM / eV"), "R²", tr("拟合"),
                             tr("原因")});
-    es->addWidget(m_fits);
+    auto *fitPanel = new QWidget;
+    auto *fitLayout = new QVBoxLayout(fitPanel);
+    WorkflowUi::compact(fitLayout);
+    fitLayout->addWidget(WorkflowUi::disclosureButton(tr("峰形拟合与质量阈值"), fitting), 0, Qt::AlignLeft);
+    fitLayout->addWidget(fitting);
+    fitLayout->addWidget(m_fits, 1);
+    es->addWidget(fitPanel);
     es->setStretchFactor(0, 3);
     es->setStretchFactor(1, 2);
     es->setSizes({650, 450});
     el->addWidget(es, 1);
     m_tabs->addTab(elastic, tr("3 弹性标定"));
-    connect(m_fits, &QTableWidget::itemSelectionChanged, this, &SpectroscopyDialog::refreshElasticCurve);
+    connect(m_fitFilter, &QComboBox::currentIndexChanged, this, &SpectroscopyDialog::filterFits);
+    connect(m_fits, &QTableWidget::currentCellChanged, this, &SpectroscopyDialog::refreshElasticCurve);
+    const auto followFit = [this](int row) {
+        if (!m_updating && m_haveCalibration && row >= 0 && m_tabs->currentIndex() == ElasticPage &&
+            m_calibration.fits.at(row).accepted) {
+            m_manualCrystalPreview = true;
+            m_crystalChoice->setCurrentIndex(row);
+        }
+    };
+    connect(m_fits, &QTableWidget::currentCellChanged, this, followFit);
+    connect(m_fits, &QTableWidget::cellClicked, this, followFit);
     connect(m_elasticView, &QComboBox::currentIndexChanged, this, [this] { refreshElasticCurve(); });
 
     auto xrs = new QWidget;
@@ -750,15 +1033,18 @@ void SpectroscopyDialog::buildUi() {
     m_scanChoice = new QComboBox;
     m_scanChoice->setObjectName("ExtractedXrsScan");
     m_scanChoice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_scanChoice->setMinimumContentsLength(28);
+    m_scanChoice->setMinimumContentsLength(14);
     m_scanChoice->setMaximumWidth(400);
     m_crystalChoice = new QComboBox;
+    m_crystalChoice->setObjectName("XrsCrystal");
+    m_crystalChoice->setMinimumContentsLength(5);
+    m_crystalChoice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     for (const auto &roi : m_rois.items())
         m_crystalChoice->addItem(roi.label);
     choices->addWidget(new QLabel(tr("扫描")));
     choices->addWidget(m_scanChoice, 1);
     choices->addWidget(new QLabel(tr("晶体")));
-    choices->addWidget(m_crystalChoice);
+    choices->addWidget(WorkflowUi::spectrumChooser(m_crystalChoice, "ExtractedCrystal", tr("上一晶体"), tr("下一晶体")));
     auto *repairHere = new QCheckBox(m_repair->text());
     repairHere->setObjectName("RepairXrsGlitches");
     repairHere->setChecked(m_repair->isChecked());
@@ -779,7 +1065,7 @@ void SpectroscopyDialog::buildUi() {
     connect(m_normalizeXrs, &QCheckBox::toggled, this, updateRepairControls);
     connect(m_repair, &QCheckBox::toggled, this, updateRepairControls);
     updateRepairControls();
-    choices->addStretch(1);
+    choices->addStretch();
     xl->addLayout(choices);
     auto xs = new QSplitter(Qt::Horizontal);
     xs->setChildrenCollapsible(false);
@@ -787,6 +1073,10 @@ void SpectroscopyDialog::buildUi() {
     m_i0Plot->setObjectName("I0Spectrum");
     m_scanPlot = new SpectrumPlot(nullptr, SpectrumPlot::Style::Spectroscopy);
     m_scanPlot->setObjectName("XrsSpectrum");
+    connect(m_linkMonitor, &QToolButton::toggled, this, [this](bool link) {
+        m_i0Plot->linkXAxis(link ? m_scanPlot : nullptr);
+        refreshContext();
+    });
     xs->addWidget(m_i0Plot);
     xs->addWidget(m_scanPlot);
     xl->addWidget(xs, 1);
@@ -795,12 +1085,26 @@ void SpectroscopyDialog::buildUi() {
         refreshScanCurves();
         refreshImages();
     });
-    connect(m_crystalChoice, &QComboBox::currentIndexChanged, this, [this] { refreshScanCurves(); });
+    connect(m_crystalChoice, &QComboBox::currentIndexChanged, this, [this] {
+        if (!m_updating)
+            m_manualCrystalPreview = true;
+        refreshScanCurves();
+    });
+
+    // The separate tool uses this measurement's actual controls and worker.
+    // It does not maintain a second copy of extracted or corrected spectra.
+    m_air = new AirBackgroundPanel(m_groupChoice, m_scanChoice, m_crystalChoice, this);
+    connect(m_air, &AirBackgroundPanel::changed, this, [this] { calculationParametersEdited(1); });
+    connect(m_air, &AirBackgroundPanel::measurementSelected, this, &SpectroscopyDialog::switchEdgeGroup);
+    connect(m_air, &AirBackgroundPanel::calculateRequested, this,
+            [this](bool calibration) { runStep(calibration ? 0 : 1); });
 
     auto resultPage = new QWidget;
     auto resLayout = new QHBoxLayout(resultPage);
+    WorkflowUi::compact(resLayout);
     auto options = new QWidget;
     auto ol = new QVBoxLayout(options);
+    WorkflowUi::compact(ol);
     auto geometry = new QGroupBox(tr("散射几何"));
     auto gf = new QFormLayout(geometry);
     m_angleSource = new QComboBox;
@@ -843,8 +1147,8 @@ void SpectroscopyDialog::buildUi() {
     ol->addStretch();
     auto optionScroll = scrollPanel(options);
     optionScroll->setObjectName("SpectrumResultParameters");
-    optionScroll->setMinimumWidth(300);
-    optionScroll->setMaximumWidth(390);
+    optionScroll->setMinimumWidth(275);
+    optionScroll->setMaximumWidth(335);
     resLayout->addWidget(optionScroll);
     auto *toggle = WorkflowUi::sidePanelToggle(optionScroll, tr("收起参数面板"), tr("展开参数面板"));
     toggle->setObjectName("ToggleSpectrumParameters");
@@ -859,13 +1163,33 @@ void SpectroscopyDialog::buildUi() {
     m_resultChoice = new QComboBox;
     m_resultChoice->setObjectName("RawResultSpectrum");
     m_resultChoice->setMinimumContentsLength(16);
-    rb->addWidget(WorkflowUi::spectrumChooser(m_resultChoice, "RawResultSpectrum", tr("上一条谱"), tr("下一条谱")),
-                  0, Qt::AlignLeft);
+    auto *resultBar = new QHBoxLayout;
+    auto *resultModes = new QStackedWidget;
+    resultModes->addWidget(WorkflowUi::spectrumChooser(m_resultChoice, "RawResultSpectrum", tr("上一条谱"), tr("下一条谱")));
+    auto *endOverlay = WorkflowUi::button("chevron-left", tr("结束叠看，返回原谱"));
+    endOverlay->setObjectName("StopCrystalOverlay");
+    resultModes->addWidget(endOverlay);
+    resultModes->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    resultBar->addWidget(resultModes, 1);
+    auto *showCrystals = new QToolButton;
+    showCrystals->setObjectName("ToggleSpectrumTable");
+    showCrystals->setText(tr("晶体表"));
+    showCrystals->setCheckable(true);
+    showCrystals->setChecked(true);
+    resultBar->addWidget(showCrystals);
+    rb->addLayout(resultBar);
+    m_airSummary = new QLabel;
+    m_airSummary->setObjectName("AirResultStatus");
+    m_airSummary->setWordWrap(true);
+    m_airSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_airSummary->hide();
+    rb->addWidget(m_airSummary);
     m_resultPlot = new SpectrumPlot(nullptr, SpectrumPlot::Style::Spectroscopy);
     m_resultPlot->setObjectName("CombinedSpectrum");
     rb->addWidget(m_resultPlot, 1);
     rs->addWidget(plotPane);
     auto inclusionBody = new QWidget;
+    connect(showCrystals, &QToolButton::toggled, inclusionBody, &QWidget::setVisible);
     auto il = new QVBoxLayout(inclusionBody);
     auto batch = new QHBoxLayout;
     il->setContentsMargins(0, 0, 0, 0);
@@ -875,17 +1199,39 @@ void SpectroscopyDialog::buildUi() {
     batch->addWidget(exclude);
     batch->addStretch();
     il->addLayout(batch);
+    m_compareSelected = WorkflowUi::button("chart-line", tr("叠看所选晶体"));
+    m_compareSelected->setObjectName("PreviewSelectedCrystals");
+    m_compareSelected->setCheckable(true);
+    m_compareSelected->setEnabled(false);
+    m_compareSelected->setToolTip(tr("按 Ctrl 或 Shift 选择多行。只叠画已纳入的晶体，不改变计算。"));
+    il->addWidget(m_compareSelected);
+    connect(endOverlay, &QPushButton::clicked, m_compareSelected, [this] { m_compareSelected->setChecked(false); });
+    connect(m_compareSelected, &QPushButton::toggled, resultModes, [resultModes](bool overlay) {
+        resultModes->setCurrentIndex(overlay ? 1 : 0);
+    });
     m_inclusion = new QTableWidget(75, 7);
     m_inclusion->setObjectName("SpectrumInclusion");
     configureTable(m_inclusion, {tr("晶体"), tr("Q 均值 / Å⁻¹"), tr("dQ 均值 / Å⁻¹"), tr("Q 变化"),
                                  tr("dQ 变化"), tr("叠加"), tr("原因")});
     il->addWidget(m_inclusion);
+    connect(m_compareSelected, &QPushButton::toggled, this, &SpectroscopyDialog::refreshResultCurve);
+    connect(m_inclusion, &QTableWidget::itemSelectionChanged, this, &SpectroscopyDialog::previewSelectedCrystals);
+    connect(m_inclusion, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+        const int index = m_resultChoice->findData(row);
+        if (index >= 0) {
+            m_compareSelected->setChecked(false);
+            m_resultChoice->setCurrentIndex(index);
+        }
+    });
     rs->addWidget(inclusionBody);
     rs->setStretchFactor(0, 3);
     rs->setStretchFactor(1, 2);
     rs->setSizes({570, 335});
     m_tabs->addTab(resultPage, tr("5 原始谱结果"));
     m_processing = new SpectrumProcessingPage(*m_measureCompton, *m_hfTable, *m_hfComposition, *m_hfShells);
+    connect(m_processing, &SpectrumProcessingPage::batchEditorRequested, this,
+            [this](QDialog *panel, QStackedLayout *area) { showPanel(panel, area); });
+    m_processing->useGlobalStatus();
     m_processing->setWideCalibration([this]() -> std::optional<WideScanCalibration> {
         if (!m_haveCalibration)
             return std::nullopt;
@@ -927,7 +1273,12 @@ void SpectroscopyDialog::buildUi() {
             calculationParametersEdited(2);
         }
     });
-    connect(m_resultChoice, &QComboBox::currentIndexChanged, this, [this] { refreshResultCurve(); });
+    connect(m_resultChoice, &QComboBox::currentIndexChanged, this, [this, resultModes] {
+        QSignalBlocker block(m_compareSelected);
+        m_compareSelected->setChecked(false);
+        resultModes->setCurrentIndex(0);
+        refreshResultCurve();
+    });
     m_status = new QLabel;
     m_status->setObjectName("SpectrumStatus");
     m_status->setWordWrap(true);
@@ -935,7 +1286,10 @@ void SpectroscopyDialog::buildUi() {
     m_progress = new QProgressBar;
     m_progress->setMaximumWidth(140);
     m_progress->hide();
-    auto actions = new QHBoxLayout;
+    auto *actionPanel = new QFrame;
+    actionPanel->setObjectName("SpectrumActions");
+    auto actions = new QHBoxLayout(actionPanel);
+    WorkflowUi::compact(actions);
     m_extractButton = WorkflowUi::button("chart-line", tr("提取 XRS"), UiTheme::Tone::Ready);
     m_extractButton->setObjectName("ExtractSpectrum");
     m_combineButton = WorkflowUi::button("layers", tr("计算 Q 并叠加"), UiTheme::Tone::Ready);
@@ -946,10 +1300,22 @@ void SpectroscopyDialog::buildUi() {
     m_saveIndividualSpectra->setObjectName("SaveIndividualCrystalSpectra");
     m_cancelButton = WorkflowUi::button("square", tr("取消计算"), UiTheme::Tone::Stop);
     m_cancelButton->setObjectName("CancelSpectrumCalculation");
+    connect(m_air, &AirBackgroundPanel::cancelRequested, m_cancelButton, &QPushButton::click);
+    connect(m_progress, &QProgressBar::valueChanged, m_air, &AirBackgroundPanel::setProgress);
     m_previousButton = WorkflowUi::button("chevron-left", tr("上一步"));
     m_previousButton->setObjectName("PreviousSpectrumStep");
-    m_nextButton = WorkflowUi::button("chevron-right", tr("下一步"));
+    m_nextButton = new QPushButton(tr("下一步"));
     m_nextButton->setObjectName("NextSpectrumStep");
+    m_nextButton->setToolTip(tr("下一步") + "  (Ctrl+Enter)");
+    auto *nextStep = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), steps());
+    nextStep->setKeys({QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)});
+    nextStep->setAutoRepeat(false);
+    connect(nextStep, &QShortcut::activated, this, [this] {
+        if (m_nextButton->isVisible() && m_nextButton->isEnabled()) {
+            m_nextButton->setFocus(Qt::ShortcutFocusReason);
+            m_nextButton->click();
+        }
+    });
     m_calculateMaskButton = WorkflowUi::button("filter", tr("计算掩膜"), UiTheme::Tone::Ready);
     m_calculateMaskButton->setObjectName("CalculateSpectrumMask");
     m_calculateMaskButton->setToolTip(tr("使用当前像素掩膜参数重新计算，替换谱分解掩膜。"));
@@ -959,24 +1325,53 @@ void SpectroscopyDialog::buildUi() {
     m_fitElasticButton = WorkflowUi::button("crosshair", tr("计算弹性峰"), UiTheme::Tone::Ready);
     m_fitElasticButton->setObjectName("FitElasticPeaks");
     actions->addWidget(m_previousButton);
-    actions->addStretch();
+    m_cursor = new QLabel;
+    m_cursor->setProperty("muted", true);
+    m_cursor->setObjectName("SpectrumCursorReadout");
+    m_cursor->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    actions->addWidget(m_cursor, 1);
+    for (auto *plot : m_tabs->findChildren<SpectrumPlot *>()) {
+        connect(plot, &SpectrumPlot::cursorChanged, m_cursor, &QLabel::setText);
+        connect(m_lockEnergy, &QToolButton::toggled, plot, &SpectrumPlot::setXLocked);
+        connect(m_resetPlots, &QToolButton::clicked, plot, [plot] {
+            if (plot->isVisible())
+                plot->resetView();
+        });
+    }
+    for (auto *image : m_images) {
+        connect(m_resetPlots, &QToolButton::clicked, image, &ScientificPlot::resetView);
+        connect(image, &ScientificPlot::cursorChanged, m_cursor, &QLabel::setText);
+    }
+    for (int step = 0; step < m_tabs->count(); ++step) {
+        auto *shortcut = new QShortcut(QKeySequence(QString("Alt+%1").arg(step + 1)), steps());
+        connect(shortcut, &QShortcut::activated, this, [this, step] {
+            if (!isBusy() && m_tabs->isTabVisible(step) && m_tabs->isTabEnabled(step))
+                selectStep(step);
+        });
+    }
     actions->addWidget(m_progress);
     actions->addWidget(m_extractButton);
     actions->addWidget(m_combineButton);
     actions->addWidget(m_saveIndividualSpectra);
     actions->addWidget(m_saveButton);
+    m_saveAndCompare = WorkflowUi::button("chart-line", tr("保存并比较"));
+    m_saveAndCompare->setObjectName("SaveSpectrumAndCompare");
+    m_saveAndCompare->setToolTip(tr("保存当前总谱，在数据比较中确认要导入的列。"));
+    m_saveAndCompare->hide();
+    actions->addWidget(m_saveAndCompare);
+    connect(m_saveAndCompare, &QPushButton::clicked, this, [this] { saveRaw(true); });
     actions->addWidget(m_fitElasticButton);
     actions->addWidget(m_resetMaskButton);
     actions->addWidget(m_calculateMaskButton);
-    actions->addWidget(m_processing->backgroundSubtractButton());
+    actions->addWidget(m_processing->backgroundRunButton());
     actions->addWidget(m_nextButton);
     actions->addWidget(m_cancelButton);
-    auto close = new QPushButton(tr("关闭"));
-    close->setObjectName("CloseWorkflow");
-    actions->addWidget(close);
-    root->addLayout(actions);
+    root->addWidget(actionPanel);
     root->addWidget(m_status);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this](int step) {
+        if (currentDetail() && steps()->isAncestorOf(currentDetail()))
+            returnToSteps();
+        m_cursor->clear();
         if (m_processing->isBusy())
             m_nextPage = -1;
         if (step == ComptonPage && !m_updating && m_activeEdge >= 0 && m_haveResult)
@@ -993,6 +1388,11 @@ void SpectroscopyDialog::buildUi() {
         if (m_tabs->currentIndex() == ComptonPage)
             selectStep(BackgroundPage);
     });
+    connect(m_processing, &SpectrumProcessingPage::analysisFinished, this, [this](bool usable, bool openResult) {
+        if (usable && (openResult || m_nextPage == NearEdgePage))
+            selectStep(NearEdgePage);
+        m_nextPage = -1;
+    });
     connect(m_processing, &SpectrumProcessingPage::comptonParametersEdited, this,
             [this] { processingParametersEdited(ComptonPage); });
     connect(m_processing, &SpectrumProcessingPage::comptonInputApplied, this, [this] {
@@ -1000,15 +1400,11 @@ void SpectroscopyDialog::buildUi() {
         refreshActions();
     });
     connect(m_processing, &SpectrumProcessingPage::analysisParametersEdited, this,
-            [this] {
-                if (!m_processing->hasAnalysisResults())
-                    processingParametersEdited(BackgroundPage);
-            });
-    connect(m_processing, &SpectrumProcessingPage::analysisCompleted, this, [this](bool allTargets) {
-        if (m_updating)
-            return;
-        m_manualPages.remove(BackgroundPage);
-        setEdgeStatus(allTargets ? EdgeStatus::Completed : EdgeStatus::Partial);
+            [this] { processingParametersEdited(BackgroundPage); });
+    connect(m_processing, &SpectrumProcessingPage::analysisBatchCompleted, this, [this](bool usable, bool partial) {
+        if (usable)
+            m_manualPages.remove(BackgroundPage);
+        setEdgeStatus(!usable ? EdgeStatus::Combined : partial ? EdgeStatus::Partial : EdgeStatus::Completed);
         refreshActions();
     });
     connect(m_processing, &SpectrumProcessingPage::resultSaved, this, [this](const QString &format, const QString &path) {
@@ -1038,7 +1434,6 @@ void SpectroscopyDialog::buildUi() {
     });
     connect(m_previousButton, &QPushButton::clicked, this,
             [this] { selectStep(m_tabs->currentIndex() - 1); });
-    connect(close, &QPushButton::clicked, this, &QWidget::hide);
     connect(m_extractButton, &QPushButton::clicked, this, [this] { runStep(1); });
     connect(m_fitElasticButton, &QPushButton::clicked, this, [this] { runStep(0); });
     connect(m_combineButton, &QPushButton::clicked, this, [this] { runStep(2); });
@@ -1116,6 +1511,7 @@ SpectrumSettings SpectroscopyDialog::settings(MaskSource source) const {
     s.normalizeXrs = m_normalizeXrs->isChecked();
     s.repairGlitches = m_repair->isChecked();
     s.glitchDropFraction = m_glitchDrop->value() / 100.;
+    s.air = m_air->settings();
     s.useFilter = spectral || (parameters && m_filter->isChecked());
     s.autoRoi = parameters && m_auto->isChecked();
     s.removeOverlap = parameters && m_overlap->isChecked();
@@ -1162,6 +1558,7 @@ SpectrumSettings SpectroscopyDialog::settings(MaskSource source) const {
 
 QMap<QString, QWidget *> SpectroscopyDialog::configurationFields() const {
     auto fields = m_processing->configurationFields();
+    fields.insert(m_air->fields());
     fields.insert({{"elastic_energy", m_elasticEnergy},
                    {"xrs_energy", m_xrsEnergy},
                    {"elastic_i0", m_elasticI0},
@@ -1208,10 +1605,13 @@ SpectroscopyDialog::EdgeConfiguration SpectroscopyDialog::captureEdgeConfigurati
     out.exclusions = spectrum.excludedCrystals;
     out.manualPages = m_manualPages;
     out.wideFile = m_processing->wideFile();
+    out.batchTargets = m_processing->batchSelection();
     const auto fields = configurationFields();
     for (auto it = fields.cbegin(); it != fields.cend(); ++it)
         out.parameters[it.key()] = QJsonValue::fromVariant(configProperty(it.value()).read(it.value()));
     out.parameters["hf_table"] = absolutePath(base, out.parameters.value("hf_table").toString().trimmed());
+    out.parameters["transmission_table"] = absolutePath(base, out.parameters.value("transmission_table").toString().trimmed());
+    out.parameters["air_blank_file"] = absolutePath(base, spectrum.air.blankFile);
     for (int i = 0; i < m_files->count(); ++i) {
         const auto item = m_files->item(i);
         out.scans.append({item->data(Qt::UserRole).toString(), item->checkState() == Qt::Checked});
@@ -1234,7 +1634,7 @@ QJsonObject SpectroscopyDialog::writeEdgeConfiguration(const EdgeConfiguration &
         if (edge.manualPages.contains(page))
             manualSteps.append(manualCalculationSteps.at(page - MasksPage));
     QJsonObject out{{"elastic_file", edge.elasticFile}, {"roi_file", edge.roiFile},
-                    {"wide_file", edge.wideFile},
+                    {"wide_file", edge.wideFile}, {"background_batch_targets", edge.batchTargets},
                     {"scans", scans}, {"parameters", edge.parameters},
                     {"roi_corrections", edge.corrections}, {"excluded_crystals", exclusions}};
     if (!manualSteps.isEmpty())
@@ -1280,6 +1680,16 @@ SpectroscopyDialog::EdgeConfiguration SpectroscopyDialog::readEdgeConfiguration(
     if (config.contains("wide_file") && !config.value("wide_file").isString())
         invalid("wide_file");
     out.wideFile = absolutePath(base, config.value("wide_file").toString());
+    out.batchTargets = config.value("background_batch_targets");
+    if (out.batchTargets.isArray()) {
+        for (const auto &target : out.batchTargets.toArray())
+            if (!target.isString() || target.toString().isEmpty())
+                invalid("background_batch_targets");
+    } else if (!(out.batchTargets.isNull() || out.batchTargets.isUndefined())) {
+        invalid("background_batch_targets");
+    }
+    if (out.batchTargets.isUndefined())
+        out.batchTargets = QJsonValue::Null;
     if (const auto pending = config.value(manualCalculationKey); !pending.isUndefined()) {
         if (!pending.isArray())
             invalid(manualCalculationKey);
@@ -1300,7 +1710,11 @@ SpectroscopyDialog::EdgeConfiguration SpectroscopyDialog::readEdgeConfiguration(
         out.parameters["background_windows_polynomial"] = linearWindows;
     if (!out.parameters.contains("normalize_near_edge_by_scan_count"))
         out.parameters["normalize_near_edge_by_scan_count"] = false;
-    const auto defaults = SpectrumProcessingPage::backgroundConfigurationDefaults();
+    auto defaults = SpectrumProcessingPage::backgroundConfigurationDefaults();
+    defaults.insert("save_individual_crystal_text", false);
+    const auto airDefaults = AirBackgroundPanel::defaults();
+    for (auto it = airDefaults.constBegin(); it != airDefaults.constEnd(); ++it)
+        defaults.insert(it.key(), it.value());
     for (auto it = defaults.constBegin(); it != defaults.constEnd(); ++it)
         if (!out.parameters.contains(it.key()))
             out.parameters.insert(it.key(), it.value());
@@ -1308,6 +1722,13 @@ SpectroscopyDialog::EdgeConfiguration SpectroscopyDialog::readEdgeConfiguration(
         if (!validConfigValue(it.value(), out.parameters.value(it.key())))
             invalid(it.key());
     out.parameters["hf_table"] = absolutePath(base, out.parameters.value("hf_table").toString());
+    out.parameters["transmission_table"] = absolutePath(base, out.parameters.value("transmission_table").toString());
+    // Calculated profiles are session data, never restored from a plan.
+    if (out.parameters.value("compton_measured").toBool() && out.parameters.value("compton_valence_enabled").toBool()) {
+        out.manualPages.insert(ComptonPage);
+        out.manualPages.insert(BackgroundPage);
+    }
+    out.parameters["air_blank_file"] = absolutePath(base, out.parameters.value("air_blank_file").toString());
 
     if (!config.value("scans").isArray())
         invalid("scans");
@@ -1422,7 +1843,7 @@ void SpectroscopyDialog::applyEdgeConfiguration(const EdgeConfiguration &edge) {
                 m_corrections->item(row, col + 1)->setText(QString::number(values[col].toInt()));
         }
         refreshSpectralMaskLabels();
-        m_processing->restoreWideFile(edge.wideFile);
+        m_processing->restoreEdgeInputs(edge.wideFile, edge.batchTargets);
         if (!m_measureCompton->isChecked())
             m_manualPages.remove(ComptonPage);
     }
@@ -1443,27 +1864,71 @@ QString SpectroscopyDialog::edgeStatusKey(EdgeStatus status) {
     return {};
 }
 
+QJsonObject SpectroscopyDialog::sampleState(bool includeResults) const {
+    if (isBusy())
+        ImageUtil::fail(tr("请等待谱学处理完成。"));
+    QJsonArray groups;
+    for (qsizetype index = 0; index < m_edgeGroups.size(); ++index) {
+        const auto &group = m_edgeGroups[index];
+        auto snapshot = writeEdgeConfiguration(index == m_activeEdge ? captureEdgeConfiguration() : group.config);
+        snapshot["id"] = group.id;
+        snapshot["name"] = group.name;
+        snapshot["status"] = edgeStatusKey(group.status);
+        snapshot["last_saved_results"] = group.lastSaved;
+        if (includeResults) {
+            const auto session = index == m_activeEdge ? SpectroscopySession::capture(*this) : group.session;
+            if (!session.isEmpty()) {
+                snapshot["session"] = session;
+                snapshot["has_raw"] = session["has_raw"];
+                snapshot["has_corrected"] = session["has_corrected"];
+            }
+        }
+        snapshot["scan_type"] = scanTypeKey(group.type);
+        if (!group.targetElement.isEmpty())
+            snapshot["target_edge"] = QJsonObject{{"element", group.targetElement}, {"shell", group.targetShell},
+                                                   {"subtraction_initialized", true}};
+        groups.append(snapshot);
+    }
+    QJsonObject sample{{"measurements", groups},
+                     {"active_measurement_id", m_activeEdge >= 0 ? m_edgeGroups[m_activeEdge].id : QString{}}};
+    if (m_activeEdge < 0)
+        sample["setup"] = writeEdgeConfiguration(captureEdgeConfiguration());
+    if (includeResults && m_activeEdge < 0)
+        sample["setup_session"] = SpectroscopySession::capture(*this);
+    return sample;
+}
+
+void SpectroscopyDialog::restoreSampleState(const QString &name, const QJsonObject &sample) {
+    if (isBusy())
+        ImageUtil::fail(tr("请等待谱学处理完成。"));
+    const auto list = sample.value("measurements").toArray();
+    if (list.isEmpty()) {
+        if (!sample["setup"].isObject())
+            ImageUtil::fail(tr("样品中的谱学设置无效。"));
+        auto setup = readEdgeConfiguration(sample["setup"].toObject(), QDir::current());
+        m_sampleName->setText(name);
+        m_edgeGroups.clear();
+        m_activeEdge = -1;
+        m_edgeDraft = std::move(setup);
+        applyEdgeConfiguration(m_edgeDraft);
+        m_draftSession = sample["setup_session"].toObject();
+        SpectroscopySession::restore(*this, m_draftSession);
+        return;
+    }
+    readMeasurements({{"sample_name", name}, {"groups", list},
+                      {"active_group_id", sample.value("active_measurement_id")}, {"setup", sample.value("setup")},
+                      {"setup_session", sample.value("setup_session")}},
+                     QDir::current());
+}
+
 bool SpectroscopyDialog::saveConfiguration(const QString &path) {
     if (isBusy() || m_edgeGroups.isEmpty())
         return false;
     try {
-        QJsonArray groups;
-        for (qsizetype index = 0; index < m_edgeGroups.size(); ++index) {
-            const auto &group = m_edgeGroups[index];
-            auto snapshot = writeEdgeConfiguration(index == m_activeEdge ? captureEdgeConfiguration() : group.config);
-            snapshot["id"] = group.id;
-            snapshot["name"] = group.name;
-            snapshot["status"] = edgeStatusKey(group.status);
-            snapshot["last_saved_results"] = group.lastSaved;
-            snapshot["scan_type"] = scanTypeKey(group.type);
-            if (!group.targetElement.isEmpty())
-                snapshot["target_edge"] = QJsonObject{{"element", group.targetElement}, {"shell", group.targetShell},
-                                                       {"subtraction_initialized", true}};
-            groups.append(snapshot);
-        }
+        const auto sample = sampleState(false);
         const QJsonObject config{{"sample_name", m_sampleName->text().trimmed()},
-                                 {"active_group_id", m_activeEdge >= 0 ? m_edgeGroups[m_activeEdge].id : QString{}},
-                                 {"groups", groups}};
+                                 {"active_group_id", sample.value("active_measurement_id")},
+                                 {"groups", sample.value("measurements")}};
         ConfigDoc::save(path, ConfigDoc::Type::SpectroscopyConfig, config);
         message(tr("配置已保存：%1").arg(path));
         return true;
@@ -1478,72 +1943,15 @@ bool SpectroscopyDialog::importConfiguration(const QString &path) {
         return false;
     try {
         const auto document = ConfigDoc::load(path);
+        if (m_sampleSaving && (document.type == ConfigDoc::Type::Project ||
+                               document.type == ConfigDoc::Type::Sample || document.type == ConfigDoc::Type::Workspace)) {
+            emit sampleOpenRequested(path);
+            return true;
+        }
         if (document.type != ConfigDoc::Type::SpectroscopyConfig)
             ImageUtil::fail(tr("请选择有效的 XRI 谱学配置 JSON。"));
-        const auto &config = document.payload;
-        const QDir base = QFileInfo(path).absoluteDir();
-        QList<EdgeGroup> groups;
-        int active = -1;
-        const auto records = config.value("groups").toArray();
-        if (records.isEmpty() || !config.value("active_group_id").isString() || !config.value("sample_name").isString())
-            ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
-        const auto selected = config.value("active_group_id").toString();
-        QSet<QString> names, ids;
-        for (const auto &record : records) {
-            const auto snapshot = record.toObject();
-            const auto name = snapshot.value("name").toString().trimmed();
-            const auto id = snapshot.value("id").toString();
-            if (name.isEmpty() || id.isEmpty() || names.contains(name.toCaseFolded()) || ids.contains(id))
-                ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
-            names.insert(name.toCaseFolded());
-            ids.insert(id);
-            EdgeGroup group{id, name, readEdgeConfiguration(snapshot, base)};
-            {
-                const auto type = snapshot.value("scan_type").toString();
-                if (type == scanTypeKey(ScanType::Plasmon))
-                    group.type = ScanType::Plasmon;
-                else if (type == scanTypeKey(ScanType::Phonon))
-                    group.type = ScanType::Phonon;
-                else if (type == scanTypeKey(ScanType::OtherIxs))
-                    group.type = ScanType::OtherIxs;
-                else if (type != scanTypeKey(ScanType::Xrs))
-                    ImageUtil::fail(tr("谱学方案中的扫描类型无效。"));
-            }
-            if (snapshot.contains("target_edge")) {
-                const auto target = snapshot.value("target_edge").toObject();
-                group.targetElement = target.value("element").toString().trimmed();
-                group.targetShell = target.value("shell").toString().trimmed();
-                if (group.type != ScanType::Xrs || group.targetElement.isEmpty() || group.targetShell.isEmpty())
-                    ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
-                if (!target.value("subtraction_initialized").toBool() &&
-                    group.config.parameters.value("background_hf_shells").toString().trimmed().isEmpty())
-                    group.config.parameters["background_hf_shells"] = group.targetElement + ':' + group.targetShell;
-            }
-            const auto status = snapshot.value("status").toString();
-            for (const auto candidate : {EdgeStatus::Combined, EdgeStatus::Partial, EdgeStatus::Completed})
-                if (status == edgeStatusKey(candidate))
-                    group.status = candidate;
-            group.lastSaved = ConfigDoc::resultPaths(snapshot, base.absolutePath());
-            if (id == selected)
-                active = groups.size();
-            groups.append(std::move(group));
-        }
-        if (!selected.isEmpty() && active < 0)
-            ImageUtil::fail(tr("谱学方案中的元素分组无效。"));
-        const auto xrs = std::find_if(groups.cbegin(), groups.cend(),
-                                      [](const EdgeGroup &group) { return group.type == ScanType::Xrs; });
-        auto draft = (xrs == groups.cend() ? groups.first() : *xrs).config;
-        if (xrs == groups.cend() && groups.first().type == ScanType::Phonon)
-            draft.parameters["energy_step_ev"] = defaultEnergyStepEv;
-        draft.scans.clear();
-        draft.wideFile.clear();
-        draft.parameters["background_hf_shells"] = "";
-        m_edgeDraft = std::move(draft);
-        m_edgeGroups = std::move(groups);
-        m_activeEdge = active;
-        m_sampleName->setText(config.value("sample_name").toString());
-        applyEdgeConfiguration(m_activeEdge >= 0 ? m_edgeGroups[m_activeEdge].config : m_edgeDraft);
-        message(tr("已载入 %1 个扫描分组：%2。").arg(m_edgeGroups.size()).arg(path));
+        readMeasurements(document.payload, QFileInfo(path).absoluteDir());
+        message(tr("已载入 %1 项测量：%2。").arg(m_edgeGroups.size()).arg(path));
         return true;
     } catch (const std::exception &e) {
         message(QString::fromUtf8(e.what()), true);
@@ -1551,6 +1959,79 @@ bool SpectroscopyDialog::importConfiguration(const QString &path) {
     }
 }
 
+void SpectroscopyDialog::readMeasurements(const QJsonObject &config, const QDir &base) {
+    QList<EdgeGroup> groups;
+    int active = -1;
+    const auto records = config.value("groups").toArray();
+    if (records.isEmpty() || !config.value("active_group_id").isString() || !config.value("sample_name").isString())
+        ImageUtil::fail(tr("谱学方案中的测量无效。"));
+    const auto selected = config.value("active_group_id").toString();
+    QSet<QString> names, ids;
+    for (const auto &record : records) {
+        const auto snapshot = record.toObject();
+        const auto name = snapshot.value("name").toString().trimmed();
+        const auto id = snapshot.value("id").toString();
+        if (name.isEmpty() || id.isEmpty() || names.contains(name.toCaseFolded()) || ids.contains(id))
+            ImageUtil::fail(tr("谱学方案中的测量无效。"));
+        names.insert(name.toCaseFolded());
+        ids.insert(id);
+        EdgeGroup group{id, name, readEdgeConfiguration(snapshot, base)};
+        {
+            const auto type = snapshot.value("scan_type").toString();
+            if (type == scanTypeKey(ScanType::Plasmon))
+                group.type = ScanType::Plasmon;
+            else if (type == scanTypeKey(ScanType::Phonon))
+                group.type = ScanType::Phonon;
+            else if (type == scanTypeKey(ScanType::OtherIxs))
+                group.type = ScanType::OtherIxs;
+            else if (type != scanTypeKey(ScanType::Xrs))
+                ImageUtil::fail(tr("谱学方案中的扫描类型无效。"));
+        }
+        if (snapshot.contains("target_edge")) {
+            const auto target = snapshot.value("target_edge").toObject();
+            group.targetElement = target.value("element").toString().trimmed();
+            group.targetShell = target.value("shell").toString().trimmed();
+            if (group.type != ScanType::Xrs || group.targetElement.isEmpty() || group.targetShell.isEmpty())
+                ImageUtil::fail(tr("谱学方案中的测量无效。"));
+            if (!target.value("subtraction_initialized").toBool() &&
+                group.config.parameters.value("background_hf_shells").toString().trimmed().isEmpty())
+                group.config.parameters["background_hf_shells"] = group.targetElement + ':' + group.targetShell;
+        }
+        const auto status = snapshot.value("status").toString();
+        for (const auto candidate : {EdgeStatus::Combined, EdgeStatus::Partial, EdgeStatus::Completed})
+            if (status == edgeStatusKey(candidate))
+                group.status = candidate;
+        group.lastSaved = ConfigDoc::resultPaths(snapshot, base.absolutePath());
+        if (snapshot.contains("session") && !snapshot["session"].isObject())
+            ImageUtil::fail(tr("谱学结果快照无效。"));
+        group.session = snapshot.value("session").toObject();
+        if (id != selected && !group.session.isEmpty())
+            SpectroscopySession::decode(group.session);
+        if (id == selected)
+            active = groups.size();
+        groups.append(std::move(group));
+    }
+    if (!selected.isEmpty() && active < 0)
+        ImageUtil::fail(tr("谱学方案中的测量无效。"));
+    const auto xrs = std::find_if(groups.cbegin(), groups.cend(),
+                                  [](const EdgeGroup &group) { return group.type == ScanType::Xrs; });
+    auto draft = (xrs == groups.cend() ? groups.first() : *xrs).config;
+    if (xrs == groups.cend() && groups.first().type == ScanType::Phonon)
+        draft.parameters["energy_step_ev"] = defaultEnergyStepEv;
+    draft.scans.clear();
+    draft.wideFile.clear();
+    draft.batchTargets = QJsonValue::Null;
+    draft.parameters["background_hf_shells"] = "";
+    if (active < 0 && config.contains("setup"))
+        draft = readEdgeConfiguration(config.value("setup").toObject(), base);
+    m_edgeDraft = std::move(draft);
+    m_draftSession = config["setup_session"].toObject();
+    m_edgeGroups = std::move(groups);
+    m_activeEdge = active;
+    m_sampleName->setText(config.value("sample_name").toString());
+    applyEdgeConfiguration(m_activeEdge >= 0 ? m_edgeGroups[m_activeEdge].config : m_edgeDraft);
+    SpectroscopySession::restore(*this, m_activeEdge >= 0 ? m_edgeGroups[m_activeEdge].session : m_draftSession);
+}
 bool SpectroscopyDialog::validEdgeName(const QString &name, int except) const {
     if (name.isEmpty())
         return false;
@@ -1588,14 +2069,26 @@ int SpectroscopyDialog::lastWorkflowPage() const {
     return isXrsGroup() ? NearEdgePage : RawPage;
 }
 
+void SpectroscopyDialog::showInputEditor(QDialog *editor) {
+    // Keep the sample and its scan list in view while editing the right pane.
+    showPanel(editor, m_inputPanels);
+    m_measurements->setEnabled(false);
+    m_tabs->tabBar()->setEnabled(false);
+    refreshActions();
+    connect(editor, &QDialog::finished, this, [this] {
+        m_measurements->setEnabled(true);
+        m_tabs->tabBar()->setEnabled(true);
+        refreshActions();
+    });
+}
+
 void SpectroscopyDialog::chooseNewScanGroup() {
     if (isBusy())
         return;
     const auto elements = edgeElements();
 
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("新建扫描分组"));
-    auto form = new QFormLayout(&dialog);
+    auto *dialog = new QDialog(this);
+    auto form = new QFormLayout(editorBody(dialog, tr("添加测量")));
     auto type = new QComboBox;
     type->setObjectName("NewScanGroupType");
     for (const auto kind : {ScanType::Xrs, ScanType::Plasmon, ScanType::Phonon, ScanType::OtherIxs})
@@ -1622,16 +2115,16 @@ void SpectroscopyDialog::chooseNewScanGroup() {
     nameEdit->setObjectName("NewScanGroupName");
     form->addRow(tr("元素"), element);
     form->addRow(tr("目标壳层"), shell);
-    form->addRow(tr("分组名称"), preview);
-    form->addRow(tr("分组名称"), nameEdit);
+    form->addRow(tr("测量名称"), preview);
+    form->addRow(tr("测量名称"), nameEdit);
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     auto create = buttons->button(QDialogButtonBox::Ok);
-    create->setText(tr("新建分组"));
+    create->setText(tr("添加测量"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     create->setEnabled(false);
     form->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     const auto updateName = [this, chosenType, element, shell, nameEdit, preview, create] {
         if (chosenType() == ScanType::Xrs) {
             const bool selected = element->currentIndex() >= 0 && shell->currentIndex() >= 0;
@@ -1659,17 +2152,21 @@ void SpectroscopyDialog::chooseNewScanGroup() {
         }
         updateName();
     };
-    connect(element, &QComboBox::currentIndexChanged, &dialog, updateName);
-    connect(shell, &QComboBox::currentIndexChanged, &dialog, updateName);
-    connect(nameEdit, &QLineEdit::textChanged, &dialog, updateName);
-    connect(type, &QComboBox::currentIndexChanged, &dialog, updateType);
+    connect(element, &QComboBox::currentIndexChanged, dialog, updateName);
+    connect(shell, &QComboBox::currentIndexChanged, dialog, updateName);
+    connect(nameEdit, &QLineEdit::textChanged, dialog, updateName);
+    connect(type, &QComboBox::currentIndexChanged, dialog, updateType);
     updateType();
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    if (chosenType() == ScanType::Xrs)
-        addEdgeGroup(element->currentText(), shell->currentText());
-    else
-        addScanGroup(chosenType(), nameEdit->text().trimmed());
+    showInputEditor(dialog);
+    element->setFocus();
+    connect(dialog, &QDialog::finished, this, [this, chosenType, element, shell, nameEdit](int result) {
+        if (result != QDialog::Accepted)
+            return;
+        if (chosenType() == ScanType::Xrs)
+            addEdgeGroup(element->currentText(), shell->currentText());
+        else
+            addScanGroup(chosenType(), nameEdit->text().trimmed());
+    });
 }
 
 bool SpectroscopyDialog::addEdgeGroup(const QString &element, const QString &shell) {
@@ -1677,7 +2174,7 @@ bool SpectroscopyDialog::addEdgeGroup(const QString &element, const QString &she
         return false;
     const auto symbol = element.trimmed(), edgeLabel = shell.trimmed();
     if (symbol.isEmpty() || edgeLabel.isEmpty()) {
-        message(tr("请使用非空且未重复的分组名称。"), true);
+        message(tr("请使用非空且未重复的测量名称。"), true);
         return false;
     }
     return addScanGroup(ScanType::Xrs, edgeGroupName(symbol, edgeLabel), symbol, edgeLabel);
@@ -1688,20 +2185,31 @@ bool SpectroscopyDialog::addScanGroup(ScanType type, const QString &title, const
     if (isBusy())
         return false;
     if (!validEdgeName(title)) {
-        message(tr("请使用非空且未重复的分组名称。"), true);
+        message(tr("请使用非空且未重复的测量名称。"), true);
         return false;
     }
     try {
         const auto previous = m_activeEdge < 0 ? ScanType::Xrs : m_edgeGroups[m_activeEdge].type;
         auto edge = captureEdgeConfiguration();
-        if (m_activeEdge >= 0)
+        if (m_activeEdge >= 0) {
+            m_edgeGroups[m_activeEdge].session = SpectroscopySession::capture(*this);
             m_edgeGroups[m_activeEdge].config = edge;
-        else
+        } else {
+            m_draftSession = SpectroscopySession::capture(*this);
             m_edgeDraft = edge;
+        }
         edge.scans.clear();
         edge.wideFile.clear();
+        if (edge.parameters["air_mode"].toInt() == int(AirMode::Blank)) {
+            edge.parameters["air_mode"] = int(AirMode::Off);
+            edge.parameters["air_scale"] = AirSettings{}.scale;
+        }
+        edge.parameters["air_blank_file"] = QString{};
+        edge.parameters["transmission_table"] = QString{};
+        edge.parameters["valence_labels"] = QString{};
+        edge.batchTargets = QJsonValue::Null;
         const bool xrs = type == ScanType::Xrs;
-        edge.parameters["background_hf_shells"] = xrs ? element + ':' + shell : QString{};
+        edge.parameters["background_hf_shells"] = xrs && !element.isEmpty() ? element + ':' + shell : QString{};
         if (!xrs) {
             edge.parameters["compton_measured"] = false;
             edge.manualPages.remove(ComptonPage);
@@ -1715,7 +2223,7 @@ bool SpectroscopyDialog::addScanGroup(ScanType type, const QString &title, const
                                       EdgeStatus::Pending, {}, element, shell, type});
         m_activeEdge = m_edgeGroups.size() - 1;
         applyEdgeConfiguration(m_edgeGroups[m_activeEdge].config);
-        message(tr("已新建分组「%1」，请添加该组的扫描。").arg(title));
+        message(tr("已添加测量「%1」，请为它添加扫描。").arg(title));
         return true;
     } catch (const std::exception &e) {
         message(QString::fromUtf8(e.what()), true);
@@ -1730,18 +2238,24 @@ void SpectroscopyDialog::switchEdgeGroup(int index) {
         refreshEdgeGroups();
         return;
     }
+    returnToSteps();
     try {
         auto edge = captureEdgeConfiguration();
-        if (m_activeEdge >= 0)
+        if (m_activeEdge >= 0) {
+            m_edgeGroups[m_activeEdge].session = SpectroscopySession::capture(*this);
             m_edgeGroups[m_activeEdge].config = std::move(edge);
-        else
+        } else {
+            m_draftSession = SpectroscopySession::capture(*this);
             m_edgeDraft = std::move(edge);
+        }
         m_activeEdge = index;
         applyEdgeConfiguration(index >= 0 ? m_edgeGroups[index].config : m_edgeDraft);
+        SpectroscopySession::restore(*this, index >= 0 ? m_edgeGroups[index].session : m_draftSession);
         if (index >= 0)
-            message(tr("当前分组「%1」。点击下一步按该组方案计算。").arg(m_edgeGroups[index].name));
+            message(m_haveResult ? tr("已恢复「%1」的谱线及分析进度。").arg(m_edgeGroups[index].name)
+                                 : tr("当前测量「%1」。点击下一步按该测量的方案计算。").arg(m_edgeGroups[index].name));
         else
-            message(tr("请先选择扫描分组。"));
+            message(tr("请先添加扫描或选择测量。"));
     } catch (const std::exception &e) {
         refreshEdgeGroups();
         message(QString::fromUtf8(e.what()), true);
@@ -1785,7 +2299,7 @@ void SpectroscopyDialog::refreshEdgeGroups() {
             if (column == 0)
                 item->setToolTip(group.name);
             if (column == 2 && group.status != EdgeStatus::Pending)
-                item->setToolTip(tr("记录上次处理状态。切换分组或重新载入方案后，可按该组配置重新计算。"));
+                item->setToolTip(tr("记录上次处理状态。切换测量或重新载入方案后，可按该测量的配置重新计算。"));
             else if (column == 2)
                 item->setToolTip({});
         }
@@ -1794,6 +2308,103 @@ void SpectroscopyDialog::refreshEdgeGroups() {
         m_edgeTable->setCurrentCell(m_activeEdge, 0);
     else if (m_activeEdge < 0)
         m_edgeTable->setCurrentCell(-1, -1);
+    refreshContext();
+}
+
+void SpectroscopyDialog::refreshContext() {
+    const bool idle = !isBusy();
+    const bool active = m_activeEdge >= 0 && m_activeEdge < m_edgeGroups.size();
+    const int step = m_tabs->currentIndex();
+    int checked = 0;
+    for (int i = 0; i < m_files->count(); ++i)
+        checked += m_files->item(i)->checkState() == Qt::Checked;
+    const int total = m_files->count();
+    const bool usingSpectra = step >= ComptonPage && m_processing->hasSpectrumInput();
+    {
+        QSignalBlocker block(m_groupChoice);
+        while (m_groupChoice->count() > m_edgeGroups.size())
+            m_groupChoice->removeItem(m_groupChoice->count() - 1);
+        for (int i = 0; i < m_edgeGroups.size(); ++i) {
+            const auto &group = m_edgeGroups[i];
+            if (i == m_groupChoice->count())
+                m_groupChoice->addItem(group.name);
+            else if (m_groupChoice->itemText(i) != group.name)
+                m_groupChoice->setItemText(i, group.name);
+        }
+        m_groupChoice->setCurrentIndex(m_activeEdge);
+    }
+    m_groupChoice->setEnabled(idle && !m_edgeGroups.isEmpty() && m_inputPanels->currentIndex() == 0);
+    if (m_air) {
+        using Step = AirBackgroundPanel::Step;
+        const int rois = m_rois.count(RoiState::Valid);
+        const bool editing = currentDetail() != nullptr;
+        const bool ready = active && !editing && checked && rois && !m_rois.count(RoiState::Pending) &&
+                           !m_elasticFile->text().trimmed().isEmpty();
+        const auto next = !ready ? Step::Inputs
+                          : firstManualPage() <= MasksPage ? Step::Masks
+                          : !m_haveCalibration || firstManualPage() <= ElasticPage ? Step::Calibration
+                                                                                  : Step::Extraction;
+        m_air->setContext({m_activeEdge, checked, rois, next, editing, !idle, m_busy, m_haveScans,
+                           m_elasticFile->text()});
+    }
+    m_groupChoice->setToolTip(tr("切换测量将返回第 1 步，保留各项测量的设置。"));
+    m_groupInfo->setText(tr("扫描 %1 / %2    有效 ROI %3 / 75")
+                             .arg(checked).arg(total).arg(m_rois.count(RoiState::Valid)));
+    m_groupInfo->setVisible(!usingSpectra || total > 0);
+    m_groupInfo->setToolTip(tr("样品 %1\n弹性参考 %2").arg(sampleStem(), m_elasticFile->text()));
+    m_markAll->setEnabled(idle && active && checked < total);
+    m_markNone->setEnabled(idle && active && checked > 0);
+    updateSourceSelection();
+    const bool hasPlot = step >= ElasticPage;
+    m_linkMonitor->setVisible(step == XrsPage);
+    m_lockEnergy->setVisible(hasPlot);
+    m_resetPlots->setVisible(step >= MasksPage);
+    m_lockEnergy->setEnabled(idle);
+    m_resetPlots->setEnabled(idle);
+    const auto first = firstManualPage();
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        auto hint = m_tabs->tabText(i) + QString("  (Alt+%1)").arg(i + 1);
+        if (i == ComptonPage && !m_measureCompton->isChecked())
+            hint += "\n" + tr("在「数据与 ROI → 高级」开启测量 Compton。");
+        else if (i > first)
+            hint += "\n" + tr("先重新计算第 %1 步。").arg(first + 1);
+        m_tabs->setTabToolTip(i, hint);
+    }
+    QString hint;
+    if (!idle)
+        hint = tr("正在处理当前测量…");
+    else if (m_inputPanels->currentIndex() > 0)
+        hint = tr("在右侧确认修改，或按 Ctrl+W 取消。");
+    else if (!active)
+        hint = tr("直接添加扫描，也可以指定吸收边和测量类型。");
+    else if (m_manualPages.contains(step))
+        hint = tr("参数有变动，请重新计算第 %1 步。").arg(step + 1);
+    else if (!usingSpectra && m_elasticFile->text().trimmed().isEmpty())
+        hint = tr("请先在第 1 步选择弹性参考。");
+    else if (!usingSpectra && (m_rois.count(RoiState::Pending) || !m_rois.count(RoiState::Valid)))
+        hint = tr("请载入或补全 ROI 方案。");
+    else if (!checked && step <= XrsPage)
+        hint = tr("提取前请在第 1 步勾选扫描。");
+    else if (step == InputsPage)
+        hint = tr("下一步检查像素掩膜。");
+    else if (step == MasksPage)
+        hint = tr("选择晶体，检查对应的探测器区域。");
+    else if (step == ElasticPage)
+        hint = tr("选择晶体，对照拟合和质量阈值。");
+    else if (step == XrsPage && m_linkMonitor->isChecked())
+        hint = tr("移动光标，对照同一能量处的 I₀ 和谱线。");
+    else if (step == RawPage)
+        hint = tr("多选晶体行可叠看谱线。");
+    else if (step == ComptonPage || step == BackgroundPage)
+        hint = tr("点击能窗内的十字按钮，在能谱上拖动选区。");
+    else if (step == NearEdgePage)
+        hint = tr("保存前请核对当前能区。");
+    else
+        hint = tr("横拖放大，Shift 拖动平移，双击复位。");
+    m_guidance->setText(hint);
+    m_guidance->setToolTip(hint);
+    UiTheme::setTone(m_guidance, !idle ? UiTheme::Tone::Ready : m_manualPages.contains(step)
+                                            ? UiTheme::Tone::Warning : UiTheme::Tone::Active);
 }
 
 void SpectroscopyDialog::setEdgeStatus(EdgeStatus status) {
@@ -1810,9 +2421,9 @@ void SpectroscopyDialog::chooseEdgeHfShells() {
         const auto bindings = backgroundHfShells(m_hfTable->text(), m_hfComposition->text().trimmed());
         auto selected = resolveHfShellSelection(bindings, backgroundHfShellSelection(m_hfShells->text()));
         selected.identifiers.sort();
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("选择「%1」要扣除的 HF 壳层").arg(m_edgeGroups[m_activeEdge].name));
-        auto layout = new QVBoxLayout(&dialog);
+        auto *dialog = new QDialog(this);
+        const auto title = tr("选择「%1」要扣除的 HF 壳层").arg(m_edgeGroups[m_activeEdge].name);
+        auto layout = new QVBoxLayout(editorBody(dialog, title));
         if (!selected.missing.isEmpty()) {
             auto missing = new QLabel(tr("未在当前组分及 HF 表中找到：%1").arg(selected.missing.join(", ")));
             missing->setWordWrap(true);
@@ -1829,28 +2440,29 @@ void SpectroscopyDialog::chooseEdgeHfShells() {
         }
         layout->addWidget(list);
         auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
         layout->addWidget(buttons);
-        if (dialog.exec() == QDialog::Accepted) {
+        showInputEditor(dialog);
+        list->setFocus();
+        connect(dialog, &QDialog::finished, this, [this, list, selected](int result) {
+            if (result != QDialog::Accepted)
+                return;
             QStringList shells;
             for (int i = 0; i < list->count(); ++i)
                 if (const auto item = list->item(i); item->checkState() == Qt::Checked)
                     shells.append(item->data(Qt::UserRole).toString());
             if (shells != selected.identifiers)
                 m_hfShells->setText(shells.join(", "));
-        }
+        });
     } catch (const std::exception &e) {
         message(QString::fromUtf8(e.what()), true);
     }
 }
 
 QString SpectroscopyDialog::sampleStem() const {
-    const auto elasticPath = m_elasticFile->text().trimmed();
-    const auto elasticName = QFileInfo(elasticPath).completeBaseName();
-    const auto fallback = HdfFile::formatFromFileName(elasticPath) == ScanFormat::Generic
-        ? fileToken(elasticName, QStringLiteral("sample")) : elasticName.section('_', 0, 0);
-    return fileToken(m_sampleName->text().trimmed(), fallback);
+    const auto elastic = QFileInfo(m_elasticFile->text().trimmed()).completeBaseName();
+    return fileToken(m_sampleName->text().trimmed(), fileToken(elastic, QStringLiteral("sample")));
 }
 
 QString SpectroscopyDialog::resultStem() const {
@@ -1904,8 +2516,8 @@ QString SpectroscopyDialog::manualCalculationHint(int page) const {
     case ElasticPage: action = m_fitElasticButton->text(); break;
     case XrsPage: action = m_extractButton->text(); break;
     case RawPage: action = m_combineButton->text(); break;
-    case ComptonPage: return tr("Compton 设置已修改。请先使用 Full Scan 或完成 Compton 峰拼接。");
-    case BackgroundPage: return tr("请拟合并扣除当前谱，或应用已有背景。");
+    case ComptonPage: return tr("Compton 设置已修改。请重新提取参考，或应用 Full Scan / 拼接宽谱。");
+    case BackgroundPage: return tr("背景设置已修改。请先执行「批量扣除」或「使用原谱」。");
     default: return {};
     }
     return tr("参数已修改。请先点击「%1」，计算成功后再进入下一步。").arg(action);
@@ -1932,6 +2544,9 @@ void SpectroscopyDialog::processingParametersEdited(int page) {
 void SpectroscopyDialog::invalidate(int stage, bool preserveEdgeStatus) {
     if (m_updating || m_busy)
         return;
+    if (m_inputPanels->currentIndex() == 0)
+        returnToSteps();
+    const bool hadScans = m_haveScans;
     if (!preserveEdgeStatus)
         setEdgeStatus(EdgeStatus::Pending);
     if (stage == prepareMaskStep)
@@ -1939,6 +2554,10 @@ void SpectroscopyDialog::invalidate(int stage, bool preserveEdgeStatus) {
     if (stage <= 0) {
         m_haveCalibration = false;
         m_calibration = ElasticCalibration();
+        m_fitSummary->clear();
+        m_fitSummary->setToolTip({});
+        m_fitFilter->setEnabled(false);
+        m_fitFilter->setCurrentIndex(0);
         m_fits->clearContents();
         m_inclusion->clearContents();
         m_elasticPlot->setCurves({}, {});
@@ -1952,14 +2571,18 @@ void SpectroscopyDialog::invalidate(int stage, bool preserveEdgeStatus) {
         }
         m_i0Plot->setCurves({}, {});
         m_scanPlot->setCurves({}, {});
+        m_air->resetPreview();
         refreshImages();
     }
     m_haveResult = false;
     m_result = SpectrumResult();
     m_processing->setCurrentResult({});
     m_resultPlot->setCurves({}, {});
+    m_compareSelected->setChecked(false);
+    m_compareSelected->setEnabled(false);
+    m_airSummary->hide();
     m_resultChoice->clear();
-    if (stage == 2) {
+    if (stage == 1 || stage == 2) {
         QSignalBlocker b(m_inclusion);
         for (int r = 0; r < 75; ++r)
             for (int c = 1; c < 7; ++c)
@@ -1970,6 +2593,7 @@ void SpectroscopyDialog::invalidate(int stage, bool preserveEdgeStatus) {
     message(m_manualPages.contains(pageForJob(stage)) ? manualCalculationHint(pageForJob(stage))
             : stage == prepareMaskStep ? tr("点击下一步计算掩膜。")
             : stage == 0 ? tr("弹性参数或 ROI 已变更，请重新标定。")
+            : stage == 1 && !hadScans ? tr("扫描列表已更新，仅提取勾选的扫描。")
             : stage == 1 ? tr("扫描或归一化参数已变更，请重新提取。")
                          : tr("叠加条件已变更，请重新计算 Q 并叠加。"));
 }
@@ -1979,9 +2603,10 @@ void SpectroscopyDialog::refreshState() {
         m_pendingRoi = {};
         useRoiDraft(pending.first, pending.second);
     }
+    const bool idle = !isBusy(), hasEdge = m_activeEdge >= 0;
+    m_saveButton->setEnabled(idle && hasEdge && m_haveResult);
     refreshActions();
     refreshEdgeGroups();
-    const bool idle = !isBusy(), hasEdge = m_activeEdge >= 0;
     const bool xrs = isXrsGroup();
     m_tabs->setTabText(XrsPage, xrs ? tr("4 XRS 与 I0") : tr("4 IXS 与 I0"));
     m_extractButton->setText(xrs ? tr("提取 XRS") : tr("提取 IXS"));
@@ -1998,12 +2623,11 @@ void SpectroscopyDialog::refreshState() {
     m_renameEdge->setEnabled(idle && hasEdge);
     m_removeEdge->setEnabled(idle && hasEdge);
     m_files->setEnabled(idle && hasEdge);
-    m_addScans->setEnabled(idle && hasEdge);
-    m_removeScans->setEnabled(idle && hasEdge && m_files->count() > 0);
-    m_saveConfig->setEnabled(idle && !m_edgeGroups.isEmpty());
+    m_addScans->setEnabled(idle);
+    m_removeScans->setEnabled(idle && hasEdge && !m_files->selectedItems().isEmpty());
+    m_saveConfig->setEnabled(idle && (m_sampleSaving || !m_edgeGroups.isEmpty()));
     m_extractButton->setEnabled(idle && hasEdge && m_haveCalibration && firstManualPage() >= XrsPage);
     m_combineButton->setEnabled(idle && hasEdge && m_haveScans && firstManualPage() >= RawPage);
-    m_saveButton->setEnabled(idle && hasEdge && m_haveResult);
     m_cancelButton->setEnabled(m_busy);
     m_roiStatus->setText(tr("有效 %1 · 失效 %2 · 待设置 %3 / 75")
                              .arg(m_rois.count(RoiState::Valid))
@@ -2020,8 +2644,12 @@ bool SpectroscopyDialog::loadRois(const QString &path) {
         CrystalRois rois;
         if (!file.open(QIODevice::ReadOnly))
             throw std::runtime_error(file.errorString().toUtf8().constData());
-        if (!rois.restore(file.readAll(), sizes, &error))
+        const auto bytes = file.readAll();
+        if (!rois.restore(bytes, sizes, &error)) {
+            if (QJsonDocument::fromJson(bytes).object()["schema"].toString() == ConfigDoc::schema(ConfigDoc::Type::RoiDetection))
+                error = tr("这是单台探测器的光斑报告。请在“自动识别 ROI”中载入两台的报告，确认全部晶体后保存通用 ROI。");
             throw std::runtime_error(error.toUtf8().constData());
+        }
         bool changed = rois.serialize({}, sizes) != m_rois.serialize({}, sizes);
         if (changed) {
             m_spectralMasks.clear();
@@ -2039,7 +2667,9 @@ bool SpectroscopyDialog::loadRois(const QString &path) {
             calculationParametersEdited(prepareMaskStep);
         else
             invalidate(prepareMaskStep);
-        message(tr("已载入 ROI：%1；待设置的晶体须先框选或标记失效。").arg(path));
+        message(m_rois.count(RoiState::Pending)
+                    ? tr("已载入 ROI：%1；待设置的晶体须先框选或标记失效。").arg(QFileInfo(path).fileName())
+                    : tr("已载入 ROI 方案 %1").arg(QFileInfo(path).fileName()));
         return true;
     } catch (const std::exception &e) {
         message(QString::fromUtf8(e.what()), true);
@@ -2052,22 +2682,120 @@ void SpectroscopyDialog::loadDraft() {
         message(tr("弹性文件不存在。"), true);
         return;
     }
-    auto path = SavePaths::derivedRoot(SavePaths::Derived::RoiDraft) + "/" +
-                QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex() + ".json";
+    const auto path = SavePaths::roiDraftPath(canonical, m_sampleId);
     if (QFileInfo::exists(path))
         loadRois(path);
     else
         message(tr("此弹性文件尚无 ROI 草稿。请载入已有方案，或使用“选取 ROI”。"));
 }
 void SpectroscopyDialog::setAvailableFiles(const QStringList &files) {
+    if (m_availableFiles == files)
+        return;
     m_availableFiles = files;
     m_processing->setAvailableFiles(files);
+    const auto filter = m_scanFilter->text();
+    QSet<QString> selected;
+    for (auto *item : m_browserScans->selectedItems())
+        selected.insert(item->data(Qt::UserRole).toString());
+    QSignalBlocker block(m_browserScans);
+    m_browserScans->clear();
+    for (const auto &path : files) {
+        if (HdfFile::formatFromFileName(path) == ScanFormat::GridScan)
+            continue;
+        auto *item = new QListWidgetItem(QFileInfo(path).fileName(), m_browserScans);
+        item->setData(Qt::UserRole, path);
+        item->setData(Qt::UserRole + 1, scanPathKey(path));
+        item->setToolTip(QDir::toNativeSeparators(path));
+        item->setHidden(!item->text().contains(filter, Qt::CaseInsensitive));
+        item->setSelected(!item->isHidden() && selected.contains(path));
+    }
+    updateSourceSelection();
+}
+
+void SpectroscopyDialog::focusImportedScan(const QString &file) {
+    if (isBusy())
+        return;
+    const auto key = scanPathKey(file);
+    for (int i = 0; i < m_browserScans->count(); ++i) {
+        auto *item = m_browserScans->item(i);
+        if (item->data(Qt::UserRole + 1).toString() != key)
+            continue;
+        selectStep(InputsPage);
+        m_scanFilter->clear();
+        m_browserScans->setCurrentItem(item, QItemSelectionModel::ClearAndSelect);
+        m_browserScans->scrollToItem(item);
+        m_browserScans->setFocus();
+        return;
+    }
+}
+
+void SpectroscopyDialog::updateSourceSelection() {
+    const bool idle = !isBusy();
+    const auto listed = listedScanPaths();
+    const QString reference = m_elasticFile->text().isEmpty() ? QString{} : scanPathKey(m_elasticFile->text());
+    const QSignalBlocker block(m_browserScans);
+    int visible = 0, selected = 0, fresh = 0;
+    bool isReference = false;
+    for (int i = 0; i < m_browserScans->count(); ++i) {
+        auto *item = m_browserScans->item(i);
+        const auto key = item->data(Qt::UserRole + 1).toString();
+        const bool elastic = key == reference, inGroup = listed.contains(key);
+        const int mark = int(elastic) + 2 * int(inGroup);
+        if (item->data(Qt::UserRole + 2).toInt() != mark) {
+            item->setData(Qt::UserRole + 2, mark);
+            item->setIcon(elastic ? WorkflowUi::icon("crosshair") : inGroup ? WorkflowUi::icon("check") : QIcon{});
+            auto tip = QDir::toNativeSeparators(item->data(Qt::UserRole).toString());
+            if (elastic)
+                tip += "\n" + tr("弹性参考");
+            if (inGroup)
+                tip += "\n" + tr("已在当前测量");
+            item->setToolTip(tip);
+        }
+        if (item->isHidden())
+            continue;
+        ++visible;
+        if (item->isSelected()) {
+            ++selected;
+            fresh += !inGroup;
+            isReference = elastic;
+        }
+    }
+    m_importSources->setEnabled(idle);
+    m_useReference->setEnabled(idle && selected == 1 && !isReference);
+    m_addImported->setEnabled(idle && fresh > 0);
+    if (!m_browserScans->count())
+        m_sourceHint->setText(tr("导入扫描后可在此选择。网格扫描用于成像，不列在这里。"));
+    else if (!visible)
+        m_sourceHint->setText(tr("没有匹配的扫描，清空筛选可查看全部。"));
+    else if (selected && m_activeEdge >= 0)
+        m_sourceHint->setText(tr("选中 %1 个，已在当前测量 %2 个，可添加 %3 个。")
+                                  .arg(selected).arg(selected - fresh).arg(fresh));
+    else
+        m_sourceHint->setText(tr("单选可设为弹性参考。按 Ctrl 或 Shift 多选后添加。"));
+}
+
+void SpectroscopyDialog::markScans(Qt::CheckState state, bool selectionOnly) {
+    if (isBusy() || m_activeEdge < 0)
+        return;
+    bool changed = false;
+    {
+        QSignalBlocker block(m_files);
+        for (int i = 0; i < m_files->count(); ++i) {
+            auto *item = m_files->item(i);
+            if ((!selectionOnly || item->isSelected()) && item->checkState() != state) {
+                item->setCheckState(state);
+                changed = true;
+            }
+        }
+    }
+    if (changed)
+        calculationParametersEdited(1);
 }
 
 QSet<QString> SpectroscopyDialog::listedScanPaths() const {
     QSet<QString> paths;
     for (int i = 0; i < m_files->count(); ++i)
-        paths.insert(scanPathKey(m_files->item(i)->data(Qt::UserRole).toString()));
+        paths.insert(m_files->item(i)->data(Qt::UserRole + 1).toString());
     return paths;
 }
 
@@ -2102,11 +2830,9 @@ void SpectroscopyDialog::populateScanAddMenu(QMenu &menu) {
 }
 
 void SpectroscopyDialog::chooseBrowserScans(const QStringList &files) {
-    QDialog dialog(this);
-    dialog.setObjectName("SpectrumBrowserScanPicker");
-    dialog.setWindowTitle(tr("从数据浏览器添加扫描"));
-    dialog.resize(600, 420);
-    auto layout = new QVBoxLayout(&dialog);
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName("SpectrumBrowserScanPicker");
+    auto layout = new QVBoxLayout(editorBody(dialog, tr("从数据浏览器添加扫描")));
     auto list = new QListWidget;
     list->setObjectName("BrowserSpectrumScans");
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -2122,25 +2848,32 @@ void SpectroscopyDialog::chooseBrowserScans(const QStringList &files) {
     add->setObjectName("AddSelectedBrowserScans");
     add->setEnabled(false);
     layout->addWidget(buttons);
-    connect(list, &QListWidget::itemSelectionChanged, &dialog,
+    connect(list, &QListWidget::itemSelectionChanged, dialog,
             [list, add] { add->setEnabled(list->selectionModel()->hasSelection()); });
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    QStringList selected;
-    for (int i = 0; i < list->count(); ++i)
-        if (list->item(i)->isSelected())
-            selected.append(list->item(i)->data(Qt::UserRole).toString());
-    addScans(selected);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    showInputEditor(dialog);
+    list->setFocus();
+    connect(dialog, &QDialog::finished, this, [this, list](int result) {
+        if (result != QDialog::Accepted)
+            return;
+        QStringList selected;
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->isSelected())
+                selected.append(list->item(i)->data(Qt::UserRole).toString());
+        addScans(selected);
+    });
 }
 
 void SpectroscopyDialog::addScans(const QStringList &files) {
     if (isBusy() || files.isEmpty())
         return;
     if (m_activeEdge < 0) {
-        message(tr("请先选择扫描分组。"), true);
-        return;
+        int number = 1;
+        while (!validEdgeName(tr("测量 %1").arg(number)))
+            ++number;
+        if (!addScanGroup(ScanType::Xrs, tr("测量 %1").arg(number)))
+            return;
     }
     const int before = m_files->count();
     {
@@ -2170,7 +2903,7 @@ void SpectroscopyDialog::runStep(int step, MaskSource source) {
     if (isBusy() || step < prepareMaskStep || step > 2)
         return;
     if (m_activeEdge < 0) {
-        message(tr("请先选择扫描分组。"), true);
+        message(tr("请先添加扫描或选择测量。"), true);
         selectStep(0);
         return;
     }
@@ -2190,7 +2923,7 @@ void SpectroscopyDialog::runStep(int step, MaskSource source) {
             if (m_files->item(i)->checkState() == Qt::Checked)
                 files.append(m_files->item(i)->data(Qt::UserRole).toString());
         if (step == 1 && files.isEmpty()) {
-            message(tr("请为当前分组添加并勾选扫描。"), true);
+            message(tr("请为当前测量添加并勾选扫描。"), true);
             m_tabs->setCurrentIndex(0);
             return;
         }
@@ -2256,7 +2989,7 @@ void SpectroscopyDialog::advanceToPage(int target) {
     if (isBusy())
         return;
     if (m_activeEdge < 0) {
-        message(tr("请先选择扫描分组。"), true);
+        message(tr("请先添加扫描或选择测量。"), true);
         selectStep(0);
         return;
     }
@@ -2290,8 +3023,11 @@ void SpectroscopyDialog::advanceToPage(int target) {
             m_nextPage = target;
         return;
     }
-    if (m_processing->ensureAnalysis())
+    if (m_processing->ensureAnalysis()) {
         selectStep(target);
+    } else if (m_processing->isBusy()) {
+        m_nextPage = target;
+    }
 }
 void SpectroscopyDialog::maskParametersEdited() {
     if (m_busy || m_updating)
@@ -2365,19 +3101,26 @@ void SpectroscopyDialog::editSpectralMask() {
         auto candidates = m_rois;
         for (auto it = m_spectralMasks.cbegin(); it != m_spectralMasks.cend(); ++it)
             candidates.assignMask(it.key(), it->pixels, sizes.value(m_rois.items()[it.key()].detector));
-        SpectralMaskDialog dialog(s, candidates.items(), sizes, m_corrections->currentRow(), files, this);
-        if (dialog.exec() != QDialog::Accepted)
-            return;
-        m_corrections->setCurrentCell(dialog.currentRow(), 0);
-        const auto &accepted = dialog.acceptedMasks();
-        if (accepted.isEmpty()) {
-            message(tr("已完成确认，所有晶体均保留原 ROI。"));
-            return;
-        }
-        auto selections = m_spectralMasks;
-        for (auto it = accepted.cbegin(); it != accepted.cend(); ++it)
-            selections.insert(it.key(), it.value());
-        applySpectralMasks(std::move(selections));
+        auto *review = new SpectralMaskDialog(s, candidates.items(), sizes, m_corrections->currentRow(), files, this);
+        showDetail(review);
+        connect(review, &QDialog::finished, this, [this, review](int result) {
+            if (result != QDialog::Accepted)
+                return;
+            try {
+                m_corrections->setCurrentCell(review->currentRow(), 0);
+                const auto &accepted = review->acceptedMasks();
+                if (accepted.isEmpty()) {
+                    message(tr("已完成确认，所有晶体均保留原 ROI。"));
+                    return;
+                }
+                auto selections = m_spectralMasks;
+                for (auto it = accepted.cbegin(); it != accepted.cend(); ++it)
+                    selections.insert(it.key(), it.value());
+                applySpectralMasks(std::move(selections));
+            } catch (const std::exception &error) {
+                message(QString::fromUtf8(error.what()), true);
+            }
+        });
     } catch (const std::exception &e) {
         message(QString::fromUtf8(e.what()), true);
     }
@@ -2390,6 +3133,8 @@ void SpectroscopyDialog::refreshCalibration() {
         for (int r = 0; r < 75; ++r) {
             const auto &roi = m_calibration.adjusted.items()[r];
             const auto &fit = m_calibration.fits[r];
+            m_crystalChoice->setItemIcon(r, fit.accepted ? WorkflowUi::icon("check") : QIcon{});
+            m_crystalChoice->setItemData(r, fit.accepted ? tr("合格") : fit.reason, Qt::ToolTipRole);
             QStringList values{roi.label,
                                QString("%1 / %2")
                                    .arg(m_calibration.pixels[r].size())
@@ -2399,8 +3144,13 @@ void SpectroscopyDialog::refreshCalibration() {
                                number(fit.rSquared),
                                fit.accepted ? tr("合格") : tr("未通过"),
                                fit.reason};
-            for (int c = 0; c < values.size(); ++c)
-                m_fits->setItem(r, c, cell(values[c]));
+            for (int c = 0; c < values.size(); ++c) {
+                auto *entry = cell(values[c]);
+                if (c == 0 || c == 5)
+                    entry->setForeground(fit.accepted ? QColor("#11623e") : QColor("#865418"));
+                entry->setToolTip(fit.reason.isEmpty() ? values[c] : roi.label + " · " + fit.reason);
+                m_fits->setItem(r, c, entry);
+            }
             auto item = cell(roi.label);
             if (fit.accepted) {
                 item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
@@ -2411,7 +3161,7 @@ void SpectroscopyDialog::refreshCalibration() {
                 m_inclusion->setItem(r, c, cell(c == 6 ? fit.reason : QStringLiteral("—")));
         }
         m_fits->resizeColumnsToContents();
-        const int minimum[]{75, 105, 135, 120, 115, 75, 260};
+        const int minimum[]{60, 86, 96, 102, 78, 68, 200};
         for (int col = 0; col < 7; ++col)
             m_fits->setColumnWidth(col, std::max(minimum[col], m_fits->columnWidth(col)));
         int selected = 0;
@@ -2421,10 +3171,14 @@ void SpectroscopyDialog::refreshCalibration() {
                 break;
             }
         m_fits->setCurrentCell(selected, 0);
+        // Start on a usable crystal, even if the detector has inactive modules.
+        m_manualCrystalPreview = false;
+        m_crystalChoice->setCurrentIndex(selected);
     }
     m_updating = false;
     refreshImages();
-    refreshElasticCurve();
+    m_fitFilter->setEnabled(true);
+    filterFits();
 }
 void SpectroscopyDialog::refreshImages() {
     if (!m_images[0])
@@ -2458,19 +3212,58 @@ void SpectroscopyDialog::refreshImages() {
             image->setRoiOverlays({}, {});
         }
 }
+void SpectroscopyDialog::filterFits() {
+    const int mode = m_fitFilter->currentIndex();
+    int first = -1;
+    {
+        const QSignalBlocker block(m_fits);
+        for (int row = 0; row < m_fits->rowCount(); ++row) {
+            const bool hide = m_haveCalibration && mode && m_calibration.fits[row].accepted != (mode == 1);
+            m_fits->setRowHidden(row, hide);
+            if (!hide && first < 0)
+                first = row;
+        }
+        if (!m_haveCalibration)
+            return;
+        if (m_fits->currentRow() < 0 || m_fits->isRowHidden(m_fits->currentRow()))
+            m_fits->setCurrentCell(first, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        if (auto *item = m_fits->currentItem())
+            m_fits->scrollToItem(item);
+    }
+    refreshElasticCurve();
+}
+
 void SpectroscopyDialog::refreshElasticCurve() {
+    using Draw = SpectrumCurve::Draw;
+    using Role = SpectrumCurve::Role;
     if (!m_haveCalibration)
         return;
     QVector<SpectrumCurve> curves;
-    int row = std::max(0, m_fits->currentRow());
+    const int row = m_fits->currentRow();
     const auto &scan = m_calibration.scan;
     if (m_elasticView->currentIndex() == 0) {
+        if (row < 0 || m_fits->isRowHidden(row)) {
+            m_fitSummary->setText(tr("没有符合筛选条件的晶体。"));
+            m_fitSummary->setToolTip({});
+            UiTheme::setTone(m_fitSummary, UiTheme::Tone::Neutral);
+            m_elasticPlot->setCurves({}, {});
+            return;
+        }
         const auto &fit = m_calibration.fits[row];
         auto label = m_rois.items()[row].label;
-        curves.append({tr("原 ROI"), scan.energyKev, scan.raw.value(row), QColor(100, 100, 100), false});
-        curves.append({tr("像素掩膜"), scan.energyKev, scan.filtered.value(row), QColor(0, 100, 180), false});
+        auto summary = label + "    " + (fit.accepted ? tr("合格") : tr("未通过"));
+        if (fit.accepted || fit.reason.isEmpty())
+            summary += tr("    中心 %1 eV    FWHM %2 eV    R² %3")
+                           .arg(number(fit.centerKev * 1000), number(fit.fwhmEv), number(fit.rSquared));
+        else
+            summary += "    " + fit.reason;
+        m_fitSummary->setText(summary);
+        m_fitSummary->setToolTip(summary);
+        UiTheme::setTone(m_fitSummary, fit.accepted ? UiTheme::Tone::Ready : UiTheme::Tone::Warning);
+        curves.append({tr("原 ROI"), scan.energyKev, scan.raw.value(row), {}, false, Draw::Samples, Role::Original});
+        curves.append({tr("像素掩膜"), scan.energyKev, scan.filtered.value(row), {}, false, Draw::Samples, Role::Input});
         if (!fit.fitted.isEmpty())
-            curves.append({tr("拟合"), scan.energyKev, fit.fitted, QColor(190, 45, 35), true, SpectrumCurve::Draw::Line});
+            curves.append({tr("拟合"), scan.energyKev, fit.fitted, {}, true, Draw::Line, Role::Fit});
         m_elasticPlot->setCurves(curves, label + tr(" · 弹性峰"), "Energy (keV)",
                                  m_calibrationSettings.normalizeElastic ? "Intensity / |I0|" : "Counts");
     } else {
@@ -2485,19 +3278,28 @@ void SpectroscopyDialog::refreshElasticCurve() {
                                {},
                                false});
             }
+        m_fitSummary->setText(tr("%1 个合格晶体，按各自弹性零点对齐。").arg(curves.size()));
+        m_fitSummary->setToolTip({});
+        UiTheme::setTone(m_fitSummary, UiTheme::Tone::Active);
         m_elasticPlot->setCurves(curves, tr("合格晶体 · 弹性零点对齐"), "Energy transfer (eV)",
                                  m_calibrationSettings.normalizeElastic ? "Intensity / |I0|" : "Counts");
     }
 }
 void SpectroscopyDialog::refreshScanCurves() {
+    using Draw = SpectrumCurve::Draw;
+    using Role = SpectrumCurve::Role;
     if (!m_haveScans || m_scanChoice->currentIndex() < 0)
         return;
+    const auto linkEnergy = qScopeGuard([this] {
+        if (m_linkMonitor->isChecked())
+            m_i0Plot->linkXAxis(m_scanPlot);
+    });
     const auto &scan = m_scans[m_scanChoice->currentIndex()];
     int r = m_crystalChoice->currentIndex();
-    QVector<SpectrumCurve> monitor{{tr("修复前 |I0|"), scan.energyKev, scan.i0Before, QColor(120, 120, 120)},
-                                   {tr("修复后 |I0|"), scan.energyKev, scan.i0After, QColor(185, 45, 35), true, SpectrumCurve::Draw::Line}};
+    QVector<SpectrumCurve> monitor{{tr("修复前 |I0|"), scan.energyKev, scan.i0Before, {}, false, Draw::Samples, Role::Original},
+                                   {tr("修复后 |I0|"), scan.energyKev, scan.i0After, {}, true, Draw::Line, Role::Input}};
     if (!scan.glitches.isEmpty()) {
-        SpectrumCurve repaired{tr("已修复点"), {}, {}, QColor(185, 45, 35), false, SpectrumCurve::Draw::Circles};
+        SpectrumCurve repaired{tr("已修复点"), {}, {}, {}, false, Draw::Circles, Role::Flag};
         for (int i : scan.glitches) {
             repaired.x.append(scan.energyKev[i]);
             repaired.y.append(scan.i0After[i]);
@@ -2508,14 +3310,40 @@ void SpectroscopyDialog::refreshScanCurves() {
                             .arg(scan.glitches.size())
                             .arg(scan.i0Path.isEmpty() ? tr("未归一化，I0 = 1") : scan.i0Path),
                         "Energy (keV)", "|I0| (a.u.)");
+    m_air->showScan(scan, m_calibration, m_scanChoice->currentIndex(), r,
+                    m_extractionSettings.useFilter, m_extractionSettings.normalizeXrs);
+    // Step 4 always compares the two measured integrations with the monitor.
+    // Only the tool presents the separate before / estimated / net curves.
     m_scanPlot->setCurves(
-        {{tr("原 ROI"), scan.energyKev, scan.raw.value(r), QColor(100, 100, 100), false},
-         {tr("像素掩膜"), scan.energyKev, scan.filtered.value(r), QColor(0, 100, 180), false}},
+        {{tr("原 ROI"), scan.energyKev, scan.raw.value(r), {}, false, Draw::Samples, Role::Original},
+         {tr("像素掩膜"), scan.energyKev, scan.filtered.value(r), {}, false, Draw::Samples, Role::Input}},
         m_rois.items()[r].label + " · " + QFileInfo(scan.file).fileName(), "Energy (keV)",
         m_extractionSettings.normalizeXrs ? "Intensity / |I0|" : "Counts");
 }
 void SpectroscopyDialog::refreshResult() {
     m_updating = true;
+    if (!m_result.airProcessing.isEmpty()) {
+        const auto &air = m_result.airProcessing;
+        QStringList summary{tr("空气本底已扣 %1 / %2")
+                                .arg(air["applied_crystals"].toArray().size())
+                                .arg(m_result.included.count(true))};
+        auto appendLabels = [&](const QString &key, const QString &title) {
+            const auto rows = air[key].toArray();
+            if (rows.isEmpty())
+                return;
+            QStringList labels;
+            for (const auto &row : rows)
+                labels.append(row.toString());
+            QString list = labels.mid(0, 4).join(", ");
+            if (labels.size() > 4)
+                list += tr(" 等 %1 个").arg(labels.size());
+            summary.append(title.arg(list));
+        };
+        appendLabels("skipped_crystals", tr("保留原谱 %1"));
+        appendLabels("negative_mean_crystals", tr("均值为负 %1"));
+        m_airSummary->setText(summary.join("  ·  "));
+        m_airSummary->show();
+    }
     {
         QSignalBlocker block(m_inclusion);
         for (int r = 0; r < 75; ++r) {
@@ -2531,17 +3359,25 @@ void SpectroscopyDialog::refreshResult() {
         }
         m_inclusion->resizeColumnsToContents();
         m_inclusion->setColumnWidth(6, 240);
+        const int active = m_crystalChoice->currentIndex();
+        const int row = m_result.included.value(active) ? active : int(m_result.included.indexOf(true));
+        if (row >= 0 && m_inclusion->selectionModel()->selectedRows().isEmpty()) {
+            m_inclusion->selectRow(row);
+            m_inclusion->scrollToItem(m_inclusion->item(row, 0), QAbstractItemView::PositionAtCenter);
+        }
     }
     {
         QSignalBlocker block(m_resultChoice);
         m_resultChoice->clear();
         m_resultChoice->addItem(tr("总谱与各模组"), TotalAndModules);
+        if (!m_result.airTotal.isEmpty()) {
+            m_resultChoice->addItem(tr("空气扣除对比（总谱）"), AirComparison);
+            m_resultChoice->setCurrentIndex(1);
+        }
         m_resultChoice->addItem(tr("各模组谱"), AllModules);
         m_resultChoice->addItem(tr("全部单晶体谱"), AllCrystals);
         for (auto it = m_result.modules.cbegin(); it != m_result.modules.cend(); ++it)
             m_resultChoice->addItem(tr("%1 模组谱").arg(it.key()), it.key());
-        for (auto it = m_result.modules.cbegin(); it != m_result.modules.cend(); ++it)
-            m_resultChoice->addItem(tr("%1 模组单晶体谱").arg(it.key()), moduleCrystalsPrefix + it.key());
         for (int r = 0; r < 75; ++r)
             if (m_result.included[r])
                 m_resultChoice->addItem(m_rois.items()[r].label, r);
@@ -2554,6 +3390,7 @@ void SpectroscopyDialog::refreshResult() {
             }
     m_updating = false;
     refreshResultCurve();
+    previewSelectedCrystals();
     if (!isXrsGroup())
         return;
     auto spectrum =
@@ -2562,61 +3399,98 @@ void SpectroscopyDialog::refreshResult() {
         spectrum.sources.append(scan.file);
     m_processing->setCurrentResult(std::move(spectrum));
 }
+void SpectroscopyDialog::previewSelectedCrystals() {
+    const auto selected = m_inclusion->selectionModel()->selectedRows();
+    const bool available = m_haveResult && std::any_of(selected.cbegin(), selected.cend(), [this](const auto &index) {
+        return m_result.included.value(index.row());
+    });
+    m_compareSelected->setEnabled(available);
+    if (!available)
+        m_compareSelected->setChecked(false);
+    else if (m_compareSelected->isChecked())
+        refreshResultCurve();
+}
+
 void SpectroscopyDialog::refreshResultCurve() {
+    using Draw = SpectrumCurve::Draw;
+    using Role = SpectrumCurve::Role;
     if (!m_haveResult)
         return;
     QVector<SpectrumCurve> curves;
     const auto selected = m_resultChoice->currentData();
-    const QString key = selected.toString();
-    const bool moduleCrystals = key.startsWith(moduleCrystalsPrefix);
-    const auto addInactiveModule = [&](const QString &module) {
-        curves.append({tr("%1（失效）").arg(module), m_result.energyTransferEv, {}, {}, false,
-                       SpectrumCurve::Draw::LegendOnly});
-    };
-    const auto addModule = [&](const QString &module, const QVector<double> &values) {
-        if (std::all_of(values.cbegin(), values.cend(), [](double value) { return value == 0.; }))
-            addInactiveModule(module);
-        else
-            curves.append({module, m_result.energyTransferEv, values, {}, false});
-    };
     bool indexOk = false;
     const int choice = selected.toInt(&indexOk);
-    if (indexOk && (choice == TotalAndModules || choice == AllModules)) {
-        if (choice == TotalAndModules)
-            curves.append({tr("Total"), m_result.energyTransferEv, m_result.total, Qt::black, false});
-        for (auto it = m_result.modules.cbegin(); it != m_result.modules.cend(); ++it)
-            addModule(it.key(), it.value());
-    } else if ((indexOk && choice == AllCrystals) || moduleCrystals) {
-        const QString module = moduleCrystals ? key.mid(moduleCrystalsPrefix.size()) : QString{};
-        for (int r = 0; r < 75; ++r) {
-            const auto &label = m_rois.items()[r].label;
-            if (m_result.included[r] && (module.isEmpty() || label.section('-', 0, 0) == module))
-                curves.append({label, m_result.energyTransferEv, m_result.crystals[r], {}, false});
-        }
-        if (curves.isEmpty() && !module.isEmpty())
-            addInactiveModule(module);
+    if (m_compareSelected->isChecked()) {
+        for (int row = 0; row < 75; ++row)
+            if (m_result.included.value(row) && m_inclusion->selectionModel()->isRowSelected(row))
+                curves.append({m_rois.items()[row].label, m_result.energyTransferEv, m_result.crystals[row], {}, false});
     } else if (!indexOk) {
-        const auto module = m_result.modules.constFind(key);
+        const auto module = m_result.modules.constFind(selected.toString());
         if (module != m_result.modules.cend())
-            addModule(module.key(), module.value());
+            curves.append({module.key(), m_result.energyTransferEv, module.value(), {}, false, Draw::Samples,
+                           Role::Series, int(std::distance(m_result.modules.cbegin(), module))});
+    } else if (choice == AirComparison && !m_result.airTotal.isEmpty()) {
+        auto original = m_result.total;
+        for (int i = 0; i < original.size(); ++i)
+            original[i] += m_result.airTotal[i];
+        curves.append({tr("扣前"), m_result.energyTransferEv, original, {}, false, Draw::Line, Role::Input});
+        curves.append({tr("空气本底"), m_result.energyTransferEv, m_result.airTotal, {}, true, Draw::Line, Role::Fit});
+        curves.append({tr("扣后"), m_result.energyTransferEv, m_result.total, {}, false, Draw::Line, Role::Corrected});
+    } else if (choice == TotalAndModules || choice == AllModules) {
+        if (choice == TotalAndModules)
+            curves.append({tr("Total"), m_result.energyTransferEv, m_result.total, {}, false, Draw::Samples, Role::Total});
+        int series = 0;
+        for (auto it = m_result.modules.begin(); it != m_result.modules.end(); ++it)
+            curves.append({it.key(), m_result.energyTransferEv, it.value(), {}, choice == TotalAndModules,
+                           Draw::Samples, Role::Series, series++});
+    } else if (choice == AllCrystals) {
+        for (int r = 0; r < 75; ++r)
+            if (m_result.included[r])
+                curves.append(
+                    {m_rois.items()[r].label, m_result.energyTransferEv, m_result.crystals[r], {}, false});
     } else if (choice >= 0 && choice < 75 && m_result.included[choice]) {
         curves.append(
-            {tr("扫描叠加"), m_result.energyTransferEv, m_result.crystals[choice], Qt::black, false});
+            {tr("扫描叠加"), m_result.energyTransferEv, m_result.crystals[choice], {}, false, Draw::Samples, Role::Total});
         for (const auto &scan : m_scans) {
             QVector<double> x;
             for (double energy : scan.energyKev)
                 x.append((energy - m_calibration.fits[choice].centerKev) * 1000);
             curves.append({QFileInfo(scan.file).fileName(),
                            x,
-                           m_resultSettings.useFilter ? scan.filtered[choice] : scan.raw[choice],
+                           scan.intensity(choice, m_resultSettings.useFilter),
                            {},
                            true});
         }
     }
-    m_resultPlot->setCurves(curves, m_resultChoice->currentText(), "Energy transfer (eV)",
+    const auto title = m_compareSelected->isChecked() ? tr("所选晶体 · %1 条谱").arg(curves.size())
+                                                     : m_resultChoice->currentText();
+    m_resultPlot->setCurves(curves, title, "Energy transfer (eV)",
                             m_resultSettings.normalizeXrs ? "Summed intensity / |I0|" : "Summed counts");
 }
-void SpectroscopyDialog::save() {
+void SpectroscopyDialog::selectMeasurement(const QString &id) {
+    for (int i = 0; i < m_edgeGroups.size(); ++i)
+        if (m_edgeGroups.at(i).id == id) {
+            switchEdgeGroup(i);
+            return;
+        }
+}
+
+void SpectroscopyDialog::useSampleSaving() {
+    m_sampleSaving = true;
+    m_saveConfig->setText(tr("保存项目"));
+    m_saveConfig->setProperty("shortCaption", m_saveConfig->text());
+    m_saveConfig->setAccessibleName(m_saveConfig->text());
+    m_saveConfig->setToolTip(tr("保存整个项目，包括所有样品、吸收边、原始谱与处理结果。"));
+    m_saveConfig->setEnabled(!isBusy());
+    findChild<QToolButton *>("SpectrumSampleMenu")->show();
+    refreshActions();
+}
+
+void SpectroscopyDialog::showSaveStatus(const QString &text, bool error) { message(text, error); }
+
+void SpectroscopyDialog::save() { saveRaw(false); }
+
+void SpectroscopyDialog::saveRaw(bool compare) {
     if (!m_haveResult || isBusy() || m_activeEdge < 0)
         return;
     const auto previous = m_edgeGroups[m_activeEdge].lastSaved.value("raw").toString();
@@ -2632,14 +3506,23 @@ void SpectroscopyDialog::save() {
     }
     if (directory.isEmpty())
         return;
+    if (saveSpectrumResult(directory) && compare)
+        emit compareSpectrumRequested(QDir(directory).filePath("spectrum_data.txt"));
+}
+
+bool SpectroscopyDialog::saveSpectrumResult(const QString &directory) {
+    if (!m_haveResult || isBusy() || m_activeEdge < 0 || directory.isEmpty())
+        return false;
     QString error;
     auto exportSettings = m_resultSettings;
     exportSettings.saveIndividualCrystals = m_saveIndividualSpectra->isChecked();
     if (Spectroscopy::saveResult(directory, exportSettings, m_calibration, m_scans, m_result, &error, edgeIdentity())) {
         m_edgeGroups[m_activeEdge].lastSaved["raw"] = QFileInfo(directory).absoluteFilePath();
         message(tr("已保存谱学结果：%1").arg(directory));
-    } else
-        message(error, true);
+        return true;
+    }
+    message(error, true);
+    return false;
 }
 
 void SpectroscopyDialog::refreshActions() {
@@ -2649,19 +3532,18 @@ void SpectroscopyDialog::refreshActions() {
         selectStep(firstManual);
     for (int page = MasksPage; page < m_tabs->count(); ++page) {
         m_tabs->setTabVisible(page, page <= lastPage);
-        m_tabs->setTabEnabled(page, page <= firstManual && (page != ComptonPage || m_measureCompton->isChecked()) &&
-                                       (page != NearEdgePage || m_processing->hasAnalysisResults()));
+        m_tabs->setTabEnabled(page, page <= firstManual && (page != ComptonPage || m_measureCompton->isChecked()));
     }
     const int step = m_tabs->currentIndex();
     m_tabs->cornerWidget()->setVisible(step == 0);
-    m_tabs->cornerWidget()->setEnabled(!isBusy());
+    const bool inputReady = m_inputPanels->currentIndex() == 0;
+    m_tabs->cornerWidget()->setEnabled(!isBusy() && inputReady);
     m_previousButton->setVisible(step > 0);
     m_previousButton->setEnabled(!isBusy());
-    m_processing->backgroundSubtractButton()->setVisible(step == BackgroundPage);
+    m_processing->backgroundRunButton()->setVisible(step == BackgroundPage);
     m_nextButton->setVisible(step < lastPage);
     const bool needsManualCalculation = m_manualPages.contains(step);
-    m_nextButton->setEnabled(!isBusy() && m_activeEdge >= 0 && !needsManualCalculation &&
-                             (step != BackgroundPage || m_processing->hasAnalysisResults()));
+    m_nextButton->setEnabled(inputReady && !isBusy() && m_activeEdge >= 0 && !needsManualCalculation);
     m_calculateMaskButton->setVisible(step == 1);
     m_calculateMaskButton->setEnabled(!isBusy() && m_activeEdge >= 0);
     m_resetMaskButton->setVisible(step == MasksPage);
@@ -2671,10 +3553,13 @@ void SpectroscopyDialog::refreshActions() {
     m_fitElasticButton->setEnabled(!isBusy() && m_activeEdge >= 0 && firstManual >= ElasticPage);
     m_combineButton->setVisible(step == 4);
     m_saveButton->setVisible(step == 4);
+    m_saveAndCompare->setVisible(m_sampleSaving && step == 4);
+    m_saveAndCompare->setEnabled(m_saveButton->isEnabled());
     m_saveIndividualSpectra->setVisible(step == 4);
     m_saveIndividualSpectra->setEnabled(m_saveButton->isEnabled());
     m_cancelButton->setVisible(m_busy);
     m_nextButton->setDefault(m_nextButton->isVisibleTo(this) && m_nextButton->isEnabled());
+    refreshContext();
 }
 void SpectroscopyDialog::useRoiDraft(const QString &file, const QString &path) {
     if (m_busy) {

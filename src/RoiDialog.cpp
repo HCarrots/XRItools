@@ -3,7 +3,6 @@
 #include "ScientificPlot.h"
 #include "WorkflowUi.h"
 #include "WorkspacePaths.h"
-#include <QCryptographicHash>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtWidgets>
 #include <algorithm>
@@ -55,12 +54,13 @@ DataSlice lineProfile(const DataSlice &image, bool horizontal, int x, int y) {
     return result;
 }
 } // namespace
-RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *parent, bool autoDraft)
+RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *parent, bool autoDraft,
+                     const QString &sampleId)
     : QDialog(parent), m_file(file), m_autoDraft(autoDraft) {
     setObjectName("CrystalRoiDialog");
     setWindowTitle(workflow + tr(" · 第一步：75 个分析晶体 ROI"));
     resize(1580, 940);
-    setMinimumSize(1200, 760);
+    setMinimumSize(930, 600);
     auto main = new QVBoxLayout(this);
     WorkflowUi::compact(main);
     auto controls = new QHBoxLayout;
@@ -83,24 +83,44 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     m_showProfiles = new QCheckBox(tr("显示 X/Y 剖面图"));
     m_showProfiles->setObjectName("ShowRoiProfiles");
     controls->addWidget(m_showProfiles);
+    m_singleDetector = new QCheckBox(tr("仅当前探测器"));
+    m_singleDetector->setObjectName("RoiActiveDetectorOnly");
+    m_singleDetector->setToolTip(tr("随晶体表切换探测器，放大显示当前一幅图。"));
+    controls->addWidget(m_singleDetector);
+    connect(m_singleDetector, &QCheckBox::toggled, this, &RoiDialog::selectRow);
     controls->addStretch();
     main->addLayout(controls);
-    auto body = new QHBoxLayout;
-    auto images = new QHBoxLayout;
+    auto body = new QSplitter(Qt::Horizontal);
+    body->setObjectName("RoiWorkspaceSplit");
+    body->setChildrenCollapsible(false);
+    auto images = new QSplitter(Qt::Horizontal);
+    images->setObjectName("RoiDetectorSplit");
+    images->setChildrenCollapsible(false);
     for (int i = 0; i < 2; ++i) {
         auto group = new QGroupBox(i == 0 ? tr("LAMBDA · VB / HL / VU / HB · 60 个晶体")
                                           : tr("MINIPIX · VD · 15 个晶体"));
+        m_detectorPanels[i] = group;
         auto box = new QVBoxLayout(group);
         WorkflowUi::compact(box);
         m_plots[i] = new ScientificPlot;
+        m_plots[i]->setMinimumSize(244, 196);
         m_plots[i]->setObjectName(i == 0 ? "RoiLambdaPlot" : "RoiMinipixPlot");
         m_plots[i]->setLogarithmic(true);
         m_plots[i]->setRoiSelectionEnabled(true);
-        m_plots[i]->setToolTip(tr("拖动框选 ROI。"));
+        m_plots[i]->setToolTip(tr("单击已有框定位晶体，拖动绘制 ROI，滚轮缩放。"));
         box->addWidget(m_plots[i]);
-        images->addWidget(group, 1);
+        images->addWidget(group);
+        images->setStretchFactor(i, 1);
         connect(m_plots[i], &ScientificPlot::rectangleSelected, this,
                 [this, i](const QRect &rect) { assign(i, rect); });
+        connect(m_plots[i], &ScientificPlot::roiClicked, this, [this](const QString &label) {
+            for (int row = 0; row < m_table->rowCount(); ++row)
+                if (m_rois.items()[row].label == label) {
+                    m_table->setCurrentCell(row, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+                    m_table->scrollToItem(m_table->item(row, 0));
+                    break;
+                }
+        });
         connect(m_plots[i], &ScientificPlot::cursorChanged, this,
                 [this](const QString &s) { m_message->setText(s); });
         connect(log, &QCheckBox::toggled, m_plots[i], &ScientificPlot::setLogarithmic);
@@ -116,29 +136,38 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
             m_frames.append(0);
         }
     }
-    auto imageArea = new QVBoxLayout;
-    imageArea->addLayout(images, 1);
+    images->setSizes({500, 500});
+    auto imageArea = new QSplitter(Qt::Vertical);
+    imageArea->setObjectName("RoiProfileSplit");
+    imageArea->setChildrenCollapsible(false);
+    imageArea->addWidget(images);
     m_profileGroup = new QGroupBox(tr("X / Y 像素剖面"));
     m_profileGroup->setObjectName("RoiProfileGroup");
     auto profileLayout = new QVBoxLayout(m_profileGroup);
+    WorkflowUi::compact(profileLayout);
     auto profileControls = new QHBoxLayout;
     m_profileDetector = new QComboBox;
     m_profileDetector->setObjectName("RoiProfileDetector");
     m_profileDetector->addItems({"LAMBDA", "MINIPIX"});
-    profileControls->addWidget(new QLabel(tr("探测器")));
+    m_profileDetector->setAccessibleName(tr("探测器"));
     profileControls->addWidget(m_profileDetector);
     m_profileX = new QSpinBox;
     m_profileX->setObjectName("RoiProfileX");
     m_profileY = new QSpinBox;
     m_profileY->setObjectName("RoiProfileY");
-    profileControls->addWidget(new QLabel(tr("X（列）")));
+    profileControls->addWidget(new QLabel("X"));
+    m_profileX->setAccessibleName(tr("X（列）"));
     profileControls->addWidget(m_profileX);
-    profileControls->addWidget(new QLabel(tr("Y（行）")));
+    profileControls->addWidget(new QLabel("Y"));
+    m_profileY->setAccessibleName(tr("Y（行）"));
     profileControls->addWidget(m_profileY);
     m_profileCenter = WorkflowUi::button("crosshair", tr("定位到当前 ROI 中心"));
+    m_profileCenter->setProperty("shortCaption", tr("ROI 中心"));
+    m_profileCenter->setToolTip(m_profileCenter->text());
     m_profileCenter->setObjectName("CenterRoiProfiles");
     profileControls->addWidget(m_profileCenter);
-    auto profileLog = new QCheckBox(tr("剖面对数显示"));
+    auto profileLog = new QCheckBox(tr("对数"));
+    profileLog->setToolTip(tr("剖面对数显示"));
     profileLog->setObjectName("RoiProfileLog");
     profileControls->addWidget(profileLog);
     profileControls->addStretch();
@@ -147,16 +176,21 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     for (int i = 0; i < 2; ++i) {
         m_profiles[i] = new ScientificPlot;
         m_profiles[i]->setObjectName(i == 0 ? "RoiHorizontalProfile" : "RoiVerticalProfile");
-        m_profiles[i]->setMinimumSize(300, 225);
+        m_profiles[i]->setMinimumSize(220, 164);
+        m_profiles[i]->setNavigationEnabled(true);
         m_profiles[i]->setAxisLabels(i == 0 ? "X / pixel" : "Y / pixel", "Intensity / counts");
         curves->addWidget(m_profiles[i], 1);
         connect(profileLog, &QCheckBox::toggled, m_profiles[i], &ScientificPlot::setLogarithmic);
     }
-    profileLayout->addLayout(curves);
+    profileLayout->addLayout(curves, 1);
     imageArea->addWidget(m_profileGroup);
+    imageArea->setSizes({465, 275});
     m_profileGroup->hide();
-    body->addLayout(imageArea, 1);
-    auto panel = new QVBoxLayout;
+    body->addWidget(imageArea);
+    auto inspector = new QWidget;
+    auto panel = new QVBoxLayout(inspector);
+    panel->setContentsMargins(0, 0, 0, 0);
+    panel->setSpacing(4);
     m_progress = new QLabel;
     panel->addWidget(m_progress);
     m_table = new QTableWidget(75, 4);
@@ -171,7 +205,8 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     m_table->setColumnWidth(0, 65);
     m_table->setColumnWidth(1, 75);
     m_table->setColumnWidth(2, 55);
-    m_table->setMinimumWidth(365);
+    m_table->setMinimumWidth(315);
+    m_table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     panel->addWidget(m_table, 1);
     m_current = new QLabel;
     m_current->setWordWrap(true);
@@ -204,8 +239,10 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     rowButtons->addWidget(invalid);
     rowButtons->addWidget(clear);
     panel->addLayout(rowButtons);
-    body->addLayout(panel);
-    main->addLayout(body, 1);
+    body->addWidget(inspector);
+    body->setStretchFactor(0, 1);
+    body->setSizes({1060, 370});
+    main->addWidget(body, 1);
     m_message = new QLabel;
     m_message->setWordWrap(true);
     auto bottom = new QHBoxLayout;
@@ -298,7 +335,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
         const auto path = SavePaths::saveConfigDialog(this, Workflow::Roi, m_file,
                                                     tr("保存 ROI 方案"), "manual.roi.json", "ROI (*.roi.json)",
                                                     QFileInfo(m_file).completeBaseName() + ".roi.json");
-        if (!path.isEmpty() && saveTo(path) && !WorkspacePaths::root().isEmpty())
+        if (!path.isEmpty() && saveTo(path) && !SavePaths::outputRoot().isEmpty())
             m_workspaceScheme = path;
     });
     connect(load, &QPushButton::clicked, this, [this] {
@@ -324,17 +361,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
         }
         accept();
     });
-    if (m_autoDraft) {
-        auto dir = SavePaths::derivedRoot(SavePaths::Derived::RoiDraft);
-        QDir().mkpath(dir);
-        m_draftPath =
-            dir + "/" +
-            QCryptographicHash::hash(QFileInfo(file).canonicalFilePath().toUtf8(), QCryptographicHash::Sha256)
-                .toHex() +
-            ".json";
-        if (QFileInfo::exists(m_draftPath))
-            loadFrom(m_draftPath);
-    }
+    updateDraftLocation(sampleId);
     refresh();
     m_table->setCurrentCell(0, 0);
     connect(&m_watcher, &QFutureWatcher<QVector<DataSlice>>::finished, this, [this] {
@@ -454,6 +481,12 @@ QVector<int> RoiDialog::selectedRows() const {
 void RoiDialog::selectRow() {
     const auto rows = selectedRows();
     const bool single = rows.size() == 1;
+    const int active = single ? int(rows.first() >= 60) : -1;
+    for (int d = 0; d < 2; ++d)
+        m_detectorPanels[d]->setVisible(!m_singleDetector->isChecked() || active < 0 || active == d);
+    if (active >= 0 && m_singleDetector->isChecked())
+        m_profileDetector->setCurrentIndex(active);
+    m_profileDetector->setEnabled(!m_singleDetector->isChecked() || active < 0);
     m_profileCenter->setEnabled(single && !m_rois.items()[rows.first()].rect.isEmpty() && !m_loading);
     m_apply->setEnabled(single);
     m_clear->setEnabled(single);
@@ -561,18 +594,39 @@ bool RoiDialog::saveTo(const QString &path) {
 }
 bool RoiDialog::loadFrom(const QString &path) {
     QFile file(path);
-    QString error;
     if (!file.open(QIODevice::ReadOnly)) {
         m_message->setText(file.errorString());
         return false;
     }
-    if (file.size() > 1024 * 1024 || !m_rois.restore(file.readAll(), m_sizes, &error)) {
+    return restoreSampleState(file.read(1024 * 1024 + 1));
+}
+QByteArray RoiDialog::sampleState() const {
+    return m_rois.serialize(m_file, m_sizes);
+}
+bool RoiDialog::restoreSampleState(const QByteArray &bytes) {
+    QString error;
+    if (bytes.size() > 1024 * 1024 || !m_rois.restore(bytes, m_sizes, &error)) {
         m_message->setText(error.isEmpty() ? tr("ROI 方案过大。") : error);
         return false;
     }
     refresh();
     storeDraft();
     return true;
+}
+void RoiDialog::updateDraftLocation(const QString &sampleId) {
+    if (!m_autoDraft)
+        return;
+    const auto next = SavePaths::roiDraftPath(m_file, sampleId);
+    if (next.isEmpty() || next == m_draftPath)
+        return;
+    const bool first = m_draftPath.isEmpty();
+    const bool carry = !first && QFileInfo(m_draftPath).isFile();
+    QDir().mkpath(QFileInfo(next).absolutePath());
+    m_draftPath = next;
+    if (first && QFileInfo::exists(next))
+        loadFrom(next);
+    else if (carry)
+        storeDraft();
 }
 void RoiDialog::storeDraft() {
     m_workspaceScheme.clear();

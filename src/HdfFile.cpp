@@ -363,7 +363,8 @@ DataSlice HdfFile::read(const SliceRequest &r, const std::atomic_bool *cancel) {
 namespace {
 template <typename Begin, typename Visit>
 void streamFrames(const QString &file, const QString &path, const std::atomic_bool &cancel,
-                  quint64 maxFrames, quint64 maxSide, const char *shapeError, Begin begin, Visit visit) {
+                  quint64 maxFrames, quint64 maxSide, const char *shapeError, Begin begin, Visit visit,
+                  FrameRange range = {}) {
     QMutexLocker lock(&hdfMutex);
     if (cancel.load())
         throw std::runtime_error("Cancelled");
@@ -374,19 +375,25 @@ void streamFrames(const QString &file, const QString &path, const std::atomic_bo
     if (dims.size() != 3 || !dims[0] || !dims[1] || !dims[2] || dims[0] > maxFrames ||
         dims[1] > maxSide || dims[2] > maxSide)
         throw std::runtime_error(shapeError);
+    if (range.first < 0 || quint64(range.first) >= dims[0] ||
+        (range.last != -1 && (range.last < range.first || quint64(range.last) >= dims[0])))
+        throw std::runtime_error("Frame index outside detector stack.");
+    const quint64 startFrame = quint64(range.first);
+    const quint64 endFrame = range.last < 0 ? dims[0] : quint64(range.last) + 1;
     const auto pixels = size_t(dims[1] * dims[2]);
     constexpr size_t targetBytes = 16 * 1024 * 1024;
-    const auto batchSize = std::min<quint64>({dims[0], 32, std::max<size_t>(1, targetBytes / sizeof(double) / pixels)});
+    const auto batchSize = std::min<quint64>({endFrame - startFrame, 32,
+                                               std::max<size_t>(1, targetBytes / sizeof(double) / pixels)});
     std::vector<double> buffer(pixels * batchSize);
     {
         lock.unlock();
         const auto relock = qScopeGuard([&] { lock.relock(); });
-        begin(dims);
+        begin(dims, startFrame, endFrame - startFrame);
     }
-    for (quint64 first = 0; first < dims[0]; first += batchSize) {
+    for (quint64 first = startFrame; first < endFrame; first += batchSize) {
         if (cancel.load())
             throw std::runtime_error("Cancelled");
-        const auto frames = std::min(batchSize, dims[0] - first);
+        const auto frames = std::min(batchSize, endFrame - first);
         {
             hsize_t start[]{first, 0, 0}, count[]{frames, dims[1], dims[2]}, length = pixels * frames;
             check(H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, count, nullptr));
@@ -404,29 +411,80 @@ void streamFrames(const QString &file, const QString &path, const std::atomic_bo
 }
 } // namespace
 
-DataSlice HdfFile::sumFrames(const QString &file, const QString &path, const std::atomic_bool &cancel,
-                             std::atomic<int> *progress) {
+DataSlice HdfFile::spotImage(const QString &file, const QString &path, int frame) {
     DataSlice out;
     out.path = path;
-    out.xAxis = 2;
-    out.yAxis = 1;
+    std::vector<double> block;
+    streamFrames(file, path, std::atomic_bool{false}, std::numeric_limits<quint64>::max(), 2048,
+                 "Expected a non-empty detector stack [frames, y, x], maximum 2048 x 2048.",
+                 [&](const QVector<quint64> &dims, quint64, quint64) {
+                     out.dims = dims;
+                     out.height = int(dims[1]);
+                     out.width = int(dims[2]);
+                     out.values.fill(0., out.height * out.width);
+                     if (frame < 0)
+                         block.resize(out.values.size());
+                 },
+                 [&](quint64 index, const double *values, int, int) {
+                     if (frame >= 0) {
+                         std::copy_n(values, out.values.size(), out.values.data());
+                         return;
+                     }
+                     // Keep the reference reduction order independent of the HDF5 read batch size.
+                     std::transform(block.begin(), block.end(), values, block.begin(), std::plus<double>());
+                     if (index % 8 == 7 || index + 1 == out.dims[0]) {
+                         std::transform(block.begin(), block.end(), out.values.data(), out.values.data(),
+                                        std::plus<double>());
+                         std::fill(block.begin(), block.end(), 0.);
+                     }
+                 }, frame == -1 ? FrameRange{} : FrameRange{frame, frame});
+    return out;
+}
+
+DataSlice HdfFile::sumFrames(const QString &file, const QString &path, const std::atomic_bool &cancel,
+                             std::atomic<int> *progress, FrameRange range, bool transpose,
+                             const FrameVisitor &visitor) {
+    DataSlice out;
+    out.path = path;
+    out.xAxis = transpose ? 1 : 2;
+    out.yAxis = transpose ? 2 : 1;
+    if (progress)
+        progress->store(0, std::memory_order_relaxed);
     try {
         streamFrames(file, path, cancel, std::numeric_limits<quint64>::max(), 4096,
-                     "ROI requires a non-empty detector stack [frames, y, x], maximum 4096 x 4096.",
-                     [&](const QVector<quint64> &dims) {
+                     "Expected a non-empty detector stack [frames, y, x], maximum 4096 x 4096.",
+                     [&](const QVector<quint64> &dims, quint64 first, quint64 count) {
                          out.dims = dims;
-                         out.width = int(dims[2]);
-                         out.height = int(dims[1]);
+                         out.width = int(dims[out.xAxis]);
+                         out.height = int(dims[out.yAxis]);
                          out.strides = {1, 1, 1};
-                         out.starts = {0, 0, 0};
+                         out.starts = {first, 0, 0};
+                         out.summedFrames = count;
                          out.values.fill(0, qsizetype(out.width) * out.height);
                      },
-                     [&](quint64 frame, const double *data, int, int) {
+                     [&](quint64 frame, const double *data, int width, int height) {
+                         if (visitor)
+                             visitor(frame, data, width, height);
                          std::transform(out.values.begin(), out.values.end(), data, out.values.begin(),
                                         std::plus<double>());
                          if (progress)
-                             progress->store(int((frame + 1) * 100.0 / out.dims[0]), std::memory_order_relaxed);
-                     });
+                             progress->store(int((frame - out.starts[0] + 1) * 100.0 / out.summedFrames),
+                                             std::memory_order_relaxed);
+                     }, range);
+        if (cancel.load())
+            throw std::runtime_error("Cancelled");
+        // Accumulate in storage order and transpose only the final image.
+        if (transpose) {
+            QVector<double> transposed(out.values.size());
+            const auto *source = out.values.constData();
+            for (int y = 0; y < out.height; ++y) {
+                if (cancel.load())
+                    throw std::runtime_error("Cancelled");
+                for (int x = 0; x < out.width; ++x)
+                    transposed[y * out.width + x] = source[x * out.height + y];
+            }
+            out.values.swap(transposed);
+        }
         out.minimum = std::numeric_limits<double>::infinity();
         out.maximum = -out.minimum;
         long double sum = 0;
@@ -444,6 +502,7 @@ DataSlice HdfFile::sumFrames(const QString &file, const QString &path, const std
     } catch (const std::exception &e) {
         out.error = QString::fromUtf8(e.what());
         out.values.clear();
+        out.summedFrames = 0;
     }
     return out;
 }
@@ -452,7 +511,7 @@ void HdfFile::visitFrames(const QString &file, const QString &path, const std::a
                           const std::function<void(int, const double *, int, int)> &visitor) {
     streamFrames(file, path, cancel, 100000, 2048,
                  "Spectroscopy requires [frames,y,x], at most 100000 frames and 2048 x 2048 pixels.",
-                 [](const QVector<quint64> &) {},
+                 [](const QVector<quint64> &, quint64, quint64) {},
                  [&](quint64 frame, const double *data, int width, int height) {
                      visitor(int(frame), data, width, height);
                  });

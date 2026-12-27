@@ -17,7 +17,8 @@ class QGroupBox;
 class RoiDialog : public QDialog {
     Q_OBJECT
   public:
-    RoiDialog(const QString &file, const QString &workflow, QWidget *parent = nullptr, bool autoDraft = true);
+    RoiDialog(const QString &file, const QString &workflow, QWidget *parent = nullptr, bool autoDraft = true,
+              const QString &sampleId = {});
     ~RoiDialog() override;
     bool isLoading() const {
         return m_loading;
@@ -28,7 +29,10 @@ class RoiDialog : public QDialog {
     }
     bool saveTo(const QString &path);
     bool loadFrom(const QString &path);
+    QByteArray sampleState() const;
+    bool restoreSampleState(const QByteArray &bytes);
     QString currentSchemePath() const;
+    void updateDraftLocation(const QString &sampleId);
 
   protected:
     void closeEvent(QCloseEvent *) override;
@@ -55,7 +59,8 @@ class RoiDialog : public QDialog {
     QCheckBox *m_advance = nullptr;
     QPushButton *m_finish = nullptr;
     QPushButton *m_apply = nullptr, *m_invalid = nullptr, *m_clear = nullptr;
-    QCheckBox *m_showProfiles = nullptr;
+    QCheckBox *m_showProfiles = nullptr, *m_singleDetector = nullptr;
+    QGroupBox *m_detectorPanels[2]{};
     QGroupBox *m_profileGroup = nullptr;
     QComboBox *m_profileDetector = nullptr;
     QSpinBox *m_profileX = nullptr, *m_profileY = nullptr;

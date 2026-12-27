@@ -12,6 +12,7 @@
 #include <QMessageBox>
 #include <QLockFile>
 #include <QMap>
+#include <QMutex>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
@@ -35,8 +36,6 @@ constexpr Setting settingsTable[]{
     {"geometry", QMetaType::QByteArray, nullptr, Scope::Global, "Browser"},
     {"browser/splitterState", QMetaType::QByteArray, nullptr, Scope::Global, "Browser"},
     {"workspace/root", QMetaType::QString, "", Scope::Global, "Workspace"},
-    {"roiDetection/python", QMetaType::QString, "", Scope::Workflow, "ROI"},
-    {"roiDetection/weights", QMetaType::QString, "", Scope::Workflow, "ROI"},
     {"spectroscopy/hfTable", QMetaType::QString, "", Scope::Workflow, "Spectroscopy"},
     {"spectroscopy/hfComposition", QMetaType::QString, "", Scope::Workflow, "Spectroscopy"},
     {"ui/language", QMetaType::QString, "zh_CN", Scope::Global, "Language", "language"},
@@ -45,6 +44,7 @@ constexpr Setting settingsTable[]{
     {"paths/last/roi-input", QMetaType::QString, "", Scope::Workflow, "ROI", "roi/textImportDirectory"},
     {"paths/last/roi-schema", QMetaType::QString, "", Scope::Workflow, "ROI", "roi/jsonExportSourceDirectory"},
     {"paths/last/roi-output", QMetaType::QString, "", Scope::Workflow, "ROI", "roi/textExportDirectory"},
+    {"paths/last/comparison", QMetaType::QString, "", Scope::Workflow, "Comparison"},
 };
 const Setting &setting(StateStore::Key key) { return settingsTable[int(key)]; }
 const Setting &setting(StateStore::Directory directory) {
@@ -89,6 +89,12 @@ QString readLanguage(QSettings &store) {
     const auto value = readSetting(store, setting(StateStore::Key::Language), QString{}).toString();
     return supportedLanguage(value) ? value : QString{};
 }
+QMutex sampleMutex;
+QString activeSampleFolder;
+QString activeProjectFolder;
+bool projectActive = false;
+const void *sampleOwner = nullptr;
+
 QString workspaceSubdirectory(SavePaths::Workflow workflow, SavePaths::Kind kind) {
     constexpr const char *folders[] = {"ROI", "spectroscopy", "imaging", "ixs"};
     return QString::fromLatin1(folders[int(workflow)]) + (kind == SavePaths::Kind::Config ? "/config" : "/results");
@@ -116,12 +122,14 @@ QString uniqueName(const QDir &folder, const QString &base, const QString &suffi
 }
 QString allocated(SavePaths::Workflow workflow, SavePaths::Kind kind, const QString &source, const QString &base,
                   const QString &suffix) {
-    const auto workspace = SavePaths::root();
+    const auto workspace = SavePaths::outputRoot();
     if (workspace.isEmpty())
         return {};
-    if (!QFileInfo(workspace).isDir())
+    const auto root = SavePaths::root();
+    if (!root.isEmpty() && !QFileInfo(root).isDir())
         fail(QCoreApplication::translate("WorkspacePaths", "工作文件夹不可用，请重新指定工作区。"));
     const auto folder = workspaceSubdirectory(workflow, kind);
+    makeDirectory(QDir(workspace).filePath(folder));
     const auto stem = SavePaths::token(source, 52);
     const auto prefix = stem.isEmpty() ? QString{} : stem + '_';
     return folder + '/' + uniqueName(QDir(QDir(workspace).filePath(folder)), prefix + base, suffix);
@@ -134,7 +142,7 @@ QString savedPath(QWidget *parent, SavePaths::Workflow workflow, SavePaths::Kind
         const auto relative = SavePaths::uniqueFile(workflow, kind, QFileInfo(source.trimmed()).completeBaseName(),
                                                     info.baseName(), suffix);
         if (!relative.isEmpty())
-            return QDir(SavePaths::root()).filePath(relative);
+            return QDir(SavePaths::outputRoot()).filePath(relative);
         return SavePaths::manualFile(parent, title, filter, suggestion.isEmpty() ? name : suggestion, suffix,
                                      kind == SavePaths::Kind::Config ? SavePaths::Existing::Confirm
                                                                      : SavePaths::Existing::Reject);
@@ -147,6 +155,9 @@ QString savedPath(QWidget *parent, SavePaths::Workflow workflow, SavePaths::Kind
 using ConfigDoc::Type;
 // Version 1 contains rectangular ROIs. Version 2 additionally admits pixel mask rows.
 void migrateRectangularRois(QJsonObject &, int) {}
+// v1 workspaces only contain a browser session. The UI opens that session
+// as an unnamed sample without touching the original file.
+void migrateBrowserSession(QJsonObject &, int) {}
 void migrateSpectroscopy(QJsonObject &payload, int inputVersion) {
     if (inputVersion == 1) {
         auto group = payload;
@@ -170,6 +181,7 @@ constexpr Migration migration(Type type) {
     switch (type) {
     case Type::SpectroscopyConfig: return migrateSpectroscopy;
     case Type::RoiPlan: return migrateRectangularRois;
+    case Type::Workspace: return migrateBrowserSession;
     default: return nullptr;
     }
 }
@@ -214,6 +226,10 @@ QString hashFile(const QString &path, const std::atomic_bool *stop) {
 }
 } // namespace
 
+void StateStore::useIsolatedSettings(const QString &directory) {
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory);
+}
 QVariant StateStore::value(Key key, const QVariant &fallback) {
     QSettings store;
     return readSetting(store, setting(key), fallback);
@@ -260,20 +276,48 @@ bool StateStore::saveLanguage(const QString &language) {
 QString UiLanguage::preference() { return StateStore::language(); }
 bool UiLanguage::savePreference(const QString &language) { return StateStore::saveLanguage(language); }
 
-QString SavePaths::root() { return StateStore::value(StateStore::Key::Workspace).toString(); }
+QString SavePaths::root() {
+    QMutexLocker lock(&sampleMutex);
+    return projectActive ? activeProjectFolder : StateStore::value(StateStore::Key::Workspace).toString();
+}
+QString SavePaths::outputRoot() {
+    QMutexLocker lock(&sampleMutex);
+    return sampleOwner ? activeSampleFolder : StateStore::value(StateStore::Key::Workspace).toString();
+}
+void SavePaths::setSampleDirectory(const void *owner, const QString &path) {
+    QMutexLocker lock(&sampleMutex);
+    projectActive = false;
+    activeProjectFolder.clear();
+    sampleOwner = owner;
+    activeSampleFolder = path;
+}
+void SavePaths::setProjectDirectories(const void *owner, const QString &workspace, const QString &sample) {
+    QMutexLocker lock(&sampleMutex);
+    projectActive = true;
+    activeProjectFolder = workspace;
+    sampleOwner = owner;
+    activeSampleFolder = sample;
+}
+void SavePaths::releaseSampleDirectory(const void *owner) {
+    QMutexLocker lock(&sampleMutex);
+    if (sampleOwner == owner) {
+        projectActive = false;
+        activeProjectFolder.clear();
+        sampleOwner = nullptr;
+        activeSampleFolder.clear();
+    }
+}
 void SavePaths::setRoot(const QString &path) {
     const QFileInfo location(path);
-    const auto folder = location.canonicalFilePath();
-    if (!location.isDir() || folder.isEmpty())
+    const auto folder = path.isEmpty() ? QString{} : location.canonicalFilePath();
+    if (!path.isEmpty() && (!location.isDir() || folder.isEmpty()))
         fail(QCoreApplication::translate("WorkspacePaths", "请选择一个可用的工作文件夹。"));
-    for (auto workflow : {Workflow::Roi, Workflow::Spectroscopy, Workflow::Imaging, Workflow::Ixs})
-        for (auto kind : {Kind::Config, Kind::Result})
-            makeDirectory(QDir(folder).filePath(workspaceSubdirectory(workflow, kind)));
     if (!StateStore::set(StateStore::Key::Workspace, folder))
         fail(QCoreApplication::translate("WorkspacePaths", "无法保存工作区设置。"));
+    setSampleDirectory(nullptr, {});
 }
 QString SavePaths::directory(Workflow workflow, Kind kind) {
-    const auto workspace = root();
+    const auto workspace = outputRoot();
     return workspace.isEmpty() ? QString{} : QDir(workspace).filePath(workspaceSubdirectory(workflow, kind));
 }
 QString SavePaths::token(QString text, qsizetype maxLength) {
@@ -293,10 +337,30 @@ QString SavePaths::uniqueDirectory(Workflow workflow, Kind kind, const QString &
 }
 QString SavePaths::derivedRoot(Derived kind) {
     constexpr const char *names[]{"roi-drafts", "calibration-cache", "geometry-cache"};
-    const auto workspace = root();
+    const auto workspace = kind == Derived::RoiDraft ? outputRoot() : root();
+    if (kind == Derived::RoiDraft && !workspace.isEmpty() &&
+        (root().isEmpty() || QFileInfo(root()).isDir()) && QDir().mkpath(workspace))
+        return QDir(workspace).filePath(QString::fromLatin1(names[int(kind)]));
     const auto base = QFileInfo(workspace).isDir() ? workspace
                                                    : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     return base.isEmpty() ? QString{} : QDir(base).filePath(QString::fromLatin1(names[int(kind)]));
+}
+QString SavePaths::roiDraftPath(const QString &file, const QString &sampleId) {
+    const auto directory = derivedRoot(Derived::RoiDraft);
+    auto key = QFileInfo(file).canonicalFilePath().toUtf8();
+    if (directory.isEmpty() || key.isEmpty())
+        return {};
+    // Unsaved samples can share a scan and the local draft directory.
+    if (!sampleId.isEmpty() && outputRoot().isEmpty())
+        key = sampleId.toUtf8() + '\0' + key;
+    const auto hash = QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex();
+    return QDir(directory).filePath(QString::fromLatin1(hash) + ".json");
+}
+QString SavePaths::spectrumPreviewDirectory() {
+    static const FileCommit::ScratchDirectory previews;
+    if (!previews.isValid())
+        fail(QCoreApplication::translate("SampleCatalog", "无法创建项目谱线预览目录。"));
+    return previews.path();
 }
 QString SavePaths::manualFile(QWidget *parent, const QString &title, const QString &filter,
                               const QString &suggestion, const QString &suffix, Existing existing) {
@@ -332,7 +396,7 @@ QString SavePaths::saveResultDirectory(QWidget *parent, Workflow workflow, const
                                        const QString &title, const QString &parentSuggestion) {
     const auto relative = uniqueDirectory(workflow, Kind::Result, {}, stem);
     if (!relative.isEmpty())
-        return QDir(root()).filePath(relative);
+        return QDir(outputRoot()).filePath(relative);
     const auto chosen = manualDirectory(parent, title, parentSuggestion);
     return chosen.isEmpty() ? QString{} : newResultDirectory(chosen, stem);
 }
@@ -345,7 +409,16 @@ struct FileCommit::ScratchDirectory::Storage {
     QTemporaryDir directory;
 };
 FileCommit::ScratchDirectory::ScratchDirectory(const QString &nameTemplate)
-    : m_storage(std::make_unique<Storage>(nameTemplate.isEmpty() ? QDir::temp().filePath("xri-XXXXXX") : nameTemplate)) {}
+    : m_storage(std::make_unique<Storage>(nameTemplate.isEmpty() ? QDir::temp().filePath("xri-XXXXXX") : nameTemplate)) {
+    // Some restricted Windows environments allow ordinary file writes to
+    // TEMP but reject QTemporaryDir's private permissions. Only fall back for
+    // transient work. Atomic output stages must stay beside their destination.
+    if (nameTemplate.isEmpty() && !isValid()) {
+        const auto cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+        if (!cache.isEmpty() && QDir().mkpath(cache))
+            m_storage = std::make_unique<Storage>(QDir(cache).filePath("xri-XXXXXX"));
+    }
+}
 FileCommit::ScratchDirectory::~ScratchDirectory() = default;
 bool FileCommit::ScratchDirectory::isValid() const { return m_storage->directory.isValid(); }
 QString FileCommit::ScratchDirectory::filePath(const QString &name) const { return m_storage->directory.filePath(name); }

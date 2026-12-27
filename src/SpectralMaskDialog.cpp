@@ -1,6 +1,7 @@
 #include "SpectralMaskDialog.h"
 #include "ScientificPlot.h"
 #include "SpectrumPlot.h"
+#include "WorkflowUi.h"
 #include <QDataStream>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtWidgets>
@@ -109,7 +110,7 @@ SpectralMaskDialog::SpectralMaskDialog(const SpectrumSettings &s, const QVector<
     auto *views = new QTabWidget;
     map = new ScientificPlot;
     map->setAxisLabels("Detector X", "Detector Y");
-    scores = new SpectrumPlot;
+    scores = new SpectrumPlot(nullptr, SpectrumPlot::Style::Spectroscopy);
     comparison = new SpectrumPlot(nullptr, SpectrumPlot::Style::Spectroscopy);
     views->addTab(map, tr("候选与保留像素"));
     views->addTab(scores, tr("逐像素协方差"));
@@ -121,7 +122,7 @@ SpectralMaskDialog::SpectralMaskDialog(const SpectrumSettings &s, const QVector<
     status->setWordWrap(true);
     layout->addWidget(status);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
+    buttons->button(QDialogButtonBox::Close)->setText(tr("放弃预览"));
     apply = buttons->addButton(tr("采用所选组分"), QDialogButtonBox::ActionRole);
     apply->setObjectName("ApplySpectralMask");
     batchApply = buttons->addButton(tr("批量采用所选组分"), QDialogButtonBox::ActionRole);
@@ -435,15 +436,16 @@ bool SpectralMaskDialog::runDecomposition(const QVector<int> &targets, bool refi
     QMap<int, Review> outcomes;
     std::atomic_bool cancel{false};
     std::atomic_int completed{0};
-    QProgressDialog progress(tr("正在读取像素谱并分解…"), tr("取消"), 0, int(targets.size()), this);
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setAutoClose(false);
-    progress.setAutoReset(false);
+    WorkflowUi::InlineProgress progress(this, tr("正在读取像素谱并分解…"), int(targets.size()), tr("取消"));
+    progress.bar->setObjectName("SpectralDecompositionProgress");
     QTimer progressTimer;
-    connect(&progressTimer, &QTimer::timeout, &progress, [&] { progress.setValue(completed.load()); });
+    connect(&progressTimer, &QTimer::timeout, &progress, [&] { progress.bar->setValue(completed.load()); });
     QFutureWatcher<void> watcher;
-    connect(&watcher, &QFutureWatcher<void>::finished, &progress, &QDialog::accept);
-    connect(&progress, &QProgressDialog::canceled, &progress, [&] { cancel.store(true); });
+    connect(&watcher, &QFutureWatcher<void>::finished, &progress, &WorkflowUi::InlineProgress::finish);
+    connect(progress.cancel, &QPushButton::clicked, &progress, [&] {
+        cancel.store(true);
+        progress.cancel->setEnabled(false);
+    });
     watcher.setFuture(QtConcurrent::run([&] {
         auto store = [&](int r, Review &&review) {
             if (!cancel.load()) {
@@ -512,8 +514,9 @@ bool SpectralMaskDialog::runDecomposition(const QVector<int> &targets, bool refi
     }));
     if (!watcher.isFinished()) {
         progressTimer.start(50);
-        progress.exec();
+        progress.run();
     }
+    progressTimer.stop();
     if (!watcher.isFinished())
         cancel.store(true);
     watcher.waitForFinished();
@@ -615,10 +618,12 @@ void SpectralMaskDialog::preview() {
     map->setData(image);
     map->setImageCoordinates(roi.rect.left(), 1, roi.rect.top(), 1);
     scores->setCurves({{tr("协方差"), indices, covariance, {}},
-                       {tr("阈值"), indices, QVector<double>(indices.size(), cutoff), Qt::red, true}},
+                       {tr("阈值"), indices, QVector<double>(indices.size(), cutoff), {}, true,
+                        SpectrumCurve::Draw::Line, SpectrumCurve::Role::Fit}},
                       roi.label, tr("初始 ROI 像素序号"), tr("协方差"));
     comparison->setCurves(
-        {{tr("本轮候选"), energy, all, {}}, {tr("保留像素"), energy, kept, Qt::darkGreen}},
+        {{tr("本轮候选"), energy, all, {}, false, SpectrumCurve::Draw::Samples, SpectrumCurve::Role::Original},
+         {tr("保留像素"), energy, kept, {}, false, SpectrumCurve::Draw::Samples, SpectrumCurve::Role::Input}},
         roi.label, tr("入射能量 (keV)"), settings.normalizeXrs ? "Counts / |I0|" : "Counts");
     status->setText(tr("第 %1 轮 · 保留 %2 / %3 像素 · 协方差阈值 %4 · 相对重构残差 %5")
                          .arg(review->history.size() + 1)

@@ -4,12 +4,10 @@
 #include "ImagingIO.h"
 #include "save/ArtifactCatalog.h"
 #include "ImagingInputUi.h"
-#include "RoiDialog.h"
 #include "ScientificPlot.h"
 #include "SpectrumPlot.h"
 #include "WorkflowUi.h"
 #include "WorkspacePaths.h"
-#include <QMetaMethod>
 #include <QtEndian>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtWidgets>
@@ -41,12 +39,13 @@ QString real(double v) {
 }
 } // namespace
 ImagingDialog::ImagingDialog(const QString &sample, QWidget *parent)
-    : QDialog(parent), m_base(Imaging::defaults()) {
+    : AnalysisPage(parent), m_base(Imaging::defaults()) {
     setObjectName("ImagingWorkbench");
     setWindowTitle(tr("成像处理 — 薄膜标定与三维联合反演 — XRI"));
-    setWindowFlag(Qt::Window);
-    resize(1300, 880);
-    setMinimumSize(1000, 690);
+    if (isWindow()) {
+        resize(1300, 880);
+        setMinimumSize(960, 610);
+    }
     buildUi();
     auto initial = ImagingInputUi::defaultConfiguration();
     if (!sample.isEmpty() && HdfFile::formatFromFileName(sample) != ScanFormat::Scan)
@@ -205,7 +204,7 @@ void ImagingDialog::selectStep(int step) {
     m_tabs->setCurrentIndex(std::clamp(step, 0, m_tabs->count() - 1));
 }
 void ImagingDialog::buildUi() {
-    auto root = new QVBoxLayout(this);
+    auto root = new QVBoxLayout(steps());
     WorkflowUi::compact(root);
     m_importButton = WorkflowUi::button("folder-open", tr("载入已有方案…"));
     m_importButton->setObjectName("ImportImagingConfig");
@@ -213,7 +212,8 @@ void ImagingDialog::buildUi() {
     m_exportButton->setObjectName("SaveImagingConfig");
     auto load = WorkflowUi::button("folder-open", tr("查看已有重建…"));
     m_configTools = WorkflowUi::cornerTools({m_importButton, m_exportButton, load});
-    m_tabs = new QTabWidget;
+    m_tabs = new WorkflowUi::StageTabs({tr("数据与 ROI"), tr("重建参数"), tr("标定检查"),
+                                        tr("剖面"), tr("三维模型"), tr("日志")});
     m_tabs->setObjectName("ImagingSteps");
     m_tabs->setCornerWidget(m_configTools);
     root->addWidget(m_tabs, 1);
@@ -281,18 +281,7 @@ void ImagingDialog::buildUi() {
                 status(tr("请先选择样品文件。"), true);
                 return;
             }
-            if (isSignalConnected(QMetaMethod::fromSignal(&ImagingDialog::roiRequested))) {
-                emit roiRequested(file);
-                return;
-            }
-            RoiDialog dialog(file, tr("成像数据处理"), this);
-            dialog.exec();
-            const auto canonical = QFileInfo(file).canonicalFilePath();
-            const auto draft = dialog.currentSchemePath();
-            if (QFileInfo::exists(draft))
-                useRoiDraft(canonical, draft);
-            else
-                status(tr("此样品尚无共用 ROI 草稿，请先选取或载入已有方案。"), true);
+            emit roiRequested(file);
         });
     ll->addStretch();
     auto fileField = [this](QFormLayout *form, const QString &key, const QString &label,
@@ -517,6 +506,7 @@ void ImagingDialog::buildUi() {
     fields->addRow(tr("显示方式"), m_display);
     fields->addRow(tr("切片索引"), sliceFields);
     auto log = new QCheckBox(tr("signed log1p 显示"));
+    log->setObjectName("ImagingLogScale");
     fields->addRow(log);
     controlsLayout->addWidget(profileSettings);
     m_openButton = WorkflowUi::button("folder-open", tr("在主窗口查看 HDF5"));
@@ -527,6 +517,7 @@ void ImagingDialog::buildUi() {
     auto previewLayout = new QVBoxLayout(profilePreview);
     previewLayout->setContentsMargins(0, 0, 0, 0);
     m_image = new ScientificPlot;
+    m_image->setNavigationEnabled(true);
     m_image->setObjectName("ImagingVolume");
     previewLayout->addWidget(m_image, 1);
     auto cursor = new QLabel;
@@ -580,6 +571,12 @@ void ImagingDialog::buildUi() {
     modelFields->addRow(m_modelRange);
     modelFields->addRow(m_model->createMeshControls("ImagingModel"));
     modelFields->addRow(m_buildModelButton);
+    m_rotationPeriod = new QDoubleSpinBox;
+    m_rotationPeriod->setObjectName("ImagingRotationPeriod");
+    m_rotationPeriod->setRange(2., 30.);
+    m_rotationPeriod->setDecimals(1);
+    m_rotationPeriod->setValue(6.);
+    modelFields->addRow(tr("每转一圈的时间（秒）"), m_rotationPeriod);
     modelFields->addRow(m_saveModelGifButton);
     modelTools->addWidget(modelSettings);
     auto depthSettings = new QGroupBox(tr("深度与低响应区"));
@@ -758,9 +755,6 @@ void ImagingDialog::buildUi() {
     actions->addWidget(m_runButton);
     actions->addWidget(m_nextButton);
     actions->addWidget(m_cancelButton);
-    auto close = new QPushButton(tr("关闭"));
-    close->setObjectName("CloseWorkflow");
-    actions->addWidget(close);
     root->addLayout(actions);
     root->addWidget(m_status);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] { refreshActions(); });
@@ -768,7 +762,6 @@ void ImagingDialog::buildUi() {
     connect(m_previousButton, &QPushButton::clicked, this,
             [this] { selectStep(m_tabs->currentIndex() - 1); });
     refreshActions();
-    connect(close, &QPushButton::clicked, this, &QWidget::hide);
     connect(m_validateButton, &QPushButton::clicked, this, [this] { start(true); });
     connect(m_runButton, &QPushButton::clicked, this, [this] { start(false); });
     connect(m_cancelButton, &QPushButton::clicked, this, [this] {
@@ -814,6 +807,11 @@ void ImagingDialog::refreshOutputDestination() {
 }
 
 QJsonObject ImagingDialog::configuration() const {
+    auto validated = Imaging::config(sampleState(), QDir::currentPath());
+    validated["last_saved_results"] = m_lastSavedResults;
+    return validated;
+}
+QJsonObject ImagingDialog::sampleState() const {
     auto c = m_base;
     c.remove("direct");
     auto runtime = c["runtime"].toObject();
@@ -840,15 +838,15 @@ QJsonObject ImagingDialog::configuration() const {
         }
         put(c, i.key(), value);
     }
-    auto validated = Imaging::config(c, QDir::currentPath());
-    validated["last_saved_results"] = m_lastSavedResults;
-    return validated;
+    c["last_saved_results"] = m_lastSavedResults;
+    return c;
 }
 void ImagingDialog::applyConfiguration(const QJsonObject &config) {
     if (m_busy)
         return;
     m_updating = true;
     m_base = config;
+    m_lastSavedResults = config.value("last_saved_results").toObject();
     const auto defaults = Imaging::defaults();
     for (auto i = m_fields.begin(); i != m_fields.end(); ++i) {
         auto value = fieldValue(config, i.key());
@@ -885,9 +883,11 @@ bool ImagingDialog::importConfiguration(const QString &path) {
 void ImagingDialog::invalidate() {
     if (m_updating || m_busy)
         return;
+    returnToSteps();
     QFile roi(qobject_cast<QLineEdit *>(m_fields["input.roi_table"])->text());
     m_roiBytes = !roi.fileName().isEmpty() && roi.open(QIODevice::ReadOnly) ? roi.readAll() : QByteArray();
     const bool hadResult = m_haveResult;
+    m_offlineView = {};
     m_haveResult = false;
     m_result = ImagingResult();
     m_image->setData({});
@@ -917,7 +917,7 @@ void ImagingDialog::start(bool validateOnly) {
             ImageUtil::fail(tr("三维成像需要薄膜标定扫描。请选择薄膜 NeXus 文件。"));
         auto c = configuration();
         ImagingInputUi::withSharedCalibrationCache(c);
-        if (!validateOnly && SavePaths::root().isEmpty()) {
+        if (!validateOnly && SavePaths::outputRoot().isEmpty()) {
             auto *editor = m_fields["runtime.output_dir"];
             auto path = ImagingInputUi::read(editor, "runtime.output_dir").toString().trimmed();
             if (path.isEmpty())
@@ -1335,14 +1335,15 @@ void ImagingDialog::runDiagnostic(DiagnosticTask task) {
 }
 
 void ImagingDialog::showBoundaryReport() {
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("晶体分组、增益与边界对照"));
-    auto layout = new QVBoxLayout(&dialog);
     const auto runs = m_boundaryReport["runs"].toArray(), common = m_boundaryReport["common_x"].toArray();
     const auto &axes = m_result.axes;
     const int nx = int(axes[0].size()), ny = int(axes[1].size()), nz = int(axes[2].size());
     if (common.size() != nx || runs.isEmpty())
         return;
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName("BoundaryReview");
+    dialog->setWindowTitle(tr("晶体分组、增益与边界对照"));
+    auto layout = new QVBoxLayout(dialog);
     auto note =
         new QLabel(tr("共同覆盖 %1/%2 个 X 位置。表中质心按强度加权，左右边界为轴向投影主峰的半高交点，单位 "
                       "mm。截断的交点留空。图中显示各次复算达到体峰值 50% 的区域。")
@@ -1353,16 +1354,15 @@ void ImagingDialog::showBoundaryReport() {
     auto controls = new QHBoxLayout;
     auto membership = new QPushButton(tr("查看分组"));
     controls->addWidget(membership);
-    connect(membership, &QPushButton::clicked, &dialog, [&] {
+    connect(membership, &QPushButton::clicked, dialog, [dialog, members = m_boundaryReport["groups"].toArray()] {
         QStringList lines;
-        const auto members = m_boundaryReport["groups"].toArray();
         for (int g = 0; g < members.size(); ++g) {
             QStringList names;
             for (const auto &k : members[g].toArray())
                 names << k.toString();
             lines << QString("%1 (%2)\n%3").arg(g ? "B" : "A").arg(names.size()).arg(names.join(", "));
         }
-        QMessageBox::information(&dialog, tr("参与复算的晶体"), lines.join("\n\n"));
+        QMessageBox::information(dialog, tr("参与复算的晶体"), lines.join("\n\n"));
     });
     auto axis = new QComboBox;
     axis->addItems({"X", "Y", "Z"});
@@ -1390,8 +1390,8 @@ void ImagingDialog::showBoundaryReport() {
     }
     controls->addWidget(source);
     const qsizetype planeSize = qsizetype(ny) * nz;
-    auto maskValues = [&](int index) -> QByteArray {
-        const auto field = index < 2 ? m_boundaryReport.value(index == 0 ? "converged_votes" : "all_votes")
+    auto maskValues = [report = m_boundaryReport, runs, nx, planeSize](int index) -> QByteArray {
+        const auto field = index < 2 ? report.value(index == 0 ? "converged_votes" : "all_votes")
                                      : runs[index - 2].toObject().value("surface_mask");
         const auto compressed = QByteArray::fromBase64(field.toString().toLatin1());
         if (compressed.size() < 4 ||
@@ -1426,7 +1426,7 @@ void ImagingDialog::showBoundaryReport() {
     table->setHorizontalHeaderLabels({tr("组"), tr("锚点"), tr("TV 倍数"), "λ", tr("质心"), tr("左边界"),
                                       tr("右边界"), tr("厚度"), tr("状态")});
     auto deltaLabel = new QLabel;
-    auto fill = [&] {
+    auto fill = [axis, runs, table, deltaLabel] {
         std::array<QJsonObject, 2> reference;
         for (int i = 0; i < runs.size(); ++i) {
             const auto r = runs[i].toObject(), dims = r[axis->currentText()].toObject();
@@ -1468,11 +1468,12 @@ void ImagingDialog::showBoundaryReport() {
     layout->addWidget(table);
     layout->addWidget(deltaLabel);
     auto plot = new ScientificPlot;
+    plot->setNavigationEnabled(true);
     layout->addWidget(plot, 1);
     auto cursor = new QLabel;
     layout->addWidget(cursor);
     connect(plot, &ScientificPlot::cursorChanged, cursor, &QLabel::setText);
-    auto redraw = [&] {
+    auto redraw = [source, slice, trusted, all, readout, axes, common, plot, maskValues, nx, ny, nz] {
         const int s = source->currentIndex(), x = slice->value();
         const int n = s == 0 ? trusted : s == 1 ? all : 1;
         readout->setText(QString("X = %1 mm").arg(real(axes[0][x])));
@@ -1504,21 +1505,21 @@ void ImagingDialog::showBoundaryReport() {
         plot->setImageCoordinates(axes[1][0], axes[1][1] - axes[1][0], axes[2][0], axes[2][1] - axes[2][0]);
         plot->setAxisLabels("Y (mm)", "Z (mm)");
     };
-    connect(axis, &QComboBox::currentIndexChanged, &dialog, fill);
-    connect(source, &QComboBox::currentIndexChanged, &dialog, redraw);
-    connect(slice, &QSpinBox::valueChanged, &dialog, redraw);
-    connect(table, &QTableWidget::cellClicked, &dialog,
-            [&](int row, int) { source->setCurrentIndex(row + 2); });
+    connect(axis, &QComboBox::currentIndexChanged, dialog, fill);
+    connect(source, &QComboBox::currentIndexChanged, dialog, redraw);
+    connect(slice, &QSpinBox::valueChanged, dialog, redraw);
+    connect(table, &QTableWidget::cellClicked, dialog,
+            [source](int row, int) { source->setCurrentIndex(row + 2); });
     fill();
     redraw();
-    dialog.resize(950, 730);
-    dialog.exec();
+    showDetail(dialog);
 }
 
 void ImagingDialog::showDepthReport() {
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("薄箔留出验证 · %1").arg(m_modelSource->currentText()));
-    auto layout = new QVBoxLayout(&dialog);
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName("DepthReview");
+    dialog->setWindowTitle(tr("薄箔留出验证 · %1").arg(m_modelSource->currentText()));
+    auto layout = new QVBoxLayout(dialog);
     auto note = new QLabel(tr("每行留出一个薄箔位置，其余位置重新拟合标定。偏差 = 恢复峰位 − "
                               "已知位置。峰宽为单条深度剖面的半高全宽，含薄箔自身厚度（%1 mm）。")
                                .arg(real(m_depthReport["foil_thickness_mm"].toDouble())));
@@ -1547,8 +1548,7 @@ void ImagingDialog::showDepthReport() {
     table->resizeColumnsToContents();
     table->horizontalHeader()->setStretchLastSection(true);
     layout->addWidget(table);
-    dialog.resize(910, 490);
-    dialog.exec();
+    showDetail(dialog);
 }
 
 void ImagingDialog::buildModel() {
@@ -1583,11 +1583,7 @@ void ImagingDialog::saveModelGif() {
     if (m_busy || !m_model->hasMesh())
         return;
     const auto title = tr("保存旋转 GIF");
-    bool accepted = false;
-    const double seconds = QInputDialog::getDouble(this, title, tr("每转一圈的时间（秒）"), m_rotationPeriod,
-                                                   2., 30., 1, &accepted);
-    if (!accepted)
-        return;
+    const double seconds = m_rotationPeriod->value();
 
     const auto path = SavePaths::saveResultPath(
         this, Workflow::Imaging, m_result.directory, title, "model-rotation.gif",
@@ -1595,7 +1591,6 @@ void ImagingDialog::saveModelGif() {
     if (path.isEmpty())
         return;
     auto render = m_model->rotationFrames(QSize(720, 720));
-    m_rotationPeriod = seconds;
     const int period = qRound(seconds * 100);
     const int frames = std::clamp(qRound(seconds * 20), 60, 180);
 
@@ -1704,7 +1699,7 @@ void ImagingDialog::refreshTrajectory() {
                                          real(model["sample_mm_per_detector_pixel"].toDouble())),
                             "Foil X (mm)", "Detector pixel");
 }
-bool ImagingDialog::loadResult(const QString &directory) {
+bool ImagingDialog::loadResult(const QString &directory, bool keepProjectSettings) {
     if (m_busy)
         return false;
     try {
@@ -1753,7 +1748,7 @@ bool ImagingDialog::loadResult(const QString &directory) {
             result.rejected = models["rejected"].toObject();
         }
         const auto savedConfig = layout.path("config.resolved.json", false);
-        if (!savedConfig.isEmpty()) {
+        if (!savedConfig.isEmpty() && !keepProjectSettings) {
             auto settings = Imaging::loadConfig(savedConfig, nullptr, layout.legacy);
             auto input = settings["input"].toObject();
             bool same = m_validation.report["sample"].toObject()["source_file"].toString() ==
@@ -1795,6 +1790,7 @@ void ImagingDialog::refreshActions() {
     m_modelSource->setEnabled(!m_busy && m_haveResult);
     m_modelLevel->setEnabled(!m_busy && m_haveResult && m_modelMin < m_modelMax);
     m_buildModelButton->setEnabled(m_modelLevel->isEnabled());
+    m_rotationPeriod->setEnabled(!m_busy);
     m_saveModelGifButton->setEnabled(!m_busy && m_model->hasMesh());
     m_validateDepth->setEnabled(!m_busy && m_haveResult &&
                                 QFileInfo::exists(m_result.directory + "/config.resolved.json") &&

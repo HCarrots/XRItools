@@ -1,5 +1,6 @@
 #include "ScientificPlot.h"
 #include "PlotStyle.h"
+#include "PlotUi.h"
 #include "UiTheme.h"
 #include <QContextMenuEvent>
 #include <QKeyEvent>
@@ -10,6 +11,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 QString number(double v) {
@@ -19,18 +21,20 @@ QString number(double v) {
 ScientificPlot::ScientificPlot(QWidget *parent) : QWidget(parent) {
     setMinimumSize(360, 320);
     setMouseTracking(true);
-    setToolTip(tr("左键框选放大 · 滚轮缩放 · 双击复位"));
+    setToolTip(tr("滚轮缩放 · 双击复位"));
     setAutoFillBackground(true);
 }
-void ScientificPlot::setData(const DataSlice &data) {
+void ScientificPlot::setData(const DataSlice &data, const QString &title) {
+    m_navigation = Navigation::Idle;
     m_profileDrag = ProfileDrag::None;
     unsetCursor();
     m_dragging = false;
-    m_zoomBox.cancel();
     const bool reset = m_data.path != data.path || m_data.width != data.width ||
                        m_data.height != data.height || m_data.xAxis != data.xAxis ||
                        m_data.yAxis != data.yAxis;
     m_data = data;
+    m_title = title.isEmpty() ? m_data.path.section('/', -1) : title;
+    m_highlight = {-1, -1};
     m_hover = {-1, -1};
     if (reset) {
         resetView();
@@ -39,8 +43,6 @@ void ScientificPlot::setData(const DataSlice &data) {
     update();
 }
 void ScientificPlot::setLogarithmic(bool v) {
-    if (m_log != v)
-        m_curveZoom.reset();
     m_log = v;
     rebuildImage();
     update();
@@ -50,17 +52,51 @@ void ScientificPlot::setPalette(int v) {
     rebuildImage();
     update();
 }
+void ScientificPlot::setCurveStyle(CurveStyle style) {
+    m_curveStyle = style;
+    update();
+}
+bool ScientificPlot::drawsPoints() const {
+    return m_data.yAxis < 0 && (m_curveStyle == CurveStyle::Points ||
+        (m_curveStyle == CurveStyle::Auto && m_view.width() > 2 * plotRect(rect()).width()));
+}
+void ScientificPlot::setColorScaleLocked(bool locked) {
+    if (locked && m_data.yAxis >= 0 && m_data.finiteCount && m_data.maximum > m_data.minimum)
+        m_lockedScale = qMakePair(m_data.minimum, m_data.maximum);
+    else
+        m_lockedScale.reset();
+    rebuildImage();
+    update();
+}
+QPair<double, double> ScientificPlot::colorRange() const {
+    return m_lockedScale.value_or(qMakePair(m_data.minimum, m_data.maximum));
+}
 void ScientificPlot::setAspectLocked(bool v) {
     m_aspect = v;
     update();
 }
 void ScientificPlot::resetView() {
+    m_navigation = Navigation::Idle;
     m_profileDrag = ProfileDrag::None;
     m_dragging = false;
-    m_zoomBox.cancel();
-    m_curveZoom.reset();
+    m_highlight = {-1, -1};
     unsetCursor();
     m_view = QRectF(0, 0, std::max(1, m_data.width), std::max(1, m_data.height));
+    update();
+}
+void ScientificPlot::setNavigationEnabled(bool enabled) {
+    m_navigationEnabled = enabled;
+    setFocusPolicy(enabled ? Qt::StrongFocus : Qt::NoFocus);
+    setToolTip(enabled ? tr("拖动框选放大 · Shift 拖动平移 · 双击复位 · Esc 取消")
+                       : tr("滚轮缩放 · 双击复位"));
+}
+
+void ScientificPlot::highlightSample(const QPoint &sample) {
+    if (sample.x() < 0 || sample.x() >= m_data.width || sample.y() < 0 || sample.y() >= m_data.height)
+        return;
+    if (!m_view.contains(QPointF(sample.x() + (m_data.yAxis >= 0 ? .5 : 0.), sample.y() + .5)))
+        resetView();
+    m_highlight = sample;
     update();
 }
 void ScientificPlot::setProfilePosition(const QPoint &position) {
@@ -105,7 +141,7 @@ void ScientificPlot::rebuildImage() {
         return;
     }
     m_image = QImage(m_data.width, m_data.height, QImage::Format_RGB32);
-    double lo = m_data.minimum, hi = m_data.maximum;
+    auto [lo, hi] = colorRange();
     // Signed log1p preserves negative values and includes zero-count frames.
     auto transform = [this](double v) { return m_log ? std::copysign(std::log1p(std::abs(v)), v) : v; };
     lo = transform(lo);
@@ -118,12 +154,15 @@ void ScientificPlot::rebuildImage() {
         for (int x = 0; x < m_data.width; ++x) {
             double v = m_data.values[y * m_data.width + x];
             double t = hi > lo ? (transform(v) - lo) / (hi - lo) : 0;
-            row[x] = std::isfinite(v) ? lut[std::clamp(int(t * 1023), 0, 1023)] : qRgb(210, 210, 210);
+            row[x] = std::isfinite(v) && std::isfinite(t)
+                ? lut[int(std::clamp(t, 0.0, 1.0) * 1023)] : qRgb(210, 210, 210);
         }
     }
 }
 QRectF ScientificPlot::plotRect(const QRectF &b) const {
-    QRectF r = b.adjusted(82, 57, -130, -73);
+    const bool compact = b.width() < 480 || b.height() < 300;
+    QRectF r = compact ? b.adjusted(60, 31, m_data.yAxis >= 0 ? -84 : -20, -51)
+                       : b.adjusted(82, m_navigationEnabled ? 44 : 57, m_data.yAxis >= 0 ? -130 : -36, -66);
     if (m_data.yAxis >= 0 && m_aspect) {
         double w = m_view.width() * (m_physicalAxes ? m_xStep : 1),
                h = m_view.height() * (m_physicalAxes ? m_yStep : 1);
@@ -137,17 +176,6 @@ void ScientificPlot::paintEvent(QPaintEvent *) {
     QPainter p(this);
     draw(p, rect(), true);
 }
-QPair<double, double> ScientificPlot::curveRange() const {
-    if (m_curveZoom)
-        return *m_curveZoom;
-    double lo = PlotStyle::transform(m_data.minimum, m_log);
-    double hi = PlotStyle::transform(m_data.maximum, m_log);
-    if (!std::isfinite(lo) || !std::isfinite(hi))
-        return {0., 1.};
-    const double padding = lo == hi ? std::max(1., std::abs(lo) * .05) : (hi - lo) * .06;
-    return {lo - padding, hi + padding};
-}
-
 void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
     p.fillRect(b, Qt::white);
     p.setRenderHint(QPainter::Antialiasing);
@@ -161,14 +189,30 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
         return;
     }
     const QRectF r = plotRect(b);
-    p.setFont(UiTheme::font(10));
+    const bool compact = b.width() < 480 || b.height() < 300;
+    p.setFont(UiTheme::font(compact ? 9 : 10));
     p.setPen(Qt::black);
-    p.drawText(QRectF(b.left() + 20, b.top() + 16, b.width() - 40, 25), Qt::AlignCenter,
-               m_data.path.section('/', -1));
+    p.drawText(QRectF(b.left() + 20, b.top() + (compact ? 2 : 16), b.width() - 40, 25), Qt::AlignCenter,
+               p.fontMetrics().elidedText(m_title, Qt::ElideMiddle, int(b.width()) - 40));
     const bool image = m_data.yAxis >= 0;
-    const auto [ymin, ymax] = curveRange();
-    auto tx = [this](double v) { return PlotStyle::transform(v, m_log); };
+    double ymin = m_data.minimum, ymax = m_data.maximum;
+    auto tx = [this](double v) { return m_log ? std::copysign(std::log1p(std::abs(v)), v) : v; };
     auto inv = [this](double v) { return m_log ? std::copysign(std::expm1(std::abs(v)), v) : v; };
+    ymin = tx(ymin);
+    ymax = tx(ymax);
+    if (!std::isfinite(ymin) || !std::isfinite(ymax)) {
+        ymin = 0;
+        ymax = 1;
+    }
+    if (ymin == ymax) {
+        double delta = std::max(1.0, std::abs(ymin) * 0.05);
+        ymin -= delta;
+        ymax += delta;
+    } else {
+        double pad = (ymax - ymin) * 0.06;
+        ymin -= pad;
+        ymax += pad;
+    }
     p.save();
     p.setClipRect(r);
     if (image) {
@@ -176,6 +220,8 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
         p.drawImage(r, m_image, m_view);
     } else {
         QPainterPath path;
+        const bool scatter = drawsPoints() && m_data.width > 1;
+        QPolygonF points;
         bool active = false;
         int first = std::max(0, int(m_view.left())),
             last = std::min(m_data.width, int(std::ceil(m_view.right())) + 1);
@@ -187,15 +233,23 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
             }
             QPointF point(r.left() + (x - m_view.left()) / m_view.width() * r.width(),
                           r.bottom() - (tx(v) - ymin) / (ymax - ymin) * r.height());
-            if (active)
+            if (scatter)
+                points.append(point);
+            else if (active)
                 path.lineTo(point);
             else {
                 path.moveTo(point);
                 active = true;
             }
         }
-        p.setPen(QPen(QColor("#195b9a"), 1.25));
-        p.drawPath(path);
+        if (scatter) {
+            const double size = m_view.width() > r.width() ? 2.0 : 4.0;
+            p.setPen(QPen(QColor("#195b9a"), size, Qt::SolidLine, Qt::RoundCap));
+            p.drawPoints(points);
+        } else {
+            p.setPen(QPen(QColor("#195b9a"), 1.25));
+            p.drawPath(path);
+        }
         if (m_data.width == 1 && std::isfinite(m_data.values[0])) {
             p.setBrush(QColor("#195b9a"));
             p.drawEllipse(QPointF(r.center().x(),
@@ -204,7 +258,34 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
             p.setBrush(Qt::NoBrush);
         }
     }
-    if (interaction && m_hover.x() >= 0 && r.contains(m_hover)) {
+    if (interaction && m_highlight.x() >= 0) {
+        const int x = m_highlight.x(), y = m_highlight.y();
+        const double posX = m_data.width == 1 ? r.center().x() :
+            r.left() + (x + (image ? .5 : 0.) - m_view.left()) / m_view.width() * r.width();
+        const double posY = image ? r.top() + (y + .5 - m_view.top()) / m_view.height() * r.height()
+                                  : r.bottom() - (tx(m_data.values[x]) - ymin) / (ymax - ymin) * r.height();
+        p.setPen(QPen(QColor("#dc5b12"), 1.2, Qt::DashLine));
+        p.drawLine(QPointF(posX, r.top()), QPointF(posX, r.bottom()));
+        if (std::isfinite(posY)) {
+            if (image)
+                p.drawLine(QPointF(r.left(), posY), QPointF(r.right(), posY));
+            p.setPen(QPen(Qt::black, 2));
+            p.drawEllipse(QPointF(posX, posY), 5, 5);
+            p.setPen(QPen(Qt::white, 1.5));
+            p.drawEllipse(QPointF(posX, posY), 4, 4);
+        }
+    }
+    if (interaction && m_navigation == Navigation::Zoom) {
+        QRectF selection = QRectF(m_navigationStart, m_hover).normalized().intersected(r);
+        if (!image) {
+            selection.setTop(r.top());
+            selection.setBottom(r.bottom());
+        }
+        p.setPen(QPen(QColor("#1268bf"), 1.5, Qt::DashLine));
+        p.setBrush(QColor(37, 132, 220, 46));
+        p.drawRect(selection);
+        p.setBrush(Qt::NoBrush);
+    } else if (interaction && m_hover.x() >= 0 && r.contains(m_hover)) {
         p.setPen(QPen(QColor(160, 160, 160, 180), 0.8, Qt::DashLine));
         p.drawLine(QPointF(m_hover.x(), r.top()), QPointF(m_hover.x(), r.bottom()));
         if (image)
@@ -212,28 +293,63 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
     }
     // Overlays also belong in read-only mask/scan previews; selection permission
     // controls mouse editing independently.
-    if (image && (!m_rois.isEmpty() || (interaction && m_dragging))) {
+    if (image && (!m_rois.isEmpty() || m_dragging)) {
         auto screenRect = [&](const QRectF &roi) {
             return QRectF(r.left() + (roi.x() - m_view.left()) / m_view.width() * r.width(),
                           r.top() + (roi.y() - m_view.top()) / m_view.height() * r.height(),
                           roi.width() / m_view.width() * r.width(),
                           roi.height() / m_view.height() * r.height());
         };
-        for (const auto &roi : m_rois) {
+        const auto hovered = interaction && !m_dragging && m_navigation == Navigation::Idle
+            ? overlayAt(sampleAt(m_hover)) : QString{};
+        QVector<QRectF> occupied;
+        for (const auto &roi : std::as_const(m_rois))
+            if (!roi.rect.isEmpty() && roi.state != RoiState::Pending)
+                occupied.append(screenRect(roi.rect));
+        p.setFont(UiTheme::font(9));
+        QRectF activeLabel;
+        QString activeText;
+        QColor activeInk;
+        for (const auto &roi : std::as_const(m_rois)) {
             if (roi.rect.isEmpty() || roi.state == RoiState::Pending)
                 continue;
-            QColor ink = roi.label == m_selectedRoi       ? QColor("#00ffff")
+            const bool hot = !hovered.isEmpty() && roi.label == hovered;
+            const bool selected = roi.label == m_selectedRoi;
+            QColor ink = hot && !selected                 ? QColor("#ffe073")
+                         : selected                        ? QColor("#00ffff")
                          : roi.state == RoiState::Invalid ? QColor("#999999")
                                                           : QColor("#ff655f");
-            p.setPen(QPen(ink, roi.label == m_selectedRoi ? 2 : 1,
+            p.setPen(QPen(ink, selected || hot ? 2 : 1,
                           roi.state == RoiState::Invalid ? Qt::DashLine : Qt::SolidLine));
             p.setBrush(Qt::NoBrush);
             auto sr = screenRect(roi.rect);
+            if (!sr.intersects(r))
+                continue;
             p.drawRect(sr);
-            p.setFont(UiTheme::font(9));
-            p.drawText(sr.topLeft() + QPointF(2, -3), roi.label);
+            const int labelHeight = p.fontMetrics().height() + 2;
+            QRectF label(sr.left(), sr.top() - labelHeight - 2,
+                         p.fontMetrics().horizontalAdvance(roi.label) + 6, labelHeight);
+            if (hot || (selected && hovered.isEmpty())) {
+                label.moveLeft(std::clamp(label.left(), r.left(), std::max(r.left(), r.right() - label.width())));
+                if (label.top() < r.top())
+                    label.moveTop(std::clamp(sr.bottom() + 2, r.top(), std::max(r.top(), r.bottom() - label.height())));
+                activeLabel = label;
+                activeText = roi.label;
+                activeInk = ink;
+            } else if (sr.width() >= label.width() && r.contains(label) &&
+                       std::none_of(occupied.cbegin(), occupied.cend(), [&](const QRectF &other) {
+                           return label.intersects(other);
+                       })) {
+                p.drawText(label, Qt::AlignCenter, roi.label);
+                occupied.append(label);
+            }
         }
-        if (interaction && m_dragging) {
+        if (!activeText.isEmpty()) {
+            p.fillRect(activeLabel, QColor(12, 22, 36, 222));
+            p.setPen(activeInk);
+            p.drawText(activeLabel, Qt::AlignCenter, activeText);
+        }
+        if (m_dragging) {
             p.setPen(QPen(QColor("#00ffff"), 1.5, Qt::DashLine));
             p.setBrush(QColor(0, 255, 255, 25));
             p.drawRect(screenRect(QRectF(m_dragStart, m_dragEnd).normalized()));
@@ -267,33 +383,37 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
                     false, image ? m_imageGrid : m_curveGrid, m_minorTicks);
     PlotStyle::axis(p, r, PlotStyle::ticks(ylo, yhi, std::max(2, int(r.height() / 65)), !image && m_log), ylo,
                     yhi, false, image, image ? m_imageGrid : m_curveGrid, m_minorTicks);
-    p.drawText(QRectF(r.left(), r.bottom() + 36, r.width(), 22), Qt::AlignCenter,
+    p.drawText(QRectF(r.left() - 12, r.bottom() + (compact ? 28 : 36), r.width() + 24, 22), Qt::AlignCenter,
                !m_xLabel.isEmpty() ? m_xLabel
                : m_data.xAxis < 0  ? "Scalar"
+               : compact          ? QString("Dim %1 / index").arg(m_data.xAxis)
                                    : QString("Dimension %1 / index").arg(m_data.xAxis));
     p.save();
-    p.translate(b.left() + 18, r.center().y());
+    p.translate(b.left() + (compact ? 10 : 18), r.center().y());
     p.rotate(-90);
-    p.drawText(QRectF(-r.height() / 2, -10, r.height(), 20), Qt::AlignCenter,
+    p.drawText(QRectF(-r.height() / 2 - 18, -10, r.height() + 36, 20), Qt::AlignCenter,
                !m_yLabel.isEmpty() ? m_yLabel
+               : image && compact   ? QString("Dim %1 / index").arg(m_data.yAxis)
                : image             ? QString("Dimension %1 / index").arg(m_data.yAxis)
                                    : (m_log ? "Signal (a.u.; signed log1p scale)" : "Signal (a.u.)"));
     p.restore();
     if (image) {
-        QRectF bar(r.right() + 25, r.top(), 15, r.height());
-        const bool constant = m_data.minimum == m_data.maximum;
+        QRectF bar(r.right() + (compact ? 12 : 25), r.top(), compact ? 10 : 15, r.height());
+        const auto [minimum, maximum] = colorRange();
+        const bool constant = minimum == maximum;
+        const bool showScale = m_lockedScale.has_value() || m_data.finiteCount;
         for (int i = 0; i < 256; ++i)
             p.fillRect(
                 QRectF(bar.left(), bar.top() + i * bar.height() / 256, bar.width(), bar.height() / 256 + 1),
-                m_data.finiteCount ? color(constant ? 0 : 1 - i / 255.0) : QColor(210, 210, 210));
+                showScale ? color(constant ? 0 : 1 - i / 255.0) : QColor(210, 210, 210));
         p.setPen(Qt::black);
         p.drawRect(bar);
-        if (constant || !m_data.finiteCount)
+        if (constant || !showScale)
             p.drawText(QRectF(bar.right() + 5, bar.center().y() - 10, 90, 20), Qt::AlignVCenter,
-                       number(m_data.minimum));
+                       showScale ? number(minimum) : QString("—"));
         else {
-            auto scale = PlotStyle::ticks(m_data.minimum, m_data.maximum, 4, m_log);
-            double lo = tx(m_data.minimum), hi = tx(m_data.maximum);
+            auto scale = PlotStyle::ticks(minimum, maximum, 4, m_log);
+            double lo = tx(minimum), hi = tx(maximum);
             double previous = INFINITY;
             for (double v : scale.major) {
                 double y = bar.bottom() - (tx(v) - lo) / (hi - lo) * bar.height();
@@ -305,7 +425,7 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
                 }
             }
         }
-        p.drawText(QRectF(bar.left() - 8, bar.bottom() + 10, 80, 20), m_log ? "signed log1p" : "a.u.");
+        p.drawText(QRectF(bar.left(), bar.bottom() + 10, 80, 20), m_log ? "signed log1p" : "a.u.");
     }
 }
 QPointF ScientificPlot::toData(const QPointF &pos) const {
@@ -313,12 +433,29 @@ QPointF ScientificPlot::toData(const QPointF &pos) const {
     return QPointF(m_view.left() + (pos.x() - r.left()) / r.width() * m_view.width(),
                    m_view.top() + (pos.y() - r.top()) / r.height() * m_view.height());
 }
+QPoint ScientificPlot::sampleAt(const QPointF &point) const {
+    if (m_data.values.isEmpty() || !plotRect(rect()).contains(point))
+        return {-1, -1};
+    // Image samples fill a pixel cell. Curve samples are centered on integer indices.
+    const auto d = toData(point);
+    const bool image = m_data.yAxis >= 0;
+    const int x = image ? int(std::floor(d.x())) : qRound(d.x());
+    return {std::clamp(x, 0, m_data.width - 1),
+            image ? std::clamp(int(std::floor(d.y())), 0, m_data.height - 1) : 0};
+}
 void ScientificPlot::mouseMoveEvent(QMouseEvent *e) {
-    if (m_zoomBox.active()) {
-        m_zoomBox.move(e->position(), plotRect(rect()));
+    m_hover = e->position();
+    if (m_navigation == Navigation::Pan) {
+        const auto delta = m_hover - m_navigationStart;
+        const auto bounds = plotRect(rect());
+        const auto x = m_initialView.left() - delta.x() * m_view.width() / bounds.width();
+        const auto y = m_initialView.top() - delta.y() * m_view.height() / bounds.height();
+        m_view.moveLeft(std::clamp(x, 0., std::max(0., m_data.width - m_view.width())));
+        if (m_data.yAxis >= 0)
+            m_view.moveTop(std::clamp(y, 0., std::max(0., m_data.height - m_view.height())));
+        update();
         return;
     }
-    m_hover = e->position();
     if (m_profileDrag != ProfileDrag::None) {
         moveProfile(e->position());
         update();
@@ -335,14 +472,18 @@ void ScientificPlot::mouseMoveEvent(QMouseEvent *e) {
         setCursor(Qt::SizeVerCursor);
     else if (hit == ProfileDrag::Both)
         setCursor(Qt::SizeAllCursor);
+    else if (m_navigationEnabled && plotRect(rect()).contains(m_hover) && !m_data.values.isEmpty())
+        setCursor(Qt::CrossCursor);
     else
         unsetCursor();
-    auto d = toData(m_hover);
-    if (m_dragging)
+    if (m_dragging) {
+        const auto d = toData(m_hover);
         m_dragEnd = QPointF(std::clamp(d.x(), 0.0, double(m_data.width)),
                             std::clamp(d.y(), 0.0, double(m_data.height)));
-    int x = int(std::floor(d.x())), y = m_data.yAxis >= 0 ? int(std::floor(d.y())) : 0;
-    if (x >= 0 && x < m_data.width && y >= 0 && y < m_data.height && !m_data.values.isEmpty()) {
+    }
+    const auto sample = sampleAt(m_hover);
+    const int x = sample.x(), y = sample.y();
+    if (x >= 0) {
         if (m_physicalAxes && m_data.yAxis >= 0)
             emit cursorChanged(QString("%1 = %2 mm   %3 = %4 mm   value = %5")
                                    .arg(m_xLabel.section(' ', 0, 0))
@@ -350,13 +491,30 @@ void ScientificPlot::mouseMoveEvent(QMouseEvent *e) {
                                    .arg(m_yLabel.section(' ', 0, 0))
                                    .arg(m_yOrigin + (y + .5) * m_yStep, 0, 'g', 8)
                                    .arg(m_data.values[y * m_data.width + x], 0, 'g', 12));
-        else
-            emit cursorChanged(QString("x = %1   y = %2   value = %3")
-                                   .arg(quint64(x) * m_data.strides.value(m_data.xAxis, 1))
-                                   .arg(quint64(y) * m_data.strides.value(m_data.yAxis, 1))
-                                   .arg(m_data.values[y * m_data.width + x], 0, 'g', 12));
-    }
+        else {
+            const auto index = [this](int axis, int i) {
+                return m_data.starts.value(axis, 0) + quint64(i) * m_data.strides.value(axis, 1);
+            };
+            auto text = QString("x = %1").arg(index(m_data.xAxis, x));
+            if (m_data.yAxis >= 0)
+                text += QString("   y = %1").arg(index(m_data.yAxis, y));
+            const auto label = overlayAt(sample);
+            if (!label.isEmpty())
+                text.prepend(label + "   ");
+            emit cursorChanged(text + QString("   value = %1").arg(m_data.values[y * m_data.width + x], 0, 'g', 12));
+        }
+    } else if (m_navigationEnabled)
+        emit cursorChanged({});
     update();
+}
+void ScientificPlot::leaveEvent(QEvent *event) {
+    if (m_navigation == Navigation::Idle && !m_dragging && m_profileDrag == ProfileDrag::None) {
+        m_hover = {-1, -1};
+        if (m_navigationEnabled)
+            emit cursorChanged({});
+        update();
+    }
+    QWidget::leaveEvent(event);
 }
 ScientificPlot::ProfileDrag ScientificPlot::profileHit(const QPointF &point) const {
     const auto r = plotRect(rect());
@@ -398,12 +556,22 @@ void ScientificPlot::setRoiOverlays(const QVector<CrystalRoi> &rois, const QStri
     update();
 }
 void ScientificPlot::mousePressEvent(QMouseEvent *e) {
-    if (e->button() != Qt::LeftButton || m_data.values.isEmpty() || !plotRect(rect()).contains(e->position())) {
-        QWidget::mousePressEvent(e);
+    const bool navigate = m_roiEnabled || m_profilePicking
+        ? m_forceZoom && !e->modifiers().testFlag(Qt::ControlModifier)
+        : m_navigationEnabled;
+    if (navigate && !m_data.values.isEmpty() &&
+        (e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) && plotRect(rect()).contains(e->position())) {
+        setFocus(Qt::MouseFocusReason);
+        m_navigationStart = m_hover = e->position();
+        m_initialView = m_view;
+        m_navigation = e->button() == Qt::MiddleButton || e->modifiers().testFlag(Qt::ShiftModifier)
+                           ? Navigation::Pan : Navigation::Zoom;
+        setCursor(m_navigation == Navigation::Pan ? Qt::ClosedHandCursor : Qt::CrossCursor);
+        e->accept();
         return;
     }
-    const bool drawZoom = m_forceZoom && !e->modifiers().testFlag(Qt::ControlModifier);
-    if (!drawZoom && m_profilePicking && m_data.yAxis >= 0) {
+    if (e->button() == Qt::LeftButton && m_profilePicking && m_data.yAxis >= 0 && !m_data.values.isEmpty() &&
+        plotRect(rect()).contains(e->position())) {
         auto hit =
             e->modifiers().testFlag(Qt::ControlModifier) ? ProfileDrag::Both : profileHit(e->position());
         if (m_pickAnywhere && hit == ProfileDrag::None)
@@ -420,39 +588,54 @@ void ScientificPlot::mousePressEvent(QMouseEvent *e) {
             return;
         }
     }
-    setFocus();
-    if (!drawZoom && m_roiEnabled && m_data.yAxis >= 0) {
+    if (m_roiEnabled && !m_data.values.isEmpty() && m_data.yAxis >= 0 && e->button() == Qt::LeftButton &&
+        plotRect(rect()).contains(e->position())) {
+        setFocus();
         m_dragging = true;
         m_screenStart = e->position();
         m_dragStart = m_dragEnd = toData(e->position());
         update();
-    } else {
-        m_hover = {-1, -1};
-        m_zoomBox.begin(this, e->position());
-        update();
-    }
-    e->accept();
+    } else
+        QWidget::mousePressEvent(e);
 }
+QString ScientificPlot::overlayAt(const QPoint &pixel) const {
+    if (pixel.x() >= 0 && pixel.y() >= 0)
+        for (const auto &roi : m_rois)
+            if (roi.state != RoiState::Pending && roi.rect.contains(pixel))
+                return roi.label;
+    return {};
+}
+void ScientificPlot::pickOverlay(const QPointF &position) {
+    const auto label = overlayAt(sampleAt(position));
+    if (!label.isEmpty())
+        emit roiClicked(label);
+}
+
 void ScientificPlot::mouseReleaseEvent(QMouseEvent *e) {
-    if (e->button() == Qt::LeftButton && m_zoomBox.active()) {
-        const auto bounds = plotRect(rect());
-        const auto selected = m_zoomBox.finish(e->position(), bounds);
-        if (!selected.isEmpty()) {
-            if (m_data.yAxis >= 0) {
-                const auto view = PlotUi::zoomView(m_view, selected, bounds, false);
-                if (view.width() >= 1. && view.height() >= 1.)
-                    m_view = view;
-            } else {
-                const auto [lo, hi] = curveRange();
-                const auto view = PlotUi::zoomView({m_view.x(), lo, m_view.width(), hi - lo}, selected, bounds, true);
-                if (view.width() >= 1. && view.height() > 0.) {
-                    m_view.setX(view.x());
-                    m_view.setWidth(view.width());
-                    m_curveZoom = qMakePair(view.top(), view.bottom());
-                }
+    if (m_navigation != Navigation::Idle) {
+        const auto delta = e->position() - m_navigationStart;
+        const bool image = m_data.yAxis >= 0;
+        if (m_navigation == Navigation::Zoom && delta.manhattanLength() < 4) {
+            if (e->modifiers().testFlag(Qt::ControlModifier)) {
+                const auto sample = sampleAt(e->position());
+                if (sample.x() >= 0)
+                    emit samplePicked(sample);
+            } else if (image)
+                pickOverlay(e->position());
+        } else if (m_navigation == Navigation::Zoom && std::abs(delta.x()) >= 5 &&
+            (!image || std::abs(delta.y()) >= 5)) {
+            auto selection = QRectF(toData(m_navigationStart), toData(e->position())).normalized();
+            if (!image) {
+                selection.setTop(0);
+                selection.setBottom(1);
             }
-            update();
+            selection = selection.intersected(m_view);
+            if (selection.width() >= 1 && selection.height() >= 1)
+                m_view = selection;
         }
+        m_navigation = Navigation::Idle;
+        unsetCursor();
+        update();
         e->accept();
         return;
     }
@@ -473,11 +656,16 @@ void ScientificPlot::mouseReleaseEvent(QMouseEvent *e) {
         y2 = std::min(m_data.height, int(std::ceil(area.bottom())));
     if ((e->position() - m_screenStart).manhattanLength() >= 4 && x2 > x1 && y2 > y1)
         emit rectangleSelected(QRect(x1, y1, x2 - x1, y2 - y1));
+    else if ((e->position() - m_screenStart).manhattanLength() < 4)
+        pickOverlay(e->position());
     update();
 }
 void ScientificPlot::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Escape && m_zoomBox.active()) {
-        m_zoomBox.cancel();
+    if (e->key() == Qt::Key_Escape && m_navigation != Navigation::Idle) {
+        m_navigation = Navigation::Idle;
+        m_view = m_initialView;
+        unsetCursor();
+        update();
         e->accept();
         return;
     }
@@ -498,7 +686,8 @@ void ScientificPlot::mouseDoubleClickEvent(QMouseEvent *) {
     resetView();
 }
 void ScientificPlot::wheelEvent(QWheelEvent *e) {
-    m_zoomBox.cancel();
+    if (m_navigation != Navigation::Idle)
+        return;
     m_profileDrag = ProfileDrag::None;
     unsetCursor();
     m_dragging = false;
@@ -520,7 +709,6 @@ void ScientificPlot::wheelEvent(QWheelEvent *e) {
 }
 
 void ScientificPlot::contextMenuEvent(QContextMenuEvent *e) {
-    m_zoomBox.cancel();
     QMenu menu(this);
     menu.addAction(tr("复位"), this, &ScientificPlot::resetView);
     if (m_roiEnabled || m_profilePicking) {

@@ -120,6 +120,10 @@ SpectralComponents decomposePixels(const PixelSpectra &data, const QVector<int> 
         });
     for (int k : order) {
         Vector h = shapes.col(k);
+        if (method == UnmixMethod::NNMF) {
+            const Vector w = weights.col(k) * (h.norm() * scale);
+            result.loadings.append(QVector<double>(w.data(), w.data() + n));
+        }
         if (h.norm() > 0)
             h.normalize();
         Eigen::Index peak;

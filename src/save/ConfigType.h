@@ -8,7 +8,7 @@ enum class Type {
     Hdf5, ImagingCalibration, ImagingInputs, ImagingResult, ImagingDiagnostics, FoilPsf,
     BondV1, BondV2, BondInputs, BondCalibration, SpectrumHdf,
     SpatialVerification, FoilCache, PsfComparison, FoilLoo, BoundaryStability, PreparedFoil,
-    CompareProject, CompareSpectra, Count, None
+    CompareProject, CompareSpectra, Sample, Project, Count, None
 };
 
 struct SchemaInfo {
@@ -21,7 +21,7 @@ inline constexpr SchemaInfo schemaInfo[]{
     {"xri.imaging.resolved", 1},
     {"xri.ixs.config", 1},
     {"xri.spectroscopy.config", 4},
-    {"xri.workspace.session", 1},
+    {"xri.workspace.session", 2},
     {"xri.run", 1},
     {"xri-crystal-roi", 2},
     {"xri.roi.maskrcnn.result.v1", 1},
@@ -44,6 +44,8 @@ inline constexpr SchemaInfo schemaInfo[]{
     {"XRI.prepared-foil.v1", 1},
     {"xri.compare.project", 1},
     {"xri.compare.spectra", 1},
+    {"xri.sample", 1},
+    {"xri.project", 1},
 };
 static_assert(sizeof(schemaInfo) / sizeof(schemaInfo[0]) == std::size_t(Type::Count));
 

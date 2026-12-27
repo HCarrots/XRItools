@@ -44,7 +44,8 @@ void ProjectWindow::exportCurrent(ExportScope scope, std::optional<ExportFormat>
         formats->setFocus();
         return;
     }
-    const auto directory = path_.isEmpty() ? QDir::homePath() : QFileInfo(path_).absolutePath();
+    const auto directory = embedded_ && QFileInfo(hostFolder_).isDir() ? hostFolder_ :
+                           path_.isEmpty() ? QDir::homePath() : QFileInfo(path_).absolutePath();
     const auto base = exportBaseName(project_->name);
     const auto stem = [&base](const EnergyGroup &entry) { return base + '_' + exportBaseName(entry.name); };
     const QStringList filters{QStringLiteral("PNG (*.png)"), QStringLiteral("SVG (*.svg)"), QStringLiteral("PDF (*.pdf)"),

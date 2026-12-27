@@ -5,12 +5,106 @@
 #include <cmath>
 
 namespace WorkflowUi {
+enum class GuidePage { Browser, Spectroscopy, Comparison, Analysis, Prediction, AirScattering };
+void showGuide(QWidget *parent, GuidePage page = GuidePage::Browser);
+QString selectedCells(const QTableView *table, bool headers, int role = Qt::DisplayRole);
+QAction *enableTableCopy(QTableView *table, int role = Qt::DisplayRole);
+
+// During a synchronous transfer, keep the current view in place and expose
+// progress and cancellation in its footer. No separate native window is used.
+class InlineProgress final : public QWidget {
+  public:
+    InlineProgress(QWidget *owner, const QString &title, int maximum, const QString &cancelText);
+    void run();
+    void finish() { m_wait.quit(); }
+    QLabel *label;
+    QProgressBar *bar;
+    QPushButton *cancel;
+
+  protected:
+    bool event(QEvent *event) override;
+    bool eventFilter(QObject *object, QEvent *event) override;
+    bool focusNextPrevChild(bool) override { return false; }
+
+  private:
+    QEventLoop m_wait;
+};
+
 inline QIcon icon(const QString &name) {
     return QIcon(QStringLiteral(":/assets/lucide/") + name + QStringLiteral(".svg"));
 }
 
+inline QToolButton *tool(const QString &symbol, const QString &description) {
+    auto *control = new QToolButton;
+    control->setIcon(icon(symbol));
+    control->setIconSize({16, 16});
+    control->setToolTip(description);
+    control->setAccessibleName(description);
+    return control;
+}
+
+// Short captions keep the workflow visible on small screens. The original names
+// remain available to accessibility clients, tooltips and the workflow logic.
+class StageTabs final : public QTabWidget {
+    class Bar final : public QTabBar {
+      public:
+        explicit Bar(QStringList titles) : m_titles(std::move(titles)) {}
+
+      protected:
+        QString caption(int index) const {
+            const QString label = m_titles.value(index);
+            return label.isEmpty() ? tabText(index) : QString::number(index + 1) + "  " + label;
+        }
+        void initStyleOption(QStyleOptionTab *option, int index) const override {
+            QTabBar::initStyleOption(option, index);
+            option->text = caption(index);
+        }
+        QSize tabSizeHint(int index) const override {
+            return {fontMetrics().horizontalAdvance(caption(index)) + 22, std::max(30, fontMetrics().height() + 14)};
+        }
+        void tabInserted(int index) override {
+            QTabBar::tabInserted(index);
+            setTabToolTip(index, tabText(index));
+        }
+
+      private:
+        QStringList m_titles;
+    };
+
+  public:
+    explicit StageTabs(const QStringList &titles) {
+        setTabBar(new Bar(titles));
+        setUsesScrollButtons(true);
+    }
+};
+
+class CommandButton final : public QPushButton {
+  public:
+    using QPushButton::QPushButton;
+
+    QSize sizeHint() const override {
+        auto size = QPushButton::sizeHint();
+        const auto caption = property("shortCaption").toString();
+        if (!caption.isEmpty())
+            size.setWidth(fontMetrics().horizontalAdvance(caption) + (icon().isNull() ? 0 : iconSize().width() + 5) + 26);
+        return size;
+    }
+
+    QSize minimumSizeHint() const override {
+        return property("shortCaption").isValid() ? sizeHint() : QPushButton::minimumSizeHint();
+    }
+
+  protected:
+    void initStyleOption(QStyleOptionButton *option) const override {
+        QPushButton::initStyleOption(option);
+        const auto shortText = property("shortCaption").toString();
+        if (!shortText.isEmpty())
+            option->text = shortText;
+    }
+};
+
 inline QPushButton *button(const QString &iconName, const QString &label, UiTheme::Tone tone = UiTheme::Tone::Neutral) {
-    auto action = new QPushButton(icon(iconName), label.simplified());
+    auto action = new CommandButton(icon(iconName), label.simplified());
     action->setIconSize(QSize(16, 16));
     UiTheme::setTone(action, tone);
     return action;
@@ -47,9 +141,17 @@ inline QWidget *cornerTools(std::initializer_list<QWidget *> controls) {
     auto bar = new QWidget;
     auto layout = new QHBoxLayout(bar);
     layout->setContentsMargins(0, 0, 0, 0);
+    const QStringList labels = {QCoreApplication::translate("WorkflowUi", "载入方案"),
+                                QCoreApplication::translate("WorkflowUi", "保存方案"),
+                                QCoreApplication::translate("WorkflowUi", "打开结果")};
+    layout->setSpacing(4);
     for (auto control : controls) {
-        if (auto button = qobject_cast<QPushButton *>(control))
+        if (auto button = qobject_cast<QPushButton *>(control)) {
             button->setAutoDefault(false);
+            button->setToolTip(button->text());
+            button->setAccessibleName(button->text());
+            button->setProperty("shortCaption", labels.value(layout->count()));
+        }
         layout->addWidget(control);
     }
     return bar;
@@ -97,7 +199,8 @@ inline QToolButton *sidePanelToggle(QWidget *panel, const QString &collapseText,
     toggle->setCheckable(true);
     toggle->setAutoRaise(true);
     toggle->setIconSize({12, 12});
-    toggle->setFixedSize(18, 18);
+    toggle->setProperty("sideToggle", true);
+    toggle->setFixedSize(20, 30);
     toggle->setIcon(icon("chevron-left"));
     toggle->setToolTip(collapseText);
     toggle->setAccessibleName(collapseText);

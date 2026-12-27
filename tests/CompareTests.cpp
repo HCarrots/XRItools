@@ -12,6 +12,7 @@
 #include "compare/Export.h"
 #include <QAction>
 #include <QCheckBox>
+#include <QRadioButton>
 #include <QDir>
 #include <QFileDialog>
 #include <QPdfDocument>
@@ -44,11 +45,16 @@ class CompareTests : public QObject {
 private slots:
     void initTestCase();
     void parseTsv();
+    void calculationAndSmoothing();
     void normalization();
+    void edgeJump();
     void projects();
+    void edgeJumpProject();
     void comparisonAndRender();
+    void referenceComparisons();
     void uniqueness();
     void twoWayBinding();
+    void normalizationControls();
     void undo();
     void batch();
     void groupIsolation();
@@ -57,14 +63,20 @@ private slots:
     void saveFailure();
     void layout();
     void projectWorkflow();
+    void libraryScanner();
     void importProducts();
     void importDrawer();
     void reloadSourceSnapshot();
+    void reloadCrystalMetadata();
     void automaticGroupWindow();
     void importArbitraryNames();
+    void externalChannels();
+    void referenceCsv();
     void exports();
+    void edgeJumpExport();
     void realCarbon();
     void realImportResults();
+    void realLibrary();
     void languageSwitch();
 };
 
@@ -124,6 +136,97 @@ void CompareTests::parseTsv() {
     QCOMPARE(data.skipped, 2);
 }
 
+void CompareTests::calculationAndSmoothing() {
+    QTemporaryDir directory;
+    const auto model = writeFile(directory, "# stick convolution\n! relative energy and signal\n"
+        "0.0D+00  1.0D+00\n1   1\n2  1\n3  1\n4  1\n", "model.xy");
+    const auto measured = writeFile(directory, "Energy(eV)\tIntensity\n280\t1\n281\t1\n282\t2\n283\t1\n284\t1\n",
+                                    "spectrum_data.txt");
+    auto files = QHash<QString, SpectrumFile>{{model, SpectrumFile::read(model, true)},
+                                             {measured, SpectrumFile::read(measured, true)}};
+    QCOMPARE(files.value(model).energy, (QVector<double>{0, 1, 2, 3, 4}));
+    QVERIFY(!files.value(model).warnings.isEmpty());
+    QCOMPARE(inspectImports({directory.path()}).size(), 2);
+    const auto multi = writeFile(directory, "# title\n# Energy (eV)  sigma_x   sigma_y\n"
+        "1.0  5.0d-1   0.4\n2    2    3\n", "model.dat");
+    const auto rows = inspectImports({multi});
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows.at(0).spectrum.values.at(0).first(), .5);
+    QCOMPARE(rows.at(1).column, QStringLiteral("sigma_y"));
+    const auto xmu = writeFile(directory, "# omega e k mu mu0 chi\n280 0 1 2 3 4\n281 1 2 3 4 5\n", "spectrum.xmu");
+    QCOMPARE(SpectrumFile::read(xmu, true).defaultChannel, QStringLiteral("mu"));
+    QVERIFY(!SpectrumFile::hasHeader(writeFile(directory, "time,counts\n0,4\n1,3\n", "log.csv")));
+    QVERIFY(!SpectrumFile::hasHeader(writeFile(directory, "row,x,y\nA,1,2\nE,4,5\n", "detector.csv")));
+    const auto kev = SpectrumFile::read(writeFile(directory, "# energy (keV)  mu\n0.280 1D-3\n0.281 2D-3\n", "calc.dat"));
+    QCOMPARE(kev.energy, (QVector<double>{280., 281.}));
+    QCOMPARE(kev.values.first(), (QVector<double>{.001, .002}));
+
+    auto project = CompareProject::create("Models");
+    auto &group = project.groups.front();
+    group.window = {280, 284};
+    group.normalization.mode = NormalizationMode::None;
+    for (const auto &path : {measured, model}) {
+        SpectrumSeries item;
+        item.sourcePath = path;
+        item.id = newId();
+        item.displayName = item.sourcePath == model ? "B" : "A";
+        item.available = true;
+        item.channel = "Intensity";
+        if (item.sourcePath == model)
+            item.energyShiftEv = 280;
+        else
+            item.smoothingWindow = 5;
+        group.series.append(item);
+    }
+    group.comparison = {ComparisonMode::Difference, 0., group.series.back().id, false};
+    const auto curves = prepare(group, files);
+    QVERIFY2(curves[0].error.isEmpty(), qPrintable(curves[0].error));
+    QCOMPARE(curves[0].raw[2], 2.);
+    QVERIFY(std::abs(curves[0].smoothed[2] - (1. + 17. / 35.)) < 1e-10);
+    QVERIFY(std::abs(std::abs(curves[0].compared[2]) - 17. / 35.) < 1e-10);
+    QVERIFY(curves[1].smoothed.isEmpty());
+    QCOMPARE(curves[1].energy, curves[0].energy);
+    QCOMPARE(files.value(model).energy.front(), 0.);
+    RootCanvas canvas;
+    canvas.setData(group, curves);
+    QString error;
+    const auto tsv = directory.filePath("output.tsv");
+    QVERIFY2(exportGroup(tsv, ExportFormat::Tsv, 86.36, group, canvas, error), qPrintable(error));
+    QFile file(tsv);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto bytes = file.readAll();
+    QVERIFY(bytes.contains("Savitzky-Golay\twindow_points\t5\torder\t2"));
+    QVERIFY(bytes.contains("1_A_raw\t1_A_smoothed\t1_A_normalized"));
+    QVERIFY(bytes.contains("2_B_source_energy_eV\t2_B_raw\t2_B_normalized"));
+    CompareProject copy;
+    QVERIFY2(CompareProject::fromState(project.state(), copy, error), qPrintable(error));
+    QCOMPARE(copy.groups[0].series[0].smoothingWindow, 5);
+    QCOMPARE(copy.groups[0].series[1].energyShiftEv, 280.);
+    QVERIFY(curves[0].originalPoints.isEmpty());
+    auto overlay = group;
+    overlay.comparison.mode = ComparisonMode::Overlay;
+    overlay.normalization.mode = NormalizationMode::Area;
+    overlay.normalization.percent = true;
+    overlay.series.first().scale = 1.5;
+    overlay.series.first().offset = 2.;
+    const auto plotted = prepare(overlay, files).first();
+    QCOMPARE(plotted.originalPoints.size(), plotted.raw.size());
+    QVERIFY(std::abs(plotted.originalPoints.at(2) - (2. + 300. / plotted.normalized.divisor)) < 1e-10);
+    overlay.series.first().showOriginalPoints = false;
+    const auto hidden = prepare(overlay, files).first();
+    QVERIFY(hidden.originalPoints.isEmpty());
+    QCOMPARE(hidden.plotted, plotted.plotted);
+    group.series.front().showOriginalPoints = false;
+    QVERIFY2(CompareProject::fromState(project.state(), copy, error), qPrintable(error));
+    QVERIFY(!copy.groups.front().series.front().showOriginalPoints);
+    group.series.front().smoothingWindow = 7;
+    QVERIFY(!prepare(group, files)[0].error.isEmpty());
+    group.series.front().smoothingWindow = 0;
+    QCOMPARE(prepare(group, files)[0].normalized.values, curves[0].raw);
+    group.series.front().smoothingWindow = 6;
+    QVERIFY(!CompareProject::fromState(project.state(), copy, error));
+}
+
 void CompareTests::normalization() {
     const QVector<double> x{0, .5, 1, 1.5, 2, 2.5, 3, 3.5, 4};
     const QVector<double> constant(x.size(), 2.0);
@@ -151,6 +254,53 @@ void CompareTests::normalization() {
     settings = {};
     settings.percent = true;
     QCOMPARE(normalize(x, constant, {1, 3}, settings).values.first(), 50.0);
+}
+
+void CompareTests::edgeJump() {
+    const QVector<double> x{520, 521, 522, 523, 524, 525, 526};
+    const QVector<double> y{1, 3, 4, 10, 5, 7, 5};
+    Normalization settings;
+    settings.mode = NormalizationMode::EdgeJump;
+    settings.percent = true;
+    auto result = normalize(x, y, {520, 526}, settings);
+    QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+    QCOMPARE(result.preMean, 2.0);
+    QCOMPARE(result.postMean, 6.0);
+    QCOMPARE(result.divisor, 4.0);
+    QCOMPARE(result.values, (QVector<double>{-.25, .25, .5, 2, .75, 1.25, .75}));
+
+    // Automatic windows follow the selected energy range, including both endpoints.
+    result = normalize(x, y, {521, 525}, settings);
+    QCOMPARE(result.preMean, 3.0);
+    QCOMPARE(result.postMean, 7.0);
+    settings.preEdge = Range{520, 520.5};
+    settings.postEdge = Range{525.5, 526};
+    result = normalize(x, y, {520, 526}, settings);
+    QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+    QCOMPARE(result.preMean, 1.0);
+    QCOMPARE(result.postMean, 5.0);
+    QCOMPARE(result.values.at(3), 2.25);
+
+    for (const auto invalid : {Range{520.25, 522}, Range{523.2, 523.8}, Range{526.5, 527}}) {
+        settings.postEdge = invalid;
+        result = normalize(x, y, {520, 526}, settings);
+        QVERIFY(!result.error.isEmpty());
+        QVERIFY(result.values.isEmpty());
+    }
+    settings.preEdge.reset();
+    settings.postEdge.reset();
+    QVERIFY(!normalize(x, QVector<double>(x.size(), 2.0), {520, 526}, settings).error.isEmpty());
+    QVERIFY(!normalize(x, {4, 4, 8, 7, 6, 1, 1}, {520, 526}, settings).error.isEmpty());
+    settings.preEdge = Range{520.2, 520.8};
+    QVERIFY(!normalize(x, y, {520, 526}, settings).error.isEmpty());
+    settings.preEdge.reset();
+
+    settings.baselineEnabled = true;
+    settings.baseline = {520, 521};
+    result = normalize(x, {2, 3, 6, 13, 10, 11, 12}, {520, 526}, settings);
+    QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+    QCOMPARE(result.divisor, 4.0);
+    QCOMPARE(result.values, (QVector<double>{0, 0, .5, 2, 1, 1, 1}));
 }
 
 void CompareTests::projects() {
@@ -209,6 +359,112 @@ void CompareTests::projects() {
     QVERIFY(!error.isEmpty());
     QCOMPARE(loaded.groups.size(), 2);
 }
+
+void CompareTests::edgeJumpProject() {
+    QTemporaryDir directory;
+    const auto path = directory.filePath("modes.compare.json");
+    auto project = CompareProject::create("Modes");
+    auto &legacy = project.groups.first().normalization;
+    legacy.mode = NormalizationMode::EdgeStep;
+    legacy.edge = {281, 283};
+    project.defaults.normalization = NormalizationMode::EdgeJump;
+    auto &group = project.addGroup();
+    group.normalization.percent = true;
+    group.normalization.preEdge = Range{280.5, 283};
+    group.normalization.postEdge = Range{302, 309.5};
+    SpectrumSeries series;
+    series.id = newId();
+    series.sourcePath = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n310\t4\n");
+    series.channel = "Intensity";
+    series.displayName = "Override";
+    series.normalizationOverride = SeriesNormalization{{280, 310}, {}};
+    series.normalizationOverride->settings.mode = NormalizationMode::EdgeJump;
+    group.series.append(series);
+
+    QString error;
+    QVERIFY2(project.save(path, error), qPrintable(error));
+    CompareProject loaded;
+    QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
+    QCOMPARE(loaded.defaults.normalization, NormalizationMode::EdgeJump);
+    QCOMPARE(loaded.groups.size(), 2);
+    QCOMPARE(loaded.groups[0].normalization.mode, NormalizationMode::EdgeStep);
+    QCOMPARE(loaded.groups[0].normalization.edge.low, 281.0);
+    const auto &settings = loaded.groups[1].normalization;
+    QCOMPARE(settings.mode, NormalizationMode::EdgeJump);
+    QVERIFY(settings.percent && settings.preEdge && settings.postEdge);
+    QCOMPARE(settings.preEdge->low, 280.5);
+    QCOMPARE(settings.preEdge->high, 283.0);
+    QCOMPARE(settings.postEdge->low, 302.0);
+    QCOMPARE(settings.postEdge->high, 309.5);
+    const auto &over = loaded.groups[1].series.first().normalizationOverride;
+    QVERIFY(over);
+    QCOMPARE(over->settings.mode, NormalizationMode::EdgeJump);
+    QVERIFY(!over->settings.preEdge && !over->settings.postEdge);
+}
+
+void CompareTests::referenceComparisons() {
+    EnergyGroup group;
+    group.window = {0, 4};
+    group.normalization.mode = NormalizationMode::Peak;
+    group.comparison.reference = "ref";
+    QHash<QString, SpectrumFile> files;
+    for (const auto &id : {QStringLiteral("sample"), QStringLiteral("ref")}) {
+        SpectrumSeries series;
+        series.id = series.sourcePath = id;
+        series.displayName = id == "ref" ? "Base" : "A";
+        series.channel = "Intensity";
+        series.available = true;
+        series.visible = id != "ref";
+        series.scale = 2;
+        series.offset = 1;
+        group.series.append(series);
+        files[id].channels = {series.channel};
+    }
+    files["sample"].energy = {0, 1, 2, 3, 4};
+    files["sample"].values = {{8, 2, 6, 4, 2}};
+    files["ref"].energy = {1, 3};
+    files["ref"].values = {{0, 4}};
+    QTemporaryDir directory;
+    RootCanvas canvas;
+    QString error;
+    for (auto mode : {ComparisonMode::Ratio, ComparisonMode::Difference}) {
+        const bool ratio = mode == ComparisonMode::Ratio;
+        group.comparison.mode = mode;
+        const auto curves = prepare(group, files);
+        const auto &a = curves[0];
+        QCOMPARE(a.compared.size(), 5);
+        QVERIFY(std::isnan(a.compared.first()) && std::isnan(a.compared.last()));
+        QVERIFY(ratio ? std::isnan(a.compared[1]) : a.compared[1] == .25);
+        QCOMPARE(a.compared[2], ratio ? 1.5 : .25);
+        QCOMPARE(a.plotted[2], ratio ? 4. : 1.5);
+        QCOMPARE(a.compared[3], ratio ? .5 : -.5);
+        QVERIFY(curves[1].plotted.isEmpty());
+        QCOMPARE(curves[1].compared.size(), 2);
+        QCOMPARE(curves[1].compared.last(), ratio ? 1. : 0.);
+        canvas.setData(group, curves);
+        QFile file(directory.filePath("comparison.tsv"));
+        QVERIFY2(exportGroup(file.fileName(), ExportFormat::Tsv, 86.36, group, canvas, error), qPrintable(error));
+        QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+        const auto bytes = file.readAll();
+        QVERIFY(bytes.contains("# reference\tref\tBase\n"));
+        QVERIFY(bytes.contains(ratio ? "energy\t1_A_raw\t1_A_normalized\t1_A_ratio\t2_Base_raw\t2_Base_normalized\t2_Base_ratio\n"
+                                     : "energy\t1_A_raw\t1_A_normalized\t1_A_difference\t2_Base_raw\t2_Base_normalized\t2_Base_difference\n"));
+        QVERIFY(bytes.contains("\n0\t8\t1\t\t\t\t\n"));
+        QVERIFY(bytes.contains(ratio ? "\n1\t2\t0.25\t\t0\t0\t\n" : "\n1\t2\t0.25\t0.25\t0\t0\t0\n"));
+        QVERIFY(bytes.contains(ratio ? "\n2\t6\t0.75\t1.5\t\t\t\n" : "\n2\t6\t0.75\t0.25\t\t\t\n"));
+        QVERIFY(bytes.contains(ratio ? "\n3\t4\t0.5\t0.5\t4\t1\t1\n" : "\n3\t4\t0.5\t-0.5\t4\t1\t0\n"));
+    }
+    group.series[1].normalizationOverride = SeriesNormalization{{1, 3}, {}};
+    const auto mismatch = prepare(group, files);
+    QVERIFY(mismatch[0].compared.isEmpty() && mismatch[0].plotted.isEmpty() && !mismatch[0].warnings.isEmpty());
+    group.series[1].normalizationOverride = SeriesNormalization{{5, 7}, group.normalization};
+    files["ref"].energy = {5, 7};
+    const auto disjoint = prepare(group, files);
+    QCOMPARE(disjoint[0].compared.size(), 5);
+    QVERIFY(!disjoint[0].warnings.isEmpty());
+    QVERIFY(std::all_of(disjoint[0].compared.cbegin(), disjoint[0].compared.cend(), [](double y) { return std::isnan(y); }));
+}
+
 void CompareTests::comparisonAndRender() {
     EnergyGroup group;
     group.window = {0, 5};
@@ -344,11 +600,13 @@ void CompareTests::uniqueness() {
     window.show();
     for (const auto *name : {"AddSpectra", "ProjectMenu", "ExportMenu", "AddGroupButton", "ResetView"})
         QCOMPARE(window.findChildren<QToolButton *>(name).size(), 1);
-    for (const auto *name : {"GroupNormalizationMode", "ViewModeSelector", "RatioReference", "SeriesChannel"})
+    for (const auto *name : {"ViewModeSelector", "RatioReference", "SeriesChannel"})
         QCOMPARE(window.findChildren<QComboBox *>(name).size(), 1);
+    for (const auto *name : {"NormalizeNone", "NormalizeArea", "NormalizePeak", "NormalizeEdgeJump"})
+        QCOMPARE(window.findChildren<QRadioButton *>(name).size(), 1);
     for (const auto *name : {"WindowLabel", "SavedStateLabel", "CursorReadout", "SeriesSummary", "UndoHint"})
         QCOMPARE(window.findChildren<QLabel *>(name).size(), 1);
-    for (const auto *name : {"AddFolder", "SaveProjectButton", "ExportPng", "BandLow", "BandHigh"})
+    for (const auto *name : {"AddFolder", "SaveProjectButton", "ExportPng", "BandLow", "BandHigh", "GroupNormalizationMode"})
         QVERIFY(window.findChildren<QObject *>(name).isEmpty());
     auto *groups = window.findChild<QListWidget *>("GroupList");
     QCOMPARE(groups->count(), 2);
@@ -407,6 +665,98 @@ void CompareTests::twoWayBinding() {
     popup->findChild<QDoubleSpinBox *>("BandHigh")->setValue(dragged.high + 1);
     QVERIFY(std::abs(canvas->curves().front().effective.window.high - dragged.high - 1) < 1e-5);
     popup->close();
+}
+
+void CompareTests::normalizationControls() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    const auto path = makeProject(directory, 1, 1);
+    QVERIFY(!writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n282\t2\n284\t2\n286\t4\n288\t10\n290\t7\n"
+                                  "292\t6\n294\t5\n296\t5\n298\t5\n300\t5\n302\t5\n304\t5\n306\t6\n308\t6\n310\t6\n").isEmpty());
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.resize(1280, 800);
+    window.show();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *none = window.findChild<QRadioButton *>("NormalizeNone");
+    auto *area = window.findChild<QRadioButton *>("NormalizeArea");
+    auto *peak = window.findChild<QRadioButton *>("NormalizePeak");
+    auto *jump = window.findChild<QRadioButton *>("NormalizeEdgeJump");
+    auto *percent = window.findChild<QCheckBox *>("PercentDisplay");
+    QVERIFY(canvas && none && area && peak && jump && percent);
+    QTRY_VERIFY(canvas->curves().size() == 1 && canvas->curves().first().normalized.area > 0);
+    QVERIFY(area->isChecked() && !none->isChecked() && !peak->isChecked() && !jump->isChecked());
+    percent->setChecked(true);
+    none->click();
+    QVERIFY(none->isChecked() && !area->isChecked() && !peak->isChecked() && !jump->isChecked());
+    QCOMPARE(canvas->curves().first().normalized.values, canvas->curves().first().raw);
+    peak->click();
+    QVERIFY(peak->isChecked() && !area->isChecked() && !none->isChecked() && !jump->isChecked());
+    QCOMPARE(canvas->curves().first().normalized.divisor, 10.0);
+    jump->click();
+    QVERIFY(jump->isChecked() && !area->isChecked() && !none->isChecked() && !peak->isChecked());
+    QVERIFY(!percent->isVisible());
+    QCOMPARE(canvas->curves().size(), 1);
+    const auto &curve = canvas->curves().first();
+    QCOMPARE(curve.effective.settings.mode, NormalizationMode::EdgeJump);
+    QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
+    QCOMPARE(curve.normalized.values.at(4), 2.0);
+    auto *pre = canvas->findChild<QWidget *>("PreEdgeBand");
+    auto *post = canvas->findChild<QWidget *>("PostEdgeBand");
+    QVERIFY(pre && pre->isVisible() && post && post->isVisible());
+    const auto capture = qEnvironmentVariable("XRI_COMPARE_ACCEPTANCE_DIRECTORY");
+    if (!capture.isEmpty()) {
+        QVERIFY(QDir().mkpath(capture));
+        QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QDir(capture).filePath("jump.png")));
+    }
+
+    auto *preLabel = window.findChild<QLabel *>("PreEdgeWindowLabel");
+    auto *postLabel = window.findChild<QLabel *>("PostEdgeWindowLabel");
+    QVERIFY(preLabel && preLabel->isVisible() && postLabel && postLabel->isVisible());
+    const auto oldPost = postLabel->text();
+    QTest::keyClick(preLabel, Qt::Key_Up);
+    QCOMPARE(postLabel->text(), oldPost);
+    QTest::mouseDClick(canvas, Qt::LeftButton, Qt::NoModifier, post->geometry().center());
+    auto *popup = window.findChild<QWidget *>("BandPopover");
+    QVERIFY(popup && popup->isVisible());
+    auto *low = popup->findChild<QDoubleSpinBox *>("BandLow");
+    QCOMPARE(low->value(), 305.0);
+    low->setValue(302);
+    popup->close();
+    QVERIFY(postLabel->text() != oldPost);
+    QCOMPARE(canvas->curves().first().normalized.postMean, 5.6);
+    QTRY_VERIFY(!window.isWindowModified());
+    CompareProject saved;
+    QString error;
+    QVERIFY2(CompareProject::load(path, saved, error), qPrintable(error));
+    const auto &settings = saved.groups.first().normalization;
+    QCOMPARE(settings.mode, NormalizationMode::EdgeJump);
+    QVERIFY(settings.preEdge && settings.postEdge);
+    QCOMPARE(settings.preEdge->low, 280.2);
+    QCOMPARE(settings.postEdge->low, 302.0);
+
+    auto *reset = window.findChild<QLabel *>("ResetEdgeWindows");
+    QVERIFY(reset && reset->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(reset, "linkActivated", Q_ARG(QString, "activate")));
+    QVERIFY(!canvas->curves().first().effective.settings.preEdge);
+    QVERIFY(!canvas->curves().first().effective.settings.postEdge);
+    QCOMPARE(postLabel->text(), oldPost);
+    dragBand(canvas, pre, 20);
+    QVERIFY(canvas->curves().first().effective.settings.preEdge.has_value());
+    QVERIFY(canvas->curves().first().effective.settings.preEdge->low > 280);
+    QCOMPARE(postLabel->text(), oldPost);
+    QTest::mouseDClick(postLabel, Qt::LeftButton);
+    auto *editor = QApplication::activePopupWidget();
+    QVERIFY(editor && editor->objectName() == "BandPopover");
+    editor->findChild<QDoubleSpinBox *>("BandLow")->setValue(282);
+    editor->close();
+    QVERIFY(!canvas->curves().first().error.isEmpty());
+    QVERIFY(canvas->curves().first().normalized.values.isEmpty());
+    area->click();
+    QVERIFY(!pre->isVisible() && !post->isVisible());
+    QVERIFY(canvas->curves().first().error.isEmpty());
+    QVERIFY(percent->isChecked() && percent->isVisible());
 }
 
 void CompareTests::undo() {
@@ -481,11 +831,12 @@ void CompareTests::groupIsolation() {
     QVERIFY(window.openProject(makeProject(directory, 2)));
     window.show();
     auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
-    auto *mode = window.findChild<QComboBox *>("GroupNormalizationMode");
+    auto *area = window.findChild<QRadioButton *>("NormalizeArea");
+    auto *peak = window.findChild<QRadioButton *>("NormalizePeak");
     auto *groups = window.findChild<QListWidget *>("GroupList");
     auto *bar = window.findChild<QListWidget *>("SeriesBar");
     QTRY_VERIFY(canvas->curves().front().normalized.area > 0);
-    mode->setCurrentIndex(int(NormalizationMode::Peak));
+    peak->click();
     const auto original = canvas->curves().front().effective.window;
     dragBand(canvas, canvas->findChild<QWidget *>("NormalizationBand"), 20);
     const auto modified = canvas->curves().front().effective.window;
@@ -496,12 +847,12 @@ void CompareTests::groupIsolation() {
     const auto zoom = canvas->view();
     QVERIFY(zoom);
     groups->setCurrentRow(1);
-    QCOMPARE(mode->currentIndex(), int(NormalizationMode::Area));
+    QVERIFY(area->isChecked() && !peak->isChecked());
     QCOMPARE(canvas->curves().front().effective.window.low, original.low);
     QVERIFY(!canvas->view());
     QVERIFY(bar->selectedItems().isEmpty());
     groups->setCurrentRow(0);
-    QCOMPARE(mode->currentIndex(), int(NormalizationMode::Peak));
+    QVERIFY(peak->isChecked() && !area->isChecked());
     QCOMPARE(canvas->curves().front().effective.window.low, modified.low);
     QCOMPARE(bar->selectedItems().size(), 1);
     QVERIFY(canvas->view());
@@ -551,7 +902,7 @@ void CompareTests::saveFailure() {
     window.show();
     const auto moved = projectDirectory.path() + "-away";
     QVERIFY(QDir().rename(projectDirectory.path(), moved));
-    window.findChild<QComboBox *>("GroupNormalizationMode")->setCurrentIndex(int(NormalizationMode::Peak));
+    window.findChild<QRadioButton *>("NormalizePeak")->click();
     auto *retry = window.findChild<QLabel *>("RetrySave");
     QTRY_VERIFY(retry->isVisible());
     QVERIFY(window.isWindowModified());
@@ -587,7 +938,8 @@ void CompareTests::layout() {
     }
     for (const auto *id : {"SavedStateLabel", "ProjectMenu", "AddGroupButton", "AddSpectra", "ExportMenu",
                            "GroupList", "SeriesBar", "ViewModeSelector", "AutoScale", "ResetView", "Grid", "LogY",
-                           "GroupName", "WindowLabel", "GroupNormalizationMode", "PercentDisplay", "PlotCanvas"})
+                           "GroupName", "WindowLabel", "NormalizeNone", "NormalizeArea", "NormalizePeak",
+                           "NormalizeEdgeJump", "PercentDisplay", "PlotCanvas"})
         check(window, id);
     const auto visibleControls = [&window] {
         int n = 0;
@@ -597,13 +949,13 @@ void CompareTests::layout() {
                 ++n;
         return n;
     };
-    QVERIFY(visibleControls() <= 12);
+    QVERIFY(visibleControls() <= 15);
     auto *mode = window.findChild<QComboBox *>("ViewModeSelector");
     mode->setCurrentIndex(1);
     check(window, "WaterfallOffset");
     mode->setCurrentIndex(2);
     check(window, "RatioReference");
-    QVERIFY(visibleControls() <= 12);
+    QVERIFY(visibleControls() <= 15);
     for (const auto *id : {"AdvancedGroupBoxToggle", "AxesGroupBoxToggle"}) {
         auto *toggle = window.findChild<QLabel *>(id);
         QVERIFY(QMetaObject::invokeMethod(toggle, "linkActivated", Q_ARG(QString, "activate")));
@@ -615,7 +967,7 @@ void CompareTests::layout() {
     for (const auto *widget : window.findChildren<QWidget *>())
         if (widget->isVisible())
             QVERIFY(widget->width() >= 0 && widget->height() >= 0);
-    mode->setCurrentIndex(3);
+    mode->setCurrentIndex(4);
     const auto tiles = window.findChildren<QWidget *>("OverviewTile");
     QCOMPARE(tiles.size(), 5);
     for (auto *tile : tiles)
@@ -681,6 +1033,73 @@ static QByteArray nearTable(const QStringList &groups, bool corrected = true, do
     return data.toUtf8();
 }
 
+void CompareTests::libraryScanner() {
+    QTemporaryDir directory;
+    QVERIFY(QDir(directory.path()).mkpath("other"));
+    const auto summary = writeFile(directory, "Energy(eV)\tIntensity\tVB\tHB\n520\t8\t6\t2\n540\t9\t5\t4\n", "spectrum_data.txt");
+    const auto table = writeFile(directory, "Energy(eV)\tVB-A1\tHB-B2\n520\t6\t2\n540\t5\t4\n", "spectrum_all_data.txt");
+    const QByteArray same = "Energy(eV)\tIntensity\n520\t6\n540\t5\n";
+    const auto single = writeFile(directory, same, "VB-A1_data.txt");
+    const auto other = writeFile(directory, same, "other/VB-A1_data.txt");
+    QVERIFY(!writeFile(directory, "", "other/spectrum_rois.txt").isEmpty());
+    QVERIFY(!writeFile(directory, "crystal\tq_ave_A^-1\tdq_ave_A^-1\tadd\nHB-B2\t8.2\t.3\t0\nVB-A1\t9\t.1\t1\n",
+                       "spectrum_rois.txt").isEmpty());
+    QVERIFY(!writeFile(directory, R"({"scans":[{"file":"42_scan_20261022041852_2.nxs"},{"file":"44_scan_20261022052309_1.nxs"}]})",
+                       "spectrum_info.json").isEmpty());
+    auto rows = inspectImports({summary});
+    QCOMPARE(rows.size(), 3);
+    QCOMPARE(rows[0].product, Product::Stack);
+    QVERIFY(rows[0].defaultChecked && rows[0].columns.size() == 3 && !rows[0].source.q);
+    QCOMPARE(rows[0].source.scans, (QStringList{"42_2", "44_1"}));
+    QCOMPARE(rows[0].edgeHint, QStringLiteral("O_K"));
+    QVERIFY(rows[0].source.edge.isEmpty() && !rows[0].source.edgeConfirmed);
+    QCOMPARE(rows[1].product, Product::Module);
+    QVERIFY(!rows[1].defaultChecked && !rows[1].source.q && !rows[1].source.dq);
+    QCOMPARE(rows[1].columns, QStringList{"VB"});
+    selectImportChannel(rows[0], "VB");
+    QCOMPARE(rows[0].source.module, QStringLiteral("VB"));
+    selectImportChannel(rows[0], "Intensity");
+    QVERIFY(rows[0].source.module.isEmpty());
+    rows = inspectImports({table});
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows[0].name, QStringLiteral("42+44 · VB-A1"));
+    QVERIFY(rows[0].defaultChecked && rows[0].error.isEmpty() && rows[0].spectrum.warnings.isEmpty());
+    QCOMPARE(rows[0].source.q, std::optional<double>(9.0));
+    QCOMPARE(rows[0].source.dq, std::optional<double>(.1));
+    QVERIFY(!rows[1].source.q && !rows[1].source.dq);
+    rows = inspectImports({single});
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows[0].column, QStringLiteral("Intensity"));
+    QCOMPARE(rows[0].source.crystal, QStringLiteral("VB-A1"));
+    auto crystals = [&directory] {
+        QVector<ImportRow> result;
+        for (const auto &row : inspectImports({directory.path()}))
+            if (row.product == Product::Crystal)
+                result.append(row);
+        return result;
+    };
+    rows = crystals();
+    QCOMPARE(rows.size(), 3);
+    QVERIFY(!rows[0].defaultChecked && !rows[1].defaultChecked);
+    QCOMPARE(rows[2].source.path, other);
+    QVERIFY(rows[2].defaultChecked && !rows[2].source.q && rows[2].source.scans.isEmpty());
+    QCOMPARE(writeFile(directory, "Energy(eV)\tIntensity\n520\t6\n540\t7\n", "VB-A1_data.txt"), single);
+    rows = crystals();
+    QCOMPARE(rows.size(), 4);
+    QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [&](const ImportRow &r) {
+        return r.source.path == single && r.error.isEmpty() && !sourceWarning(r.source).isEmpty();
+    }));
+    QVERIFY(QFile::remove(table));
+    rows = crystals();
+    QCOMPARE(rows.size(), 2);
+    const auto near = writeFile(directory, nearTable({"VB-A1"}), "near.txt");
+    rows = inspectImports({near});
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows[0].product, Product::NearEdge);
+    QCOMPARE(rows[0].column, QStringLiteral("VB-A1_corrected"));
+    QCOMPARE(rows[0].source.detectorGroup, QStringLiteral("VB-A1"));
+}
+
 void CompareTests::importProducts() {
     QTemporaryDir directory;
     QVERIFY(QDir(directory.path()).mkpath("level1/a/b/c/d"));
@@ -708,8 +1127,11 @@ void CompareTests::importProducts() {
                 result.append(row);
         return result;
     };
-    QCOMPARE(matching(full).size(), 1);
-    QCOMPARE(matching(partial).size(), 1);
+    QCOMPARE(matching(full).size(), 3);
+    QCOMPARE(matching(partial).size(), 3);
+    QCOMPARE(matching(full).at(1).product, Product::Module);
+    QCOMPARE(matching(full).at(1).column, QString("VB"));
+    QVERIFY(!matching(full).at(1).defaultChecked);
     QCOMPARE(matching(full).front().product, Product::Stack);
     QCOMPARE(matching(full).front().source.level, MetadataLevel::Complete);
     QCOMPARE(matching(full).front().source.edge, QStringLiteral("C_K"));
@@ -865,6 +1287,42 @@ void CompareTests::reloadSourceSnapshot() {
     QTRY_VERIFY(!window.isWindowModified());
 }
 
+void CompareTests::reloadCrystalMetadata() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    const auto path = makeProject(directory, 1, 0);
+    const auto single = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n310\t3\n", "HB-A1_data.txt");
+    const auto table = writeFile(directory, "Energy(eV)\tHB-A1\n280\t5\n310\t2\n", "spectrum_all_data.txt");
+    const auto roi = writeFile(directory, "crystal\tq_ave\tdq_ave\nHB-A1\t4.25\t0.1\n", "spectrum_rois.txt");
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.show();
+    dropUrls(window, {QUrl::fromLocalFile(single), QUrl::fromLocalFile(table)});
+    acceptImport(window, true, true);
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    QCOMPARE(canvas->curves().size(), 2);
+    QTRY_VERIFY(!window.isWindowModified());
+    QVERIFY(window.openProject(path));
+    QVERIFY(canvas->curves()[0].warnings.isEmpty());
+    const auto old = canvas->curves()[1];
+    QCOMPARE(old.style.sourcePath, single);
+    QVERIFY(old.style.source->crystalConflict && !old.warnings.isEmpty());
+    QCOMPARE(old.style.source->q, std::optional<double>(4.25));
+    QCOMPARE(writeFile(directory, "crystal\tq_ave\tdq_ave\nHB-A1\t4.5\t0.2\n", "spectrum_rois.txt"), roi);
+    clickChip(window.findChild<QListWidget *>("SeriesBar"), 1);
+    auto *link = window.findChild<QLabel *>("ReloadSource");
+    QVERIFY(QMetaObject::invokeMethod(link, "linkActivated", Q_ARG(QString, "activate")));
+    QTRY_VERIFY(window.findChild<QAction *>("RefreshSourceData"));
+    window.findChild<QAction *>("RefreshSourceData")->trigger();
+    const auto updated = canvas->curves()[1];
+    QCOMPARE(updated.style.source->sha256, old.style.source->sha256);
+    QCOMPARE(updated.raw, old.raw);
+    QCOMPARE(updated.style.source->q, std::optional<double>(4.5));
+    QCOMPARE(updated.style.source->dq, std::optional<double>(.2));
+    QVERIFY(updated.style.source->crystalConflict && !updated.warnings.isEmpty());
+    QCOMPARE(canvas->curves()[0].style.source->q, std::optional<double>(4.25));
+}
+
 void CompareTests::automaticGroupWindow() {
     QTemporaryDir directory;
     useSettings(directory);
@@ -936,6 +1394,96 @@ void CompareTests::importArbitraryNames() {
     }
     for (const auto &source : {selected, dropped, noExtension, canonical, nested})
         QVERIFY(sources.contains(QFileInfo(source).canonicalFilePath()));
+}
+
+void CompareTests::referenceCsv() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = writeFile(directory, QByteArray::fromHex("efbbbf") +
+        "\"Signal, \"\"A\"\"\", \"Energy [eV]\",Intensity\r\n"
+        "\"2.5\", \"518.2\", \"1e2\"\r\n3.5,518.4,200", "external.CSV");
+    const QStringList header{"Signal, \"A\"", "Energy [eV]", "Intensity"};
+    QCOMPARE(SpectrumFile::header(path), header);
+    const auto data = SpectrumFile::read(path, true);
+    QVERIFY2(data.error.isEmpty(), qPrintable(data.error));
+    QCOMPARE(data.channels, (QStringList{"Signal, \"A\"", "Intensity"}));
+    QCOMPARE(data.defaultChannel, QStringLiteral("Intensity"));
+    QCOMPARE(data.energy, (QVector<double>{518.2, 518.4}));
+    QCOMPARE(data.values[0], (QVector<double>{2.5, 3.5}));
+    QCOMPARE(data.values[1], (QVector<double>{100, 200}));
+
+    const auto single = writeFile(directory, "Photon energy (eV),Absorption\n530,0.3\n531,1\n", "standard.csv");
+    const auto rows = inspectImports({single});
+    QCOMPARE(rows.size(), 1);
+    QVERIFY2(rows.front().error.isEmpty(), qPrintable(rows.front().error));
+    QCOMPARE(rows.front().column, QStringLiteral("Absorption"));
+    QCOMPARE(rows.front().spectrum.values.front(), (QVector<double>{.3, 1.}));
+    const auto loss = writeFile(directory, "ENERGY LOSS ( eV ),Intensity\n5,1\n4,2\n", "loss");
+    QVERIFY(SpectrumFile::hasHeader(loss));
+    QVERIFY(!SpectrumFile::read(loss, true).error.isEmpty());
+    QCOMPARE(SpectrumFile::read(loss).energy, (QVector<double>{4, 5}));
+    const auto kev = SpectrumFile::read(writeFile(directory, "Energy (keV),Intensity\n1,2\n2,3\n", "kev.csv"), true);
+    QCOMPARE(kev.energy, (QVector<double>{1000, 2000}));
+    QVERIFY(!kev.warnings.isEmpty());
+    const auto tsv = writeFile(directory, "Energy(eV)\tSignal, raw\n1\t5\n2\t7\n", "tab.csv");
+    QCOMPARE(SpectrumFile::read(tsv, true).channels, QStringList{"Signal, raw"});
+
+    const auto malformed = writeFile(directory, "\"Energy(eV)\",\"Signal\n1,2\n2,3\n", "bad-header.csv");
+    QVERIFY(SpectrumFile::header(malformed).isEmpty());
+    QVERIFY(!SpectrumFile::read(malformed, true).error.isEmpty());
+    // A malformed row must fail even when the usual 1% invalid-value tolerance would allow it.
+    QByteArray ok = "Energy(eV),Intensity\n";
+    for (int i = 0; i < 100; ++i)
+        ok += QByteArray::number(i) + ",2\n";
+    for (const auto *bad : {"100,3,4\n", "100\n", "100,\"3\n", "100,3\"4\n", "100,\"3\"4\n"}) {
+        const auto invalid = writeFile(directory, ok + bad, "bad.csv");
+        const auto rejected = SpectrumFile::read(invalid, true);
+        QVERIFY2(rejected.error.contains("102"), qPrintable(rejected.error));
+        const auto imports = inspectImports({invalid});
+        QVERIFY(!imports.isEmpty());
+        QVERIFY(!imports.front().error.isEmpty());
+    }
+}
+
+void CompareTests::externalChannels() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    const auto path = makeProject(directory, 1, 0);
+    QVERIFY(!writeFile(directory, R"({"sample_name":"unrelated","normalize_xrs":true,"edge_group":"C_K"})",
+                       "spectrum_info.json").isEmpty());
+    const auto file = writeFile(directory, "Energy [eV],MU,Intensity,Reference\n280,5,20,4\n292,8,23,6\n310,5,28,5\n", "XAS.csv");
+    const auto entries = inspectImports({file});
+    QCOMPARE(entries.size(), 3);
+    QVERIFY(!entries[0].defaultChecked && entries[1].defaultChecked && !entries[2].defaultChecked);
+    for (const auto &entry : entries) {
+        QCOMPARE(entry.product, Product::External);
+        QVERIFY(entry.error.isEmpty() && entry.source.sample.isEmpty() && entry.source.edge.isEmpty());
+        QVERIFY(!entry.source.normalizeXrs && entry.source.module.isEmpty());
+        QCOMPARE(entry.name, QStringLiteral("XAS.csv · ") + entry.column);
+    }
+    ProjectWindow window;
+    window.show();
+    dropUrls(window, {QUrl::fromLocalFile(file)});
+    QTRY_VERIFY(window.findChild<QPushButton *>("ImportSelectOnly"));
+    auto *summary = window.findChild<QLabel *>("ImportSelectionSummary");
+    QCOMPARE(summary->property("selectedCount").toInt(), 1);
+    window.findChild<QPushButton *>("ImportSelectOnly")->click();
+    QCOMPARE(summary->property("selectedCount").toInt(), 3);
+    acceptImport(window, true);
+    const auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    QCOMPARE(canvas->curves().size(), 3);
+    QCOMPARE(canvas->curves()[0].raw[1], 8.);
+    QCOMPARE(canvas->curves()[1].raw[1], 23.);
+    QCOMPARE(canvas->curves()[2].raw[1], 6.);
+    dropUrls(window, {QUrl::fromLocalFile(path)});
+    QTRY_COMPARE(canvas->curves().size(), 0);
+    QVERIFY(!window.isWindowModified());
+    dropUrls(window, {QUrl::fromLocalFile(file)});
+    auto *preview = window.findChild<RootCanvas *>("ImportPreview");
+    QTRY_VERIFY(preview->isVisible());
+    QVERIFY(window.findChild<QWidget *>("ImportDrawer")->close());
+    QTRY_VERIFY(!preview->isVisible() && canvas->isVisible());
+    QVERIFY(canvas->curves().isEmpty() && !window.isWindowModified());
 }
 
 void CompareTests::projectWorkflow() {
@@ -1040,6 +1588,32 @@ void CompareTests::exports() {
     QVERIFY(QSvgRenderer(overview).isValid());
 }
 
+void CompareTests::edgeJumpExport() {
+    QTemporaryDir directory;
+    const auto path = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n290\t8\n310\t5\n");
+    EnergyGroup group;
+    group.normalization.mode = NormalizationMode::EdgeJump;
+    SpectrumSeries series;
+    series.id = newId();
+    series.sourcePath = path;
+    series.channel = "Intensity";
+    series.displayName = "carbon";
+    series.available = true;
+    group.series.append(series);
+    QHash<QString, SpectrumFile> sources{{path, SpectrumFile::read(path)}};
+    RootCanvas canvas;
+    canvas.setData(group, prepare(group, sources));
+    const auto tsv = directory.filePath("jump.tsv");
+    QString error;
+    QVERIFY2(exportGroup(tsv, ExportFormat::Tsv, 86.36, group, canvas, error), qPrintable(error));
+    QFile file(tsv);
+    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const auto bytes = file.readAll();
+    QVERIFY(bytes.contains("# normalization\tedge-jump\n"));
+    QVERIFY(bytes.contains("# edge-jump\t1\tpre_eV\t280\t285\tpost_eV\t305\t310\tpre_mean\t2\tpost_mean\t5\tjump\t3\n"));
+    QVERIFY(bytes.contains("energy\t1_carbon_raw\t1_carbon_normalized\n280\t2\t0\n290\t8\t2\n310\t5\t1\n"));
+}
+
 void CompareTests::realCarbon() {
     const auto input = qEnvironmentVariable("XRI_COMPARE_REAL_ROOT");
     if (input.isEmpty() || !QFileInfo(input).isDir())
@@ -1084,10 +1658,38 @@ void CompareTests::realCarbon() {
     }
 
     if (!acceptance.isEmpty()) {
+        group.window = canvas->curves().first().effective.window;
         for (const auto &[format, file] : {std::pair{ExportFormat::Png, "Carbon-K.png"},
                  {ExportFormat::Svg, "Carbon-K.svg"}, {ExportFormat::Pdf, "Carbon-K.pdf"},
                  {ExportFormat::Tsv, "Carbon-K.tsv"}})
             QVERIFY2(exportGroup(QDir(qa).filePath(file), format, 177.8, group, *canvas, error), qPrintable(error));
+    }
+
+    window.findChild<QRadioButton *>("NormalizeEdgeJump")->click();
+    for (const auto &curve : canvas->curves()) {
+        QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
+        QCOMPARE(curve.effective.settings.mode, NormalizationMode::EdgeJump);
+        const auto meanIn = [&curve](Range range) {
+            double sum = 0;
+            qsizetype count = 0;
+            for (qsizetype i = 0; i < curve.energy.size(); ++i) {
+                if (curve.energy[i] >= range.low && curve.energy[i] <= range.high) {
+                    sum += curve.normalized.values[i];
+                    ++count;
+                }
+            }
+            return count ? sum / double(count) : std::numeric_limits<double>::quiet_NaN();
+        };
+        const auto &effective = curve.effective;
+        QVERIFY(std::abs(meanIn(effective.settings.preRange(effective.window))) < 1e-12);
+        QVERIFY(std::abs(meanIn(effective.settings.postRange(effective.window)) - 1) < 1e-12);
+    }
+    if (!acceptance.isEmpty()) {
+        group.normalization.mode = NormalizationMode::EdgeJump;
+        QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QDir(qa).filePath("Carbon-K-jump.png")));
+        QVERIFY2(exportGroup(QDir(qa).filePath("Carbon-K-jump.tsv"), ExportFormat::Tsv, 177.8, group, *canvas, error),
+                 qPrintable(error));
     }
 }
 
@@ -1148,6 +1750,182 @@ void CompareTests::realImportResults() {
         QVERIFY(QDir().mkpath(acceptance));
         QVERIFY(window.grab().save(QDir(acceptance).filePath("import-review.png")));
     }
+}
+
+void CompareTests::realLibrary() {
+    const auto input = qEnvironmentVariable("XRI_COMPARE_REAL_ROOT");
+    const QDir results(input);
+    const auto matches = results.entryList({"42_scan_20261022041852_2_spectrum_20261121*"}, QDir::Dirs);
+    if (input.isEmpty() || matches.isEmpty())
+        QSKIP("The 42 + 44 spectroscopy output is unavailable.");
+    QTemporaryDir settings;
+    useSettings(settings);
+    const auto capture = qEnvironmentVariable("XRI_COMPARE_ACCEPTANCE_DIRECTORY");
+    const QDir output(capture.isEmpty() ? settings.path() : capture);
+    QVERIFY(QDir().mkpath(output.absolutePath()));
+    const auto projectPath = output.filePath("42-44.compare.json");
+    auto project = CompareProject::create("42 + 44");
+    project.groups[0].name = QStringLiteral("总谱与模组");
+    QString error;
+    QVERIFY2(project.save(projectPath, error), qPrintable(error));
+    ProjectWindow window;
+    QVERIFY(window.openProject(projectPath));
+    window.resize(1280, 800);
+    window.show();
+    dropUrls(window, {QUrl::fromLocalFile(results.filePath(matches.first()))});
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QWidget *>("ImportDrawer"), 15000);
+    auto *summary = window.findChild<QLabel *>("ImportSelectionSummary");
+    auto *kind = window.findChild<QComboBox *>("ImportTypeFilter");
+    auto *module = window.findChild<QComboBox *>("ImportModuleFilter");
+    auto *target = window.findChild<QComboBox *>("ImportBatchTarget");
+    auto *only = window.findChild<QPushButton *>("ImportSelectOnly");
+    auto *more = window.findChild<QPushButton *>("ImportSelectMore");
+    auto *assign = window.findChild<QPushButton *>("ImportAssignTarget");
+    QVERIFY(summary && kind && module && target && only && more && assign);
+    const auto count = [summary](const char *key) { return summary->property(key).toInt(); };
+    const auto screenshot = [&](const QString &name) {
+        QCoreApplication::processEvents();
+        return capture.isEmpty() || window.grab().save(output.filePath(name));
+    };
+    QCOMPARE(count("visibleCount"), 73);
+    QCOMPARE(count("selectedCount"), 1);
+    auto *preview = window.findChild<RootCanvas *>("ImportPreview");
+    QVERIFY(preview && preview->isVisible());
+    QCOMPARE(preview->curves().size(), 1);
+    QCOMPARE(preview->curves().front().style.channel, QStringLiteral("Intensity"));
+    QCOMPARE(preview->curves().front().raw, preview->curves().front().plotted);
+    QVERIFY(window.findChild<RootCanvas *>("PlotCanvas")->curves().isEmpty());
+    kind->setCurrentIndex(kind->findData("module"));
+    QCOMPARE(count("visibleCount"), 5);
+    QCOMPARE(count("hiddenSelectedCount"), 1);
+    more->click();
+    QCOMPARE(count("selectedCount"), 6);
+    target->setCurrentIndex(target->findData("@current"));
+    assign->click();
+    kind->setCurrentIndex(kind->findData("crystal"));
+    QCOMPARE(count("visibleCount"), 67);
+    module->setCurrentIndex(module->findData("VU"));
+    QCOMPARE(count("visibleCount"), 11);
+    window.findChild<QLineEdit *>("ImportQMin")->setText("2");
+    window.findChild<QLineEdit *>("ImportQMax")->setText("4");
+    QCOMPARE(count("visibleCount"), 7);
+    only->click();
+    QCOMPARE(count("selectedCount"), 7);
+    QCOMPARE(count("hiddenSelectedCount"), 0);
+    QVERIFY(screenshot("42-44-filter.png"));
+    auto *search = window.findChild<QLineEdit *>("ImportSearch");
+    search->setText("VU-C");
+    QCOMPARE(count("visibleCount"), 2);
+    search->clear();
+    window.findChild<QLineEdit *>("ImportQMin")->setText("3.0");
+    window.findChild<QLineEdit *>("ImportQMax")->setText("3.2");
+    QCOMPARE(count("visibleCount"), 2);
+    only->click();
+    QCOMPARE(count("selectedCount"), 2);
+    QCOMPARE(preview->curves().front().style.channel, QStringLiteral("VU-C2"));
+    auto *table = window.findChild<QTableWidget *>("ImportTable");
+    for (int row = 0; row < table->rowCount(); ++row)
+        if (!table->isRowHidden(row) && table->item(row, 0)->text().endsWith("VU-C3"))
+            table->setCurrentCell(row, 0);
+    QCOMPARE(preview->curves().front().style.channel, QStringLiteral("VU-C3"));
+    QVERIFY(!window.isWindowModified());
+    QVERIFY(screenshot("42-44-VU.png"));
+    window.findChild<QPushButton *>("ImportResetFilter")->click();
+    kind->setCurrentIndex(kind->findData("crystal"));
+    only->click();
+    target->setCurrentIndex(target->findData("@module"));
+    assign->click();
+    kind->setCurrentIndex(kind->findData("stack"));
+    more->click();
+    kind->setCurrentIndex(kind->findData("module"));
+    more->click();
+    QCOMPARE(count("selectedCount"), 73);
+    auto *standard = window.findChild<QPushButton *>("ImportStandardGroups");
+    QVERIFY(standard && standard->isVisible());
+    target->setCurrentIndex(target->findData("@current"));
+    assign->click();
+    only->click();
+    QCOMPARE(count("selectedCount"), 5);
+    standard->click();
+    QCOMPARE(count("selectedCount"), 73);
+    QCOMPARE(count("visibleCount"), 73);
+    QVERIFY(screenshot("42-44-standard.png"));
+    auto *apply = window.findChild<QPushButton *>("ApplyImport");
+    QVERIFY(apply->isEnabled());
+    apply->click();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *groups = window.findChild<QListWidget *>("GroupList");
+    QTRY_COMPARE(groups->count(), 6);
+    QVERIFY(!preview->isVisible() && preview->curves().isEmpty());
+    QCOMPARE(canvas->curves().size(), 6);
+    QCOMPARE(canvas->curves().first().energy.size(), 185);
+    QCOMPARE(canvas->curves().first().style.source->scans, (QStringList{"42_2","44_1","44_2","44_3"}));
+    QCOMPARE(canvas->curves().first().effective.window.low, 518.2);
+    QCOMPARE(canvas->curves().first().effective.window.high, 555.);
+    QVERIFY(screenshot("42-44-modules.png"));
+    for (int i = 1; i < groups->count(); ++i) {
+        groups->setCurrentRow(i, QItemSelectionModel::ClearAndSelect);
+        auto *sort = window.findChild<QToolButton *>("SortByQ");
+        QVERIFY(sort && sort->isVisible());
+        sort->click();
+        double last = 0;
+        QSet<QString> colors;
+        for (const auto &curve : canvas->curves()) {
+            colors.insert(curve.style.colorKey);
+            const auto &source = curve.style.source;
+            QVERIFY(source && source->q && source->dq && !source->crystal.isEmpty());
+            QVERIFY(*source->q >= last);
+            last = *source->q;
+            QVERIFY(source->edge.isEmpty());
+            QVERIFY(curve.error.isEmpty());
+        }
+        QCOMPARE(colors.size(), canvas->curves().size());
+    }
+    groups->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+    QTRY_VERIFY(!window.isWindowModified());
+    CompareProject saved;
+    QVERIFY2(CompareProject::load(projectPath, saved, error), qPrintable(error));
+    QCOMPARE(saved.sourceCache.size(), 2);
+    int total = 0;
+    for (const auto &entry : saved.groups)
+        total += int(entry.series.size());
+    QCOMPARE(total, 73);
+    // Keep the acceptance project in its default view while exercising the browser in a copy.
+    const auto copy = settings.filePath("browser.compare.json");
+    QVERIFY(saved.save(copy, error));
+    QVERIFY(window.openProject(copy));
+    groups->setCurrentRow(1, QItemSelectionModel::ClearAndSelect);
+    auto *browser = window.findChild<QListWidget *>("SeriesList");
+    auto *filter = window.findChild<QLineEdit *>("SeriesFilter");
+    QVERIFY(browser && browser->isVisible() && filter);
+    QCOMPARE(browser->count(), 14);
+    filter->setText("VB-A");
+    QTest::keyClick(filter, Qt::Key_Return);
+    QCOMPARE(browser->selectedItems().size(), 3);
+    window.findChild<QToolButton *>("ShowOnlySelected")->click();
+    const auto visible = [&] {
+        return std::count_if(canvas->curves().cbegin(), canvas->curves().cend(),
+                             [](const PreparedSeries &c) { return c.style.visible; });
+    };
+    QCOMPARE(visible(), 3);
+    filter->clear();
+    window.findChild<QToolButton *>("ShowAllSeries")->click();
+    QCOMPARE(visible(), 14);
+    browser->item(0)->setCheckState(Qt::Unchecked);
+    QCOMPARE(visible(), 13);
+    browser->item(0)->setCheckState(Qt::Checked);
+    browser->setCurrentRow(1, QItemSelectionModel::ClearAndSelect);
+    window.findChild<QComboBox *>("ViewModeSelector")->setCurrentIndex(int(ComparisonMode::Difference));
+    const auto reference = canvas->curves()[1].style.id;
+    QCOMPARE(window.findChild<QComboBox *>("RatioReference")->currentData().toString(), reference);
+    QCOMPARE(canvas->curves()[1].compared, QVector<double>(185, 0.));
+    QVERIFY(screenshot("42-44-difference.png"));
+    QTRY_VERIFY(!window.isWindowModified());
+    QVERIFY2(CompareProject::load(copy, saved, error), qPrintable(error));
+    QCOMPARE(saved.groups[1].comparison.mode, ComparisonMode::Difference);
+    QCOMPARE(saved.groups[1].comparison.reference, reference);
+    QVERIFY2(exportGroup(output.filePath("42-44-difference.tsv"), ExportFormat::Tsv, 177.8,
+                         saved.groups[1], *canvas, error), qPrintable(error));
 }
 
 void CompareTests::languageSwitch() {

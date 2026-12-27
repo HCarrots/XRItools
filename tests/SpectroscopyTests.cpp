@@ -1,3 +1,4 @@
+#include "AirFixture.h"
 #include "ComptonProcessing.h"
 #include "ImagingIO.h"
 #include "Spectroscopy.h"
@@ -5,9 +6,11 @@
 #include "SpectrumProcessing.h"
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QTextStream>
 #include <iomanip>
 #include <iostream>
 
@@ -29,6 +32,471 @@ template <class F> bool throws(F f) {
         return true;
     }
 }
+
+void transmissionRegression(const QString &dir) {
+    using SpectrumProcessing::applyTransmission;
+    ProcessedSpectrum input{{0., 1., 2.}, {{"R", {4., 6., 8.}}, {"T", {8., 6., 4.}}}, "Counts", {"scan"}};
+    const auto unchanged = applyTransmission(input, {});
+    expect(unchanged.crystals == input.crystals && !unchanged.processing.contains("transmission"),
+           "an empty transmission path leaves the spectrum and processing history untouched");
+    auto table = [&](const QByteArray &contents) {
+        const auto path = QDir(dir).filePath("transmission.tsv");
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(contents) != contents.size())
+            throw std::runtime_error("could not write synthetic transmission table");
+        return path;
+    };
+    const auto perCrystal = table("loss_eV\tT\tR\n0\t1\t0.5\n2\t0.5\t1\n");
+    const auto corrected = applyTransmission(input, perCrystal);
+    expect(corrected.crystals["R"] == QVector<double>{8., 8., 8.} &&
+               corrected.crystals["T"] == QVector<double>{8., 8., 8.} &&
+               corrected.processing.contains("transmission") && input.crystals["R"].first() == 4. &&
+               throws([&] { applyTransmission(corrected, perCrystal); }),
+           "named columns divide once by linearly interpolated response regardless of their order");
+    const auto saved = QDir(dir).filePath("transmission.h5");
+    SpectrumProcessing::save(saved, corrected);
+    const auto reloaded = SpectrumProcessing::load(saved, {});
+    expect(reloaded.processing["transmission"] == corrected.processing["transmission"] &&
+               throws([&] { applyTransmission(reloaded, perCrystal); }),
+           "reopening a corrected HDF5 spectrum preserves the duplicate-correction guard");
+    auto raw = input;
+    raw.energyEv.clear();
+    raw.crystalEnergyEv["R"] = {0., 1., 2.};
+    raw.crystalEnergyEv["T"] = {.5, 1.5, 2.};
+    raw.crystals["T"][2] = NAN;
+    const auto uniform = applyTransmission(raw, table("loss_eV\tall\n0\t0.5\n2\t1\n"));
+    expect(uniform.crystalEnergyEv == raw.crystalEnergyEv && uniform.energyEv.isEmpty() &&
+               close(uniform.crystals["R"][1], 8.) && close(uniform.crystals["T"][0], 8. / .625) &&
+               close(uniform.crystals["T"][1], 6. / .875) && std::isnan(uniform.crystals["T"][2]),
+           "shared transmission uses each raw analyzer's native energy grid and retains masked data");
+    expect(throws([&] { applyTransmission(input, table("loss_eV\tR\n0\t1\n2\t1\n")); }) &&
+               throws([&] { applyTransmission(input, table("loss_eV\tall\n0.1\t1\n2\t1\n")); }) &&
+               throws([&] { applyTransmission(input, table("loss_eV\tall\n0\t0\n2\t1\n")); }) &&
+               throws([&] { applyTransmission(input, table("loss_eV\tall\n0\t1\n2\tnan\n")); }),
+           "missing crystal columns, extrapolation, zero or nonfinite transmission are rejected");
+}
+
+void valenceRegression(const QString &dir) {
+    std::atomic_bool stop{false};
+    ProcessedSpectrum wide;
+    wide.sources = {"reference-wide"};
+    wide.intensityUnit = "Intensity / |I0|";
+    wide.geometry["R"] = {9.65, 9.69, 150.};
+    wide.geometry["T"] = {8.65, 9.69, 120.};
+    for (int e = 0; e <= 860; ++e) {
+        wide.crystalEnergyEv["R"].append(e);
+        wide.crystalEnergyEv["T"].append(e + .25);
+        wide.crystals["R"].append(3. + 500. * std::exp(-std::pow((e - 355.) / 95., 2)));
+        wide.crystals["T"].append(3. + 500. * std::exp(-std::pow((e - 282.) / 90., 2)));
+    }
+    ValenceSettings s;
+    s.references = {"R"};
+    s.hf.highQMin = 11.; // Manual selection overrides the GUI's automatic suggestion.
+    s.hf.composition = "C:1";
+    s.hf.normalization = {{60., 810.}};
+    s.hf.coreTail = {{700., 820.}};
+    s.hf.cleanReference = {{40., 700.}};
+    const auto ref = buildValenceReference(wide, s, stop);
+    int pairs = 0;
+    bool parity = true;
+    for (qsizetype i = 0; i < ref.pz.size(); ++i) {
+        const auto j = ref.pz.size() - 1 - i;
+        if (!std::isfinite(ref.corrected[i]))
+            continue;
+        ++pairs;
+        const double odd = ref.parameters["odd_amplitude"].toDouble() * std::tanh(ref.pz[i] / s.riseAu) *
+                           std::exp(-std::pow(ref.pz[i] / s.decayAu, 4));
+        parity &= close(ref.pz[j], -ref.pz[i]) && close(ref.symmetric[i], ref.symmetric[j]) &&
+                  close(ref.odd[i], -ref.odd[j]) && close(ref.odd[i], odd) &&
+                  close(ref.corrected[i], ref.symmetric[i] + odd);
+    }
+    expect(ref.labels == QStringList{"R"} && pairs > 100 && parity &&
+               ref.parameters["covered_points"].toInt() == pairs &&
+               ref.parameters["pearson_filled_points"].toInt() == 0,
+           "step 6 uses only selected crystals and preserves even/odd symmetry in relativistic pz");
+    auto unfiltered = s;
+    unfiltered.sigmaAu = 0.;
+    const auto raw = buildValenceReference(wide, unfiltered, stop);
+    const auto mid = raw.pz.size() / 2;
+    expect(close(raw.symmetric[mid], raw.measured[mid]) && !close(raw.symmetric[mid], ref.symmetric[mid], 1e-10),
+           "Gaussian smoothing acts on the even profile and zero sigma preserves its central sample");
+    auto excluded = s;
+    excluded.hf.cleanReference = {{40., 270.}, {300., 700.}};
+    auto gapped = wide;
+    gapped.crystals["R"][460] = NAN;
+    expect(throws([&] { buildValenceReference(gapped, excluded, stop); }),
+           "a missing point inside the HF normalization interval invalidates the scale");
+    excluded.hf.normalization = {{60., 865.}};
+    expect(throws([&] { buildValenceReference(wide, excluded, stop); }),
+           "a partially covered HF normalization interval is never silently clipped");
+    excluded.hf.normalization = {{60.4, 430.6}};
+    const auto filled = buildValenceReference(gapped, excluded, stop);
+    bool gap = false;
+    for (qsizetype i = 0; i < filled.pz.size(); ++i)
+        if (!std::isfinite(filled.measured[i]) && std::abs(filled.pz[i]) < 1.5)
+            gap |= std::isnan(filled.corrected[i]);
+    expect(gap && filled.parameters["pearson_filled_points"].toInt() > 0,
+           "Pearson bridges excluded clean-window intervals without repairing a physical data gap");
+
+    ProcessedSpectrum target;
+    target.intensityUnit = wide.intensityUnit;
+    target.energyEv = {-1., 240.2, 250.2, 260.2, 285.2, 295.2, 315.2, 840., 900.};
+    target.geometry["T"] = {8.60, 9.69, 120.};
+    target.crystals["T"].fill(0., target.energyEv.size());
+    const auto base = subtractValenceReference(wide, target, "T", s, ref, stop);
+    const auto &model = base.total.background;
+    expect(base.total.method == "valence_transfer" && base.terms.size() == 1 &&
+               base.total.parameters["covered_points"].toInt() == 6 &&
+               std::isnan(model.first()) && std::isnan(model[7]) && std::isnan(model.last()) &&
+               model[4] > 0 && close(base.total.corrected[4], -model[4]),
+           "step 7 transfers J/q below the reference threshold, masking energy and momentum extrapolations");
+    const auto file = QDir(dir).filePath("transfer.h5");
+    target.processing["valence_reference"] = ref.parameters;
+    SpectrumProcessing::save(file, target, {{"T", base.total}}, {{"transferred_valence", {{"T", model}}}}, {}, &ref);
+    ImagingH5 hdf(file);
+    const QString prefix = "/entry/spectrum/valence_reference/";
+    expect(hdf.read(prefix + "pz_au") == ref.pz && hdf.strings(prefix + "crystal_labels", 256) == ref.labels &&
+               close(hdf.read(prefix + "measured_j")[mid], ref.measured[mid]) &&
+               close(hdf.read(prefix + "corrected_j")[mid + 1],
+                     hdf.read(prefix + "symmetric_j")[mid + 1] + hdf.read(prefix + "odd_j")[mid + 1]) &&
+               close(hdf.read("/entry/spectrum/background_transferred_valence")[4], model[4]) &&
+               std::isnan(hdf.read("/entry/spectrum/corrected").last()),
+           "HDF5 keeps the full reference on its own momentum grid plus the cropped masked transfer");
+    auto brighter = wide;
+    for (auto &sample : brighter.crystals["T"])
+        sample *= 2.;
+    const auto scaled = subtractValenceReference(brighter, target, "T", s, ref, stop);
+    expect(close(scaled.total.background[4], 2. * model[4]),
+           "the target analyzer's own wide-scan HF scale restores its intensity units");
+    for (int i = 1; i <= 6; ++i)
+        target.crystals["T"][i] = model[i] + 5. + .01 * target.energyEv[i];
+    target.crystals["T"][4] += 23.;
+    target.crystals["T"][5] -= 7.;
+    s.hf.highResidual = {{240., 300.}};
+    s.protectedWindows = {{280., 310.}};
+    const auto edge = subtractValenceReference(wide, target, "T", s, ref, stop);
+    expect(edge.terms.size() == 2 && !edge.terms.contains(BackgroundComponent::HfCore) &&
+               edge.total.parameters["residual_points"].toInt() == 3 &&
+               close(edge.total.corrected[4], 23.) && close(edge.total.corrected[5], -7.) &&
+               close(edge.total.corrected[6], 0.) && std::isnan(edge.total.corrected[7]),
+           "a protected core signal and negative residuals survive transfer and optional residual-line removal");
+    auto invalid = target;
+    auto incomplete = wide;
+    incomplete.crystals["T"][700] = NAN;
+    expect(throws([&] { subtractValenceReference(incomplete, target, "T", s, ref, stop); }),
+           "the target wide scan must also cover the complete HF normalization interval");
+    auto missing = wide;
+    missing.crystals.remove("T");
+    expect(throws([&] { subtractValenceReference(missing, target, "T", s, ref, stop); }),
+           "a missing target wide scan cannot borrow the unrelated reference's scale");
+    invalid.geometry["T"].angleDeg += 3.;
+    expect(throws([&] { subtractValenceReference(wide, invalid, "T", s, ref, stop); }),
+           "a reused label with a different analyzer angle cannot silently inherit the wide-scan scale");
+    invalid = target;
+    invalid.intensityUnit = "Counts";
+    expect(throws([&] { subtractValenceReference(wide, invalid, "T", s, ref, stop); }),
+           "incompatible wide and near-edge intensity units stop valence subtraction");
+    invalid = target;
+    invalid.energyEv = {830., 840.};
+    invalid.crystals["T"] = {1., 2.};
+    expect(throws([&] { subtractValenceReference(wide, invalid, "T", s, ref, stop); }),
+           "no measured momentum overlap is reported as a failure");
+    s.protectedWindows = {{241., 310.}};
+    expect(throws([&] { subtractValenceReference(wide, target, "T", s, ref, stop); }),
+           "one usable pre-edge point cannot determine a residual line");
+    s.protectedWindows.clear();
+    s.hf.cleanReference = {{50., 160.}};
+    expect(throws([&] { buildValenceReference(wide, s, stop); }) &&
+               throws([&] { subtractValenceReference(wide, target, "T", s, ref, stop); }),
+           "one-sided clean references and stale reference settings are rejected");
+    s.references.clear();
+    expect(throws([&] { buildValenceReference(wide, s, stop); }),
+           "empty selection never substitutes all wide-scan crystals");
+    stop.store(true);
+    expect(throws([&] { buildValenceReference(wide, unfiltered, stop); }) &&
+               throws([&] { subtractValenceReference(wide, target, "T", unfiltered, raw, stop); }),
+           "cancellation interrupts both reference construction and transfer");
+}
+
+// Opt-in smoke test against the NCM900505 full scan. The analyzer selection
+// and windows follow ncm900505_highq_crystals.ipynb. Check data flow and
+// additive closure only, not the physical accuracy of the extracted edge.
+void measuredValenceRegression(const QString &file) {
+    std::atomic_bool stop{false};
+    auto wide = SpectrumProcessing::load(file, {});
+    // The supplied ROI table repeats VU-C3. The standard loader must exclude
+    // its ambiguous geometry, without modifying either input file.
+    expect(!wide.geometry.contains("VU-C3"), "ambiguous VU-C3 ROI geometry is not used in NCM transfer");
+    const auto first = std::lower_bound(wide.energyEv.cbegin(), wide.energyEv.cend(), 60.) - wide.energyEv.cbegin();
+    const auto end = std::upper_bound(wide.energyEv.cbegin(), wide.energyEv.cend(), 980.) - wide.energyEv.cbegin();
+    wide.energyEv = wide.energyEv.mid(first, end - first);
+    for (auto &row : wide.crystals)
+        row = row.mid(first, end - first);
+
+    ValenceSettings s;
+    s.references = {"VB-A1", "VB-A2", "VB-A3", "VB-B1", "VB-B2", "VB-B3", "VB-C1", "VB-C2", "VB-C3"};
+    s.hf.composition = "Li:1, Ni:0.9, Co:0.05, Mn:0.05, O:2";
+    s.hf.normalization = {{80., 970.}};
+    s.hf.coreTail = {{700., 740.}, {930., 970.}};
+    s.hf.cleanReference = {{120., 510.}, {580., 620.}, {680., 740.}, {920., 970.}};
+    s.hf.highResidual = {{460., 510.}};
+    const auto ref = buildValenceReference(wide, s, stop);
+    std::cout << "NCM reference n=" << ref.labels.size() << " pz="
+              << ref.parameters["pz_min_au"].toDouble() << ".." << ref.parameters["pz_max_au"].toDouble()
+              << " paired=" << ref.parameters["paired_points"].toInt()
+              << " filled=" << ref.parameters["pearson_filled_points"].toInt() << '\n';
+    const QStringList targets{"VB-D1", "VB-D2", "VB-D3", "HB-E1", "HB-E2", "HB-E3"};
+    for (const auto &label : targets) {
+        const auto fit = subtractValenceReference(wide, wide, label, s, ref, stop);
+        const auto &input = wide.crystals.constFind(label).value();
+        const auto &v = fit.terms.constFind(BackgroundComponent::ComptonPeak)->background;
+        const auto &line = fit.terms.constFind(BackgroundComponent::Polynomial)->background;
+        int near = 0, validNear = 0, window = 0, valid = 0;
+        double maximum = 0.;
+        for (qsizetype i = 0; i < wide.energyEv.size(); ++i) {
+            const double e = wide.energyEv[i];
+            if (e < 520. || e > 600.)
+                continue;
+            ++window;
+            near += e <= 550.;
+            if (!std::isfinite(fit.total.corrected[i]))
+                continue;
+            ++valid;
+            validNear += e <= 550.;
+            const double error = input[i] - (v[i] + line[i] + fit.total.corrected[i]);
+            if (!std::isfinite(error))
+                throw std::runtime_error("Nonfinite NCM intensity reconstruction");
+            maximum = std::max(maximum, std::abs(error));
+        }
+        std::cout << "NCM " << label.toStdString() << " 520-550 eV=" << validNear << "/" << near
+                  << " 520-600 eV=" << valid << "/" << window << " max closure error=" << maximum << '\n';
+        expect(!ref.labels.contains(label) && near > 0 && validNear == near && maximum < 1e-9,
+               "NCM independent analyzer covers 520-550 eV and conserves input intensity");
+    }
+}
+
+// Scan 14517, step-5 graphite export. The independent reference values are
+// from check_spectra.py (NumPy Polynomial.fit on the unsmoothed total).
+void measuredGraphiteRegression(const QString &file) {
+    const auto spectrum = SpectrumProcessing::load(file, {});
+    const auto &x = spectrum.energyEv;
+    if (x.size() != 171 || spectrum.crystals.size() != 12 || !close(x.first(), 277.) ||
+        !close(x[42], 285.4) || !close(x[75], 292.) || !close(x.last(), 311.))
+        throw std::runtime_error("Expected the step-5 graphite 14517 spectra.h5 on its 277-311 eV grid");
+    QVector<double> total(x.size(), 0.);
+    for (const auto &row : spectrum.crystals)
+        for (qsizetype i = 0; i < x.size(); ++i)
+            total[i] += row[i];
+    struct Reference {
+        double upper;
+        int order, points;
+        double rms, at285, at292;
+    };
+    constexpr Reference cases[] = {
+        {282., 1, 26, 2.2111243662912843, 24.50513577283695, 63.74966991768818},
+        {282., 2, 26, 2.109593287743839, 35.245068919952075, 114.54665101890862},
+        {283., 1, 31, 2.21714401888888, 23.359266915120543, 61.443077078692596},
+        {283., 2, 31, 2.216678183753133, 23.772119132954657, 63.68227554830136}};
+    std::atomic_bool stop{false};
+    for (const auto &test : cases) {
+        StagedBackgroundSettings s;
+        s.polynomialOrder = test.order;
+        s.windows[int(BackgroundComponent::Polynomial)] = {{277., test.upper}};
+        const auto fit = fitBackgroundComponent(BackgroundComponent::Polynomial, s, x, total, {}, stop);
+        double error = 0.;
+        int points = 0;
+        for (qsizetype i = 0; i < x.size(); ++i)
+            if (x[i] >= 277. && x[i] <= test.upper) {
+                error += fit.corrected[i] * fit.corrected[i];
+                ++points;
+            }
+        const double rms = std::sqrt(error / points);
+        std::cout << "Graphite 14517 277-" << test.upper << " eV order=" << test.order << " RMS=" << rms
+                  << " residual(285.4)=" << fit.corrected[42] << " residual(292)=" << fit.corrected[75] << '\n';
+        expect(points == test.points && close(rms, test.rms) &&
+                   close(fit.corrected[42], test.at285) && close(fit.corrected[75], test.at292),
+               "graphite 14517 narrow-window extrapolation matches independent NumPy results");
+    }
+}
+
+void airRegression(const QString &dir) {
+    using namespace AirFixture;
+    std::atomic_bool stop{false};
+    SpectrumSettings s;
+    s.elasticFile = create(dir, Elastic);
+    s.fitModel = 1;
+    s.qMax = 20.;
+    const auto sample = create(dir, Sample), noLine = create(dir, NoLine), blank = create(dir, Blank);
+    const auto c = Spectroscopy::calibrate(s, rois(), stop);
+    const auto raw = Spectroscopy::extract(s, c, {sample}, stop);
+    const auto original = Spectroscopy::combine(s, c, raw, stop);
+    expect(raw.first().air.isEmpty() && original.airTotal.isEmpty() && original.airProcessing.isEmpty(),
+           "air subtraction is opt-in");
+    s.air.mode = AirMode::DarkNmf;
+    const auto scans = Spectroscopy::extract(s, c, {sample, noLine}, stop);
+    const auto &scan = scans.first();
+    const auto &est = scan.air[0];
+    expect(est.applied() && est.referenceSize() >= 32 && scan.air[60].applied(),
+           "both detector models have independent dark references");
+    if (!est.applied())
+        return;
+    double sum = 0., dx = 0., dy = 0.;
+    bool separated = true;
+    for (const auto &patch : est.patches) {
+        sum += patch.weight;
+        for (int p : patch.pixels) {
+            const int x = p % side, y = p / side;
+            separated &= x < 25 || x >= 39 || y < 25 || y >= 39;
+            dx += (x - 31.5) * patch.weight / patch.pixels.size();
+            dy += (y - 31.5) * patch.weight / patch.pixels.size();
+        }
+    }
+    expect(separated && close(sum, 1.) && close(dx, 0.) && close(dy, 0.),
+           "dark references exclude the ROI plus guard and interpolate the mask centroid");
+    const auto net = scan.intensity(0, true);
+    const auto control = scans.last().intensity(0, true);
+    double maxLineError = 0., maxAirError = 0.;
+    for (int i = 0; i < frames; ++i) {
+        maxLineError = std::max(maxLineError, std::abs((net[i] - control[i]) / 64. - line(i)));
+        maxAirError = std::max(maxAirError, std::abs(est.background[i] / 64. - diffuse(i, 31.5, 31.5)));
+    }
+    std::cout << "Synthetic air k=" << est.components << " max per-pixel error=" << maxAirError
+              << " line error=" << maxLineError << '\n';
+    expect(maxAirError < .005 && est.components == 2 && est.residual < .005,
+           "NMF reconstructs known two-component spatially varying background in original units");
+    expect(maxLineError < 1.e-10 && net[10] < 0. && scan.filtered == raw.first().filtered &&
+               scan.raw == raw.first().raw && est.background == scans.last().air[0].background,
+           "a weak sample-only line overlapping a background peak is preserved; no clipping or input edits");
+    const auto combined = Spectroscopy::combine(s, c, {scan}, stop);
+    double closure = 0.;
+    for (int i = 0; i < original.total.size(); ++i)
+        closure = std::max(closure, std::abs(original.total[i] - combined.total[i] - combined.airTotal[i]));
+    expect(
+        closure < 1.e-9 && combined.airProcessing["applied_crystals"].toArray().size() == 2 &&
+            SpectrumProcessing::fromResult(combined, c.adjusted, true).processing.contains("air_background"),
+        "original = net + air after energy alignment and crystal summation, metadata follows step 5");
+    QString error;
+    const auto dest = dir + "/air";
+    if (!Spectroscopy::saveResult(dest, s, c, {scan}, combined, &error))
+        throw std::runtime_error(error.toStdString());
+    expect(QFileInfo::exists(dest + "/spectrum_air_diagnostics.json") &&
+               QFileInfo::exists(dest + "/spectrum_air.txt"),
+           "air diagnostics and net spectra are committed in the same run");
+    SpectrumHdfLayout layout;
+    layout.intensity = "/entry/spectrum/air_background";
+    const auto savedAir = SpectrumProcessing::load(dest + "/spectra.h5", layout);
+    layout.intensity = "/entry/spectrum/intensity_before_air";
+    const auto savedRaw = SpectrumProcessing::load(dest + "/spectra.h5", layout);
+    const auto label = c.adjusted.items()[0].label;
+    expect(savedAir.crystals.value(label) == combined.airBackground[0] &&
+               close(savedRaw.crystals.value(label).at(5), original.crystals[0][5]),
+           "HDF5 exposes air and pre-subtraction rows with matching crystal labels");
+    expect(SpectrumProcessing::load(dest + "/spectra.h5", {}).processing["air_background"].toObject() ==
+               combined.airProcessing,
+           "reopened spectra retain their air method and correction status");
+    {
+        ImagingH5 saved(dest + "/spectra.h5");
+        const QString prefix = "/entry/spectrum/air_scans/1/";
+        expect(saved.read(prefix + "incident_energy_kev") == scan.energyKev &&
+                   saved.read(prefix + "intensity_before_air").mid(0, frames) == scan.filtered[0] &&
+                   saved.read(prefix + "air_background").mid(0, frames) == est.background,
+               "native pre-interpolation signals and air references survive HDF5 export");
+    }
+    const auto glitch = Spectroscopy::extract(s, c, {create(dir, Glitch)}, stop).first();
+    expect(glitch.glitches == QVector<int>{30} && glitch.air[0].background[30] > 60. &&
+               std::abs(glitch.intensity(0, true)[30]) < .5,
+           "reference tiles share sample detector-frame and I0 repair");
+    const auto missing = Spectroscopy::extract(s, c, {sample, create(dir, EmptyMini)}, stop);
+    const auto partial = Spectroscopy::combine(s, c, missing, stop);
+    expect(!missing.first().air[60].applied() && missing.first().air[0].applied() &&
+               missing.first().intensity(60, true) == raw.first().filtered[60] &&
+               partial.airProcessing["skipped_crystals"].toArray().size() == 1,
+           "one missing reference keeps a crystal uncorrected for all repeats with a reported reason");
+    auto bad = s;
+    bad.useFilter = false;
+    expect(throws([&] { Spectroscopy::combine(bad, c, scans, stop); }),
+           "changed integration aperture invalidates the background");
+    bad.air.rank = 4;
+    expect(throws([&] { Spectroscopy::extract(bad, c, {sample}, stop); }),
+           "invalid component count rejected");
+    s.air.mode = AirMode::Blank;
+    s.air.blankFile = blank;
+    const auto measured = Spectroscopy::extract(s, c, {sample}, stop).first();
+    expect(close(measured.intensity(0, true)[53], 64. * line(53)) && measured.intensity(0, true)[10] < 0.,
+           "independent descending blank is aligned by incident energy with its own I0");
+    s.air.scale = .5;
+    const auto half = Spectroscopy::extract(s, c, {sample}, stop).first();
+    expect(close(half.air[0].background[53], measured.air[0].background[53] * .5),
+           "blank scale is applied exactly once");
+    for (const auto &path : {sample, s.elasticFile, create(dir, ShortBlank), create(dir, RotatedBlank)}) {
+        s.air.blankFile = path;
+        expect(throws([&] { Spectroscopy::extract(s, c, {sample}, stop); }),
+               "reject self, elastic, mismatched energy or mismatched angle blank");
+    }
+    stop.store(true);
+    s.air.mode = AirMode::DarkNmf;
+    expect(throws([&] { Spectroscopy::extract(s, c, {sample}, stop); }),
+           "cancellation stops scan extraction");
+}
+
+// Optional data check with the same calibration, extraction, summation and
+// writer as the dialog. Keep unshifted repeat spectra separate from the export.
+int checkMeasuredAir(const QStringList &args) {
+    if (args.size() < 6)
+        throw std::runtime_error("--air-check ELASTIC ROI NEW_DIRECTORY SAMPLE [SAMPLE ...]");
+    SpectrumSettings s;
+    s.elasticFile = args.at(2);
+    s.fitModel = 1;
+    s.qMax = 20.;
+    s.air.mode = AirMode::DarkNmf;
+    QVector<QSize> sizes;
+    for (const auto &name : {"D_LAMBDA", "D_MINIPIX"}) {
+        const auto node = HdfFile::inspect(s.elasticFile, QString("/entry/data/") + name);
+        sizes.append({int(node.dims.at(2)), int(node.dims.at(1))});
+    }
+    QFile file(args.at(3));
+    CrystalRois rois;
+    QString error;
+    if (!file.open(QIODevice::ReadOnly) || !rois.restore(file.readAll(), sizes, &error))
+        throw std::runtime_error(("Invalid ROI: " + error).toStdString());
+    const QString dest = args.at(4);
+    if (QFileInfo::exists(dest) || !QDir().mkpath(dest))
+        throw std::runtime_error("Specify a new output directory");
+    std::atomic_bool stop{false};
+    const auto calibration = Spectroscopy::calibrate(s, rois, stop);
+    const auto scans = Spectroscopy::extract(s, calibration, args.mid(5), stop);
+    const auto result = Spectroscopy::combine(s, calibration, scans, stop);
+    if (!Spectroscopy::saveResult(dest + "/stack", s, calibration, scans, result, &error))
+        throw std::runtime_error(error.toStdString());
+    QFile repeats(dest + "/scans.tsv");
+    if (!repeats.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        throw std::runtime_error(repeats.errorString().toStdString());
+    QTextStream table(&repeats);
+    table.setRealNumberPrecision(17);
+    table << "repeat\tcrystal\tincluded\tpixels\tref_pixels\trank\tresidual\tincident_"
+             "eV\ti0\tbefore\tair\tafter\n";
+    for (int j = 0; j < scans.size(); ++j) {
+        const auto &scan = scans.at(j);
+        for (int r = 0; r < 75; ++r) {
+            const auto &curve = scan.uncorrected(r, s.useFilter);
+            const auto net = scan.intensity(r, s.useFilter);
+            const auto &model = scan.air.at(r);
+            const int refs = model.referenceSize();
+            for (int i = 0; i < curve.size(); ++i)
+                table << j + 1 << '\t' << rois.items()[r].label << '\t' << result.included[r] << '\t'
+                      << calibration.filteredPixels[r].size() << '\t' << refs << '\t' << model.components
+                      << '\t' << model.residual << '\t' << scan.energyKev[i] * 1000 << '\t' << scan.i0After[i]
+                      << '\t' << curve[i] << '\t' << model.background.value(i) << '\t' << net[i] << '\n';
+        }
+    }
+    table.flush();
+    if (table.status() != QTextStream::Ok)
+        throw std::runtime_error("Failed to write the repeat data");
+    std::cout << "Scans " << scans.size() << " accepted " << result.included.count(true) << " corrected "
+              << result.airProcessing["applied_crystals"].toArray().size() << " bins " << result.total.size()
+              << '\n';
+    return 0;
+}
 } // namespace
 int main(int argc, char **argv) {
     std::cout.setf(std::ios::unitbuf);
@@ -38,6 +506,8 @@ int main(int argc, char **argv) {
     std::atomic_bool cancel{false};
     SpectrumSettings s;
     try {
+        if (app.arguments().value(1) == "--air-check")
+            return checkMeasuredAir(app.arguments());
         if (argc == 3 && QString::fromLocal8Bit(argv[1]) == "--compton-reference") {
             QDir root(QString::fromLocal8Bit(argv[2]));
             auto load = [&](const QString &name) {
@@ -152,6 +622,9 @@ int main(int argc, char **argv) {
                    "real file calibration returns images and explicit fit states");
             return failures ? 1 : 0;
         }
+        if (!temp.isValid())
+            throw std::runtime_error(temp.errorString().toStdString());
+        airRegression(temp.path());
         QVector<double> x, l, g;
         for (int i = 0; i < 201; ++i) {
             double e = 9.680 + i * .00005;
@@ -466,6 +939,14 @@ int main(int argc, char **argv) {
         expect(partial.energyEv == QVector<double>{0., .5, 1., 1.5, 2., 2.5, 3., 3.25, 4., 5.} &&
                    partial.crystals["VB-A1"][8] == 80.,
                "partially overlapping scans keep the near-edge points and the unoverlapped wide-scan tail");
+        transmissionRegression(temp.path());
+        valenceRegression(temp.path());
+        const auto ncm = qEnvironmentVariable("XRI_VALENCE_NCM");
+        if (!ncm.isEmpty())
+            measuredValenceRegression(ncm);
+        const auto graphite = qEnvironmentVariable("XRI_GRAPHITE_14517");
+        if (!graphite.isEmpty())
+            measuredGraphiteRegression(graphite);
         auto pearson = SpectrumProcessing::fit(energy, compton, {true, {{0, 10}}}, cancel);
         expect(close(pearson.centerEv, 4.2, 1e-5) && close(pearson.fwhmEv, 3.4, 1e-5) &&
                    close(pearson.exponent, 2.5, 1e-4) && close(pearson.corrected[42], 0, 1e-5),

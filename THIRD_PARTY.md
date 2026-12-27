@@ -13,4 +13,10 @@ Third-party components retain their original licenses. XRI uses the following li
 - The HF shell labels in `third_party/dabax/ComptonShellMap.tsv` use the Biggs electron configurations from xraylib. The BSD 3-Clause notice is in `third_party/dabax/xraylib-LICENSE`. [xraylib Biggs electron configurations](https://github.com/tschoonj/xraylib/blob/17c3e7287a750bdda3e78ba088ad54e56000e69e/data/comptonprofiles/biggs_electron_configuration.dat)
 - Runtime packages copied by deployment may include zlib, zstd, ICU, HarfBuzz, libpng, PCRE2, FreeType and Microsoft Visual C++ runtime. Their licenses are included from the installed dependency packages when available.
 
+## Native spot detection
+
+- [LibTorch 2.10.0 CPU](https://github.com/pytorch/pytorch/tree/v2.10.0) supplies the ATen tensor operations in XRISpot. Distribution notices are included in `licenses/libtorch` and `licenses/intel-openmp` for the Intel OpenMP runtime.
+- [torchvision 0.25.0](https://github.com/pytorch/vision/tree/8ac84ee75afb1c327902156b5336f56ad63b7e2f) supplies the C++ CPU NMS and ROIAlign operators. The native detection code follows torchvision's box decoding, proposal filtering and mask pasting routines. The BSD notice is included in `licenses/torchvision`.
+- [OpenBLAS](https://github.com/OpenMathLib/OpenBLAS) provides ILP64 BLAS and LAPACK for measured ellipse axes. The standalone Windows library is taken from the scipy-openblas64 0.3.34.237.2 binary distribution. License and third-party notices are in `licenses/openblas`.
+
 The provided measurement file is user data and is not included in the distributable.
