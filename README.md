@@ -1,22 +1,22 @@
-# XRI v0.8.2
+# XRI v0.8.3
 
 C++17 / Qt 6 Widgets / HDF5 编写的 Windows 和 Linux 同步辐射数据浏览、谱学处理与三维成像软件。
 
 本项目源代码采用 [MIT 开源协议](LICENSE)发布，Copyright (c) 2026 Hu Shiqi。第三方组件遵循各自许可证，详见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
-[下载 Windows x64 便携版](https://github.com/HCarrots/XRItools/releases/download/v0.8.2/XRI-v0.8.2-windows-x64-portable.zip) · [版本说明和 SHA-256 校验文件](https://github.com/HCarrots/XRItools/releases/tag/v0.8.2)
+[下载 Windows x64 便携版](https://github.com/HCarrots/XRItools/releases/download/v0.8.3/XRI-v0.8.3-windows-x64-portable.zip) · [版本说明和 SHA-256 校验文件](https://github.com/HCarrots/XRItools/releases/tag/v0.8.3)
 
 ## 运行
 
-完整解压 Windows 便携包后，双击 **`XRI.exe`** 即可使用全部功能。请把程序、DLL、模型和子目录保存在一起。
+请将 Windows 便携包完整解压到新目录，双击根目录中唯一的程序入口 **`XRI.exe`**。升级时请保留原项目和数据，避免将新版直接覆盖到旧版目录，以免旧入口残留。
 
 | 文件 | 用途 |
 | --- | --- |
 | `XRI.exe` | 日常入口，管理项目、浏览数据、编辑 ROI 并进行分析。数据比较、谱预测和低 q 全场空气散射都在「工具」菜单下。 |
-| `XRICompare.exe` | 可选的独立比较窗口，便于单独查看谱线。主程序内嵌的数据比较使用同一套代码。 |
-| `XRISpot.exe` | 自动识别 ROI 时由主程序调用的 C++ 后台程序。请保留此文件，无需手动运行。 |
+| `shortcuts/` | 各工作页和模拟数据的快捷脚本，均调用同一个 `XRI.exe`。 |
+| `helpers/XRISpot.exe` | 主程序在自动识别 ROI 时调用的 C++ 后台程序。请保留 `helpers/`、`models/` 和随包运行库。 |
 
-首次试用可以打开 `Demo_Spectroscopy.cmd` 或 `Demo_AirFrames.cmd`。便携包中的示例采用模拟数据。
+首次试用可以打开 `shortcuts/Demo_Spectroscopy.cmd` 或 `shortcuts/Demo_AirFrames.cmd`。如需安装 Microsoft Visual C++ 运行库，安装器位于 `runtime/`。
 
 Linux 用户可从应用菜单打开安装好的 XRI，或在终端运行 `XRI`。
 
@@ -26,9 +26,9 @@ Linux 用户可从应用菜单打开安装好的 XRI，或在终端运行 `XRI`�
 
 按 **F1** 查看当前页面的操作提示。参阅[数据浏览与谱学操作指南](docs/workbench.md)，了解跨文件对照、图表定位、晶体叠看和图上选择能窗。
 
-在 **工具 → 数据比较** 勾选项目内谱线或所选目录里的谱文件。实验谱和计算谱可放在同一能区。选中一条曲线，可在右侧平移能量或开启 Savitzky–Golay 平滑并叠加原始点。详见[数据比较与 XRICompare](docs/spectrum-comparison.md)。
+在 **工具 → 数据比较** 勾选项目内谱线或所选目录里的谱文件。实验谱和计算谱可放在同一能区。选中一条曲线，可在右侧平移能量或开启 Savitzky–Golay 平滑并叠加原始点。旧版 `.compare.json` 可通过「导入旧版比较…」加入当前项目。详见[数据比较](docs/spectrum-comparison.md)。
 
-在 **工具 → 谱预测** 使用 DABAX 或导入截面表。按 **Ctrl+Enter** 计算，选中总截面、芯电子、价电子、分壳层结构因子或计数率后点「加入数据比较」。主窗口直接切到比较图。预测参数、导入表和比较谱线随项目保存。Windows 可用 `Start_Prediction.cmd` 直接进入此页，命令行可用 `XRI --prediction`。详见[谱预测](docs/spectrum-prediction.md)。
+在 **工具 → 谱预测** 使用 DABAX 或导入截面表。按 **Ctrl+Enter** 计算，选中总截面、芯电子、价电子、分壳层结构因子或计数率后点「加入数据比较」。主窗口直接切到比较图。预测参数、导入表和比较谱线随项目保存。Windows 可用 `shortcuts/Start_Prediction.cmd` 直接进入此页，命令行可用 `XRI --prediction`。详见[谱预测](docs/spectrum-prediction.md)。
 
 在 **工具 → 低q全场空气散射** 直接打开 MINIPIX 或 LAMBDA 扫描。可选先叠加后拟合局部平面，或按暗通道先验逐帧扣除本底、保留负值后叠加。低计数适配版利用单帧局部均值和偏差校正。工具无需谱学测量、ROI、弹性标定或 I₀。图像估计不能单独确定空气贡献。命令行可用 `XRI --air-method dcp-low scan.nxs`。详见[三种方法和输出](docs/air-image.md)。
 
@@ -363,7 +363,7 @@ Qt 界面回归使用离屏平台，验证真实文件的帧切换、连续数�
 | `src/HdfFile.*`               | HDF5 RAII、元数据、分块切片和统计                    |
 | `src/MainWindow.*`            | 原生桌面 UI、异步读取调度、数据表                    |
 | `src/ScientificPlot.*`        | Qt Painter 科研图表、图像交互                        |
-| `src/compare/`               | 主程序与独立 XRICompare 共用的导入、比较、归一化及导出功能 |
+| `src/compare/`               | 内嵌数据比较页的导入、比较、归一化及导出功能 |
 | `src/prediction/`            | 内嵌谱预测、DABAX 分壳层截面、双微分截面导入和计数率计算 |
 | `src/roi/`、`src/RoiDetectionDialog.*`、`src/SpotRoiPlan.*` | C++ Mask R-CNN、光斑测量、双探测器晶体匹配、草稿与通用 ROI |
 | `tests/SpotDetectionTests.cpp` | 原始模型对照、分块与去重、权重校验和测量回归 |

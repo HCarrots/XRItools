@@ -13,7 +13,7 @@ $portable = Join-Path $projectRoot 'dist\XRI\XRI.exe'
 foreach ($package in 'XRI', 'XRI-AirFrames') {
     $directory = Join-Path $projectRoot "dist\$package"
     if ((Test-Path -LiteralPath "$directory\XRI.exe" -PathType Leaf) -and
-        (Test-Path -LiteralPath "$directory\XRISpot.exe" -PathType Leaf)) {
+        (Test-Path -LiteralPath "$directory\helpers\XRISpot.exe" -PathType Leaf)) {
         $portable = Join-Path $directory 'XRI.exe'
         break
     }

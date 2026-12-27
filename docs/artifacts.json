@@ -1073,14 +1073,14 @@
     "schema_version": null,
     "manifest": "Excluded",
     "overwrite": "AtomicReplace",
-    "producer": "writeLanguage",
-    "consumer": "readLanguage",
+    "producer": "Legacy XRICompare",
+    "consumer": "Legacy XRICompare",
     "since": "v0.6.3",
     "legacy": [],
     "alternate": null,
     "explicit_path": null,
     "related_schema": null,
-    "doc_zh": "便携版比较工具的语言"
+    "doc_zh": "旧版独立比较程序的语言设置，内嵌比较页使用 XRI 的语言设置"
   },
   {
     "scope": "State",

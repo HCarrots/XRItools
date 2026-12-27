@@ -22,7 +22,7 @@
 
 ## 便携包
 
-主程序按需启动同目录的 `XRISpot.exe`。CPU 推理由 C++ 实现，程序自动读取 `models/roi-maskrcnn.safetensors`，无需设置解释器或安装环境。请保留同目录的 Qt、HDF5、`c10.dll`、`torch_cpu.dll`、`torch.dll`、`libiomp5md.dll`、`xri_openblas64.dll` 及相关运行库。缺少程序或模型时，仍可载入已保存的识别结果。
+在 XRI 的「ROI」菜单中启动自动识别。主程序会调用 `helpers/XRISpot.exe` 并读取 `models/roi-maskrcnn.safetensors`。C++ 推理在 CPU 上完成，无需安装解释器。请保留根目录的 Qt、HDF5 和 `helpers/` 下的推理运行库及 `qt.conf`。缺少程序或模型时，仍可载入已保存的识别结果。
 
 随包权重与原发布模型的 40 个张量逐字节核对过，包含 152,594 个 FP32 参数。网络未重新训练，权重未量化。识别功能已移除旧训练脚本、环境选择和脚本回退。旧 `.pt` 文件无法直接作为权重输入。识别参数中的「模型权重」仅接受具备相同层名、形状及 XRI 元数据的 `.safetensors`。模型不含可执行图或脚本。
 
@@ -43,10 +43,10 @@
 
 ## 命令行
 
-在便携包目录打开 PowerShell，用实际文件替换示例中的 `sample.nxs`。输出和预览须使用两个尚不存在的文件名。
+在包含 `XRI.exe` 的便携包根目录打开 PowerShell，用实际文件替换示例中的 `sample.nxs`。输出和预览须使用两个尚不存在的文件名。
 
 ```powershell
-.\XRISpot.exe infer --file ".\sample.nxs" --detector D_LAMBDA --frame -1 --weights ".\models\roi-maskrcnn.safetensors" --score 0.55 --mask-threshold 0.50 --threads 4 --output ".\spots.json" --preview ".\spots.png"
+.\helpers\XRISpot.exe infer --file ".\sample.nxs" --detector D_LAMBDA --frame -1 --weights ".\models\roi-maskrcnn.safetensors" --score 0.55 --mask-threshold 0.50 --threads 4 --output ".\spots.json" --preview ".\spots.png"
 ```
 
 `--frame -1` 累加全部帧。`--overlay-only` 只画彩色掩膜，供交互视图单独绘制编号。输出文件已存在、帧越界、模型不匹配或整帧无有限值时程序以非零状态退出。

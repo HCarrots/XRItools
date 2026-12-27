@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(XRI VERSION 0.8.2 LANGUAGES C CXX)
+project(XRI VERSION 0.8.3 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -157,7 +157,7 @@ set(COMPARE_CORE_SOURCES src/compare/SpectrumFile.cpp src/compare/SpectrumImport
 set(COMPARE_SOURCES ${COMPARE_CORE_SOURCES} src/compare/RootStyle.cpp src/compare/RootCanvas.cpp
     src/compare/ProjectWindow.cpp src/compare/ProjectWindowUi.cpp src/compare/ProjectWindowImport.cpp
     src/compare/ProjectWindowExport.cpp src/compare/Export.cpp)
-# Both entry points use the same editor and numerical implementation.
+# The workbench and comparison tests share the editor and numerical implementation.
 add_library(xri_compare STATIC ${COMPARE_SOURCES})
 target_include_directories(xri_compare PUBLIC src)
 target_link_libraries(xri_compare PUBLIC xri_smoothing Qt6::Widgets Qt6::Concurrent Qt6::Svg Qt6::Pdf)
@@ -168,23 +168,8 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(xri_compare PRIVATE -ffp-contract=off)
 endif()
 target_link_libraries(XRI PRIVATE xri_compare)
-qt_add_executable(XRICompare WIN32 src/compare/main.cpp)
-target_sources(XRICompare PRIVATE ${XRI_THEME_SOURCES})
-qt_add_resources(XRICompare "compare_theme" BIG_RESOURCES PREFIX "/"
-    FILES assets/xri-theme.qss ${XRI_THEME_FONTS} ${XRI_LUCIDE_ICONS})
-qt_add_resources(XRICompare "compare_translations" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}"
-    FILES ${XRI_TRANSLATIONS})
-target_include_directories(XRICompare PRIVATE src)
-target_link_libraries(XRICompare PRIVATE xri_compare)
-target_compile_definitions(XRICompare PRIVATE XRI_VERSION="${PROJECT_VERSION}")
-if(MSVC)
-    target_compile_options(XRICompare PRIVATE /W4 /utf-8 /fp:strict)
-    target_compile_definitions(XRICompare PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(XRICompare PRIVATE -ffp-contract=off)
-endif()
 if(WIN32)
-    foreach(xri_program IN ITEMS XRI XRICompare XRISpot)
+    foreach(xri_program IN ITEMS XRI XRISpot)
         if(TARGET ${xri_program})
             configure_file(assets/version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/${xri_program}-version.rc" @ONLY)
             target_sources(${xri_program} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${xri_program}-version.rc")
@@ -384,9 +369,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-wayland, fonts-noto-cjk, qt6-translations-l10n")
     include(CPack)
 else()
-    install(TARGETS XRI XRICompare RUNTIME DESTINATION .)
+    install(TARGETS XRI RUNTIME DESTINATION .)
     if(WIN32)
-        install(FILES assets/qt.conf scripts/Start_Spectroscopy.cmd scripts/Start_Prediction.cmd DESTINATION .)
+        install(FILES assets/qt.conf DESTINATION .)
+        install(FILES scripts/Start_Spectroscopy.cmd scripts/Start_Prediction.cmd scripts/Start_AirImage.cmd
+                DESTINATION shortcuts)
     endif()
     install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md docs/data-layout.md docs/artifacts.json
         docs/spectrum-comparison.md docs/spectrum-prediction.md docs/spectroscopy-air.md docs/spectroscopy-extraction.md docs/workbench.md

@@ -3,6 +3,7 @@
 #include "HdfFile.h"
 #include "WorkflowUi.h"
 #include "WorkspacePaths.h"
+#include "roi/SpotWorker.h"
 #include <QApplication>
 #include <QBuffer>
 #include <QGraphicsRectItem>
@@ -27,15 +28,6 @@
 namespace {
 using WorkspacePaths::Kind;
 using WorkspacePaths::Workflow;
-
-QString nativeWorker() {
-    const QDir bin(QCoreApplication::applicationDirPath());
-#ifdef Q_OS_WIN
-    return bin.filePath("XRISpot.exe");
-#else
-    return bin.filePath("XRISpot");
-#endif
-}
 
 QString packagedModel(const QString &name) {
     const QDir bin(QCoreApplication::applicationDirPath());
@@ -754,7 +746,7 @@ void RoiDetectionDialog::updateProgress() {
 void RoiDetectionDialog::run(bool both) {
     if (isBusy() || detector() < 0 || (both && !m_runBoth->isEnabled()))
         return;
-    const auto program = nativeWorker();
+    const auto program = SpotWorker::program();
     const auto weights = m_nativeModel->text().trimmed();
     if (!QFileInfo(program).isFile()) {
         UiTheme::setStatus(m_message, tr("未找到 XRISpot，请完整解压 C++ 便携包。"), UiTheme::Tone::Error);
@@ -790,7 +782,7 @@ void RoiDetectionDialog::startWorker() {
         return;
     }
     QStringList args;
-    args << "infer" << "--overlay-only" << "--file" << m_source << "--detector" << name
+    args << "infer" << "--overlay-only" << "--file" << QFileInfo(m_source).absoluteFilePath() << "--detector" << name
          << "--frame" << QString::number(m_mode->currentIndex() == 0 ? -1 : m_frame->value())
          << "--weights" << QFileInfo(weights).absoluteFilePath() << "--score" << QString::number(m_score->value())
          << "--mask-threshold" << QString::number(m_maskThreshold->value())
@@ -798,7 +790,8 @@ void RoiDetectionDialog::startWorker() {
     m_table->setRowCount(0);
     m_preview->setText(tr("%1 · 正在生成掩膜…").arg(name));
     UiTheme::setStatus(m_message, tr("%1 · 正在启动识别…").arg(name), UiTheme::Tone::Ready);
-    m_process.start(nativeWorker(), args);
+    m_process.setWorkingDirectory(m_work->path());
+    SpotWorker::start(m_process, args);
 }
 
 void RoiDetectionDialog::completed(int code, QProcess::ExitStatus status) {

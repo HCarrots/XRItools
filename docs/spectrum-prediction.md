@@ -1,6 +1,6 @@
 # XRI 谱预测
 
-**工具 → 谱预测** 在主窗口打开，和数据比较共用当前项目。无需先加载扫描或创建样品。Windows 便携版也可双击 `Start_Prediction.cmd` 启动主程序并进入该页。命令行可用 `XRI --prediction` 或 `XRI --project "CarbonStudy.xri" --prediction`。
+**工具 → 谱预测** 在主窗口打开，和数据比较共用当前项目。无需先加载扫描或创建样品。Windows 便携版也可双击 `shortcuts/Start_Prediction.cmd` 启动主程序并进入该页。命令行可用 `XRI --prediction` 或 `XRI --project "CarbonStudy.xri" --prediction`。
 
 ## 从预测到比较
 

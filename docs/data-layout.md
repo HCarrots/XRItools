@@ -134,7 +134,7 @@
 | Export | compare | `<name>.svg` | Svg | — | Excluded | Confirm | compare::exportGroup / compare::exportOverview | 外部图像查看器 |
 | Export | compare | `<name>.pdf` | Pdf | — | Excluded | Confirm | compare::exportGroup / compare::exportOverview | PDF 查看器 |
 | Export | compare | `<name>.tsv` | Tabular | `xri.compare.spectra` v1 | Excluded | Confirm | compare::exportGroup | 外部表格工具 |
-| State | compare | `XRICompare.language.ini` | Ini | — | Excluded | AtomicReplace | writeLanguage | readLanguage |
+| State | compare | `XRICompare.language.ini` | Ini | — | Excluded | AtomicReplace | Legacy XRICompare | Legacy XRICompare |
 | State | compare | `compare/recentProjects` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::remember | compare::ProjectWindow::updateRecent |
 | State | compare | `compare/lastDirectory` | SettingKey | — | Excluded | AtomicReplace | compare::ProjectWindow::addFiles | compare::ProjectWindow::chooseFiles |
 | Cache | imaging | `calibration-cache/<sha256>/calibration.h5` | Hdf5 | `XRI.calibration.v1` v1<br>`XRI.foil-cache.v1` | Excluded | Reuse | Imaging::run | Imaging::run |

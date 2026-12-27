@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0XRI.exe" --prediction %*
+start "" "%~dp0..\XRI.exe" --prediction %*

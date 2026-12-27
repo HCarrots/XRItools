@@ -348,10 +348,9 @@ struct EllipseSolver {
     EllipseSolver() {
         const auto bin = QDir(QCoreApplication::applicationDirPath());
         library.setFileName(bin.absoluteFilePath("xri_openblas64"));
-#ifdef Q_OS_LINUX
+        // The test executable runs beside XRI, one directory above the worker.
         if (!library.load())
-            library.setFileName(bin.absoluteFilePath("../lib/xri-tools/xri_openblas64"));
-#endif
+            library.setFileName(bin.absoluteFilePath("helpers/xri_openblas64"));
         syrk = reinterpret_cast<Syrk>(library.resolve("scipy_cblas_dsyrk64_"));
         eigh = reinterpret_cast<Eigh>(library.resolve("scipy_LAPACKE_dsyevd64_"));
         if (!syrk || !eigh)

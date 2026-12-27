@@ -2,6 +2,7 @@
 #include "SpotFixture.h"
 #include "roi/SpotDetection.h"
 #include "roi/SpotWeights.h"
+#include "roi/SpotWorker.h"
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtEndian>
@@ -182,15 +183,13 @@ class SpotDetectionTests : public QObject {
         const auto scan = SpotFixture::scan(dir.path());
         const auto report = dir.filePath("spot report.json");
         const auto preview = dir.filePath("preview.png");
-        auto worker = QCoreApplication::applicationDirPath() + "/XRISpot";
-#ifdef Q_OS_WIN
-        worker += ".exe";
-#endif
+        QCOMPARE(QFileInfo(SpotWorker::program()).dir().dirName(), QStringLiteral("helpers"));
+        QVERIFY(QFileInfo(SpotWorker::program()).isExecutable());
         QProcess job;
         job.setWorkingDirectory(dir.path());
         const QStringList args{"infer", "--file", scan, "--weights", weightsPath(), "--detector",
                                "D_LAMBDA", "--output", report, "--preview", preview};
-        job.start(worker, args);
+        SpotWorker::start(job, args);
         QVERIFY(job.waitForStarted());
         QVERIFY(job.waitForFinished(60000));
         QVERIFY2(job.exitCode() == 0, job.readAllStandardError().constData());
@@ -217,7 +216,7 @@ class SpotDetectionTests : public QObject {
         for (int i = 0; i < 2; ++i)
             QCOMPARE(spot["centroid_xy"].toArray()[i].toDouble(), expected["centroid_xy"].toArray()[i].toDouble());
         QVERIFY(std::abs(spot["score"].toDouble() - expected["score"].toDouble()) < 1.e-6);
-        job.start(worker, args);
+        SpotWorker::start(job, args);
         QVERIFY(job.waitForFinished(30000));
         QCOMPARE(job.exitCode(), 1);
         QVERIFY(file.open(QIODevice::ReadOnly));

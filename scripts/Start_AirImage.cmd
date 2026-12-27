@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0XRI.exe" --air-scattering %*
+start "" "%~dp0..\XRI.exe" --air-scattering %*

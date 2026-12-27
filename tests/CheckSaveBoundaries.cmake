@@ -10,7 +10,7 @@ string(REGEX MATCHALL "\"[A-Za-z][A-Za-z0-9_.-]+\"" identifiers "${schemas}")
 list(APPEND identifiers "\"xri-spectroscopy-config\"" "\"xri-workspace\"")
 file(GLOB_RECURSE sources "${ROOT}/src/*.h" "${ROOT}/src/*.cpp")
 list(REMOVE_ITEM sources "${ROOT}/src/Save.cpp" "${ROOT}/src/save/ConfigType.h")
-# XRICompare is an independent executable with its own project schema and state.
+# The comparison editor still imports the legacy comparison schema and exports spectra.
 file(GLOB_RECURSE compare_sources "${ROOT}/src/compare/*.h" "${ROOT}/src/compare/*.cpp")
 list(REMOVE_ITEM sources ${compare_sources})
 foreach(source IN LISTS sources)
