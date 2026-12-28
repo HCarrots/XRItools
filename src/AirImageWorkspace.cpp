@@ -7,9 +7,10 @@
 #include <limits>
 #include <utility>
 
-AirImageWorkspace::AirImageWorkspace(QWidget *parent, AirImage::Method initialMethod) : QWidget(parent) {
+AirImageWorkspace::AirImageWorkspace(QWidget *parent, AirImage::Method initialMethod, const QString &training)
+    : QWidget(parent), m_training(training) {
     setObjectName("AirImageWorkspace");
-    setWindowTitle(tr("低q全场空气散射"));
+    setWindowTitle(tr("去空气散射"));
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
@@ -53,11 +54,11 @@ AirImageWorkspace::AirImageWorkspace(QWidget *parent, AirImage::Method initialMe
     m_method = new QComboBox;
     m_method->setObjectName("AirImageMethod");
     m_method->setAccessibleName(tr("本底扣除方法"));
-    for (auto method :
-         {AirImage::Method::SumPlane, AirImage::Method::FrameDark, AirImage::Method::FrameRateDark})
+    for (auto method : {AirImage::Method::SumPlane, AirImage::Method::FrameDark,
+                        AirImage::Method::FrameRateDark, AirImage::Method::FrameLearned})
         m_method->addItem(AirImageView::methodName(method), AirImageData::methodId(method));
     m_method->setCurrentIndex(m_method->findData(AirImageData::methodId(initialMethod)));
-    m_method->setToolTip(tr("局部平面先求和再拟合。暗通道在每帧内估计本底，保留负值，最后叠加。"));
+    m_method->setToolTip(tr("局部平面先求和再拟合。暗通道和机器学习逐帧估计并扣除本底，保留负值后叠加。"));
     top->addWidget(m_method);
     top->addSpacing(6);
     m_export = WorkflowUi::button("download", tr("导出结果"));
@@ -125,6 +126,39 @@ AirImageWorkspace::AirImageWorkspace(QWidget *parent, AirImage::Method initialMe
     settings->addWidget(m_cancel);
     connect(m_run, &QPushButton::clicked, this, &AirImageWorkspace::calculate);
     connect(m_cancel, &QPushButton::clicked, this, &AirImageWorkspace::cancel);
+
+    m_learningRow = new QWidget;
+    auto *learning = new QHBoxLayout(m_learningRow);
+    learning->setContentsMargins(4, 0, 4, 0);
+    m_chooseGrid = WorkflowUi::button("folder-open", tr("训练扫描…"));
+    m_chooseGrid->setObjectName("AirImageTraining");
+    m_chooseGrid->setToolTip(tr("可选。选择相同探测器几何的移动样品网格扫描，从不同样品位置学习固定条纹。"));
+    m_gridName = new QLabel;
+    m_gridName->setTextFormat(Qt::PlainText);
+    m_gridName->setObjectName("AirImageTrainingName");
+    m_gridName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_clearGrid = new QPushButton(tr("仅用当前扫描"));
+    m_clearGrid->setObjectName("AirImageTrainingClear");
+    learning->addWidget(m_chooseGrid);
+    learning->addWidget(m_gridName, 1);
+    learning->addWidget(m_clearGrid);
+    root->addWidget(m_learningRow);
+    connect(m_chooseGrid, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(
+            this, tr("选择移动样品训练扫描"),
+            QFileInfo(m_training.isEmpty() ? source() : m_training).absolutePath(),
+            tr("扫描文件 (*.nxs *.h5 *.hdf5)"));
+        if (!path.isEmpty()) {
+            m_training = path;
+            emit edited();
+            calculate();
+        }
+    });
+    connect(m_clearGrid, &QPushButton::clicked, this, [this] {
+        m_training.clear();
+        emit edited();
+        calculate();
+    });
 
     auto *controls = new QHBoxLayout;
     controls->setContentsMargins(4, 0, 4, 0);
@@ -309,19 +343,22 @@ QJsonObject AirImageWorkspace::state() const {
     for (int i = 0; i < m_source->count(); ++i)
         files.append(QJsonObject{{"path", m_source->itemData(i).toString()}});
     const auto p = parameters();
-    return {{"files", files},
-            {"source_path", source()},
-            {"detector", m_detector->currentText()},
-            {"method", m_method->currentData().toString()},
-            {"all_frames", m_all->isChecked()},
-            {"first", m_first->value()},
-            {"last", m_last->value()},
-            {"radius", p.radius},
-            {"guard", p.guard},
-            {"threshold", p.threshold},
-            {"view", m_mode->currentIndex()},
-            {"enhanced", m_enhance->isChecked()},
-            {"markers", m_markers->isChecked()}};
+    QJsonObject saved{{"files", files},
+                      {"source_path", source()},
+                      {"detector", m_detector->currentText()},
+                      {"method", m_method->currentData().toString()},
+                      {"all_frames", m_all->isChecked()},
+                      {"first", m_first->value()},
+                      {"last", m_last->value()},
+                      {"radius", p.radius},
+                      {"guard", p.guard},
+                      {"threshold", p.threshold},
+                      {"view", m_mode->currentIndex()},
+                      {"enhanced", m_enhance->isChecked()},
+                      {"markers", m_markers->isChecked()}};
+    if (!m_training.isEmpty())
+        saved["training"] = QJsonObject{{"source_path", m_training}};
+    return saved;
 }
 
 void AirImageWorkspace::restoreState(const QJsonObject &saved, const QStringList &files) {
@@ -338,6 +375,7 @@ void AirImageWorkspace::restoreState(const QJsonObject &saved, const QStringList
             scans.append(path);
         setSources(scans, path, saved["detector"].toString("MINIPIX"));
         const auto p = AirImage::Parameters{};
+        m_training = saved["training"].toObject()["source_path"].toString();
         m_method->setCurrentIndex(std::max(0, m_method->findData(saved["method"].toString())));
         m_all->setChecked(saved["all_frames"].toBool(true));
         m_first->setValue(saved["first"].toInt());
@@ -365,10 +403,21 @@ void AirImageWorkspace::updateFooter(const QString &values) {
         if (!m_frame)
             footer = tr("估计的是图像中缓慢变化的弥散本底，不能单独确定空气散射的贡献。");
         else if (mode == AirImageView::Mask)
-            footer = m_frame->field.frames.empty()
+            footer = m_frame->field.frames.empty() || m_frame->learning
                          ? tr("蓝色参与拟合，橙色保护光斑，红色标示异常像素。")
                          : tr("红色为叠加图中的异常像素。单帧的零计数参与暗通道计算。");
-        else if (m_frame->unchanged())
+        else if (m_frame->learning) {
+            const auto &info = *m_frame->learning;
+            footer = tr("保护 %1 个局部峰，半径 %2 px。净计数保留负值，估计本底可能包含样品信号。")
+                         .arg(info.protectedPeaks)
+                         .arg(info.radius);
+            if (info.clippedReadings)
+                footer += tr("  疑似截顶 %1 次，未恢复峰高。").arg(info.clippedReadings);
+            if (info.interpolationFrames)
+                footer += tr("  %1 帧训练像素不足，使用方向插值。").arg(info.interpolationFrames);
+            if (info.netFrames.empty())
+                footer += tr("  大扫描仅导出求和图、模型和逐帧统计。");
+        } else if (m_frame->unchanged())
             footer = m_frame->parameters.method == AirImage::Method::FrameDark
                          ? tr("每帧的暗通道均为零，未扣除本底。可切换到「逐帧 · 暗通道（低计数）」。")
                          : tr("局部平均后每帧的暗通道仍为零，未扣除本底。可试用先叠加再拟合。");
@@ -396,19 +445,44 @@ void AirImageWorkspace::refresh() {
     m_method->setEnabled(!m_busy);
     const auto method = parameters().method;
     const bool plane = method == AirImage::Method::SumPlane;
+    const bool ml = method == AirImage::Method::FrameLearned;
+    m_learningRow->setVisible(ml);
+    m_learningRow->setEnabled(!m_busy);
+    m_clearGrid->setVisible(!m_training.isEmpty());
+    QString training = m_training.isEmpty() ? tr("当前扫描自监督学习。可选同一几何下的移动样品扫描。")
+                                            : QFileInfo(m_training).fileName();
+    if (ready && m_frame->library) {
+        const auto &info = *m_frame->learning;
+        training += tr("  ·  %1 个位置  ·  %2 / %3 帧采用训练扫描")
+                        .arg(m_frame->library->positions)
+                        .arg(info.matchedFrames)
+                        .arg(m_frame->raw.summedFrames);
+        if (info.matchedFrames == 0)
+            training += tr("  ·  无匹配，仅用当前扫描");
+    }
+    m_gridName->setText(training);
+    m_gridName->setToolTip(m_training.isEmpty() ? m_chooseGrid->toolTip()
+                                                : training + "\n" + QDir::toNativeSeparators(m_training));
     m_radiusLabel->setVisible(plane);
     m_radius->setVisible(plane);
-    m_guardLabel->setVisible(plane);
-    m_guard->setVisible(plane);
-    m_recipe->setVisible(!plane);
+    m_guardLabel->setVisible(plane || ml);
+    m_guardLabel->setText(ml ? tr("保护扩展 (px)") : tr("保护 (px)"));
+    m_guard->setVisible(plane || ml);
+    m_guard->setToolTip(ml ? tr("在 4 像素基础半径上增加保护宽度。亮斑中心及保护区不参与回归。")
+                           : tr("光斑周围额外排除的像素宽度"));
+    m_recipe->setVisible(!plane && !ml);
     const bool rate = method == AirImage::Method::FrameRateDark;
     m_recipe->setText(rate ? tr("9×9 均值 · 15×15 暗通道 · 偏差校正")
                            : tr("15×15 暗通道 · ω = 0.95 · 引导半径 20 px"));
     m_recipe->setToolTip(rate ? tr("仅对本底估计使用帧内局部均值和分块偏差校正。扣除时使用原始像素。")
                               : tr("按何恺明等的暗通道先验估计加性分量。只在单独导出的恢复图中除以透射率。"));
-    m_threshold->setToolTip(plane ? tr("局部对比度阈值，越高越保守。它同时影响光斑保护和候选标记。")
-                                  : tr("只控制叠加后的候选标记，不改变逐帧本底。"));
-    m_mode->setItemText(AirImageView::Mask, plane ? tr("拟合区域") : tr("异常像素"));
+    m_threshold->setToolTip(plane || ml ? tr("局部对比度阈值，越高越保守。它同时影响光斑保护和候选标记。")
+                                        : tr("只控制叠加后的候选标记，不改变逐帧本底。"));
+    m_mode->setItemText(AirImageView::Mask, plane || ml ? tr("拟合区域") : tr("异常像素"));
+    m_mode->setItemText(AirImageView::Enhanced, ml ? tr("定位增强") : tr("光斑增强"));
+    m_mode->setItemText(AirImageView::Background, ml ? tr("估计本底") : tr("弥散本底"));
+    m_enhance->setToolTip(ml ? tr("定位增强突出紧凑光斑，可能压低弱信号。关闭后查看带符号的积分用净图。")
+                             : tr("切换第三幅图。关闭增强后显示带负值的原始净计数。"));
     m_import->setEnabled(!m_busy);
     m_all->setEnabled(!m_busy);
     m_first->setEnabled(!m_busy && !m_all->isChecked());
@@ -443,12 +517,12 @@ void AirImageWorkspace::refresh() {
             summary += tr("  ·  %1 处扩大窗口").arg(f.fallbackCount);
         if (m_frame->unchanged())
             summary = tr("暗通道全零 · 净计数与原图相同");
-        const auto details =
-            plane ? tr("帧 %1–%2。拟合时共排除 %3 个像素。") : tr("帧 %1–%2。%3 帧暗通道全零，原样累加。");
+        const auto details = plane || ml ? tr("帧 %1–%2。拟合时共排除 %3 个像素。")
+                                         : tr("帧 %1–%2。%3 帧暗通道全零，原样累加。");
         m_summary->setToolTip(summary + "\n" +
                               details.arg(m_frame->first())
                                   .arg(m_frame->last())
-                                  .arg(plane ? f.excludedCount : m_frame->flatFrames()));
+                                  .arg(plane || ml ? f.excludedCount : m_frame->flatFrames()));
     } else {
         m_summary->setToolTip({});
     }
@@ -490,15 +564,16 @@ void AirImageWorkspace::calculate() {
     m_percent.store(0);
     m_progress->setRange(0, 100);
     m_progress->setValue(0);
-    message((settings.method == AirImage::Method::SumPlane ? tr("正在读取并累加 %1 探测器帧…")
-                                                           : tr("正在对 %1 逐帧扣除本底并叠加…"))
+    message((settings.method == AirImage::Method::FrameLearned ? tr("正在保护 %1 光斑，学习条纹并逐帧扣除…")
+             : settings.method == AirImage::Method::SumPlane   ? tr("正在读取并累加 %1 探测器帧…")
+                                                               : tr("正在对 %1 逐帧扣除本底并叠加…"))
                 .arg(detector));
     m_timer->start();
     refresh();
-    m_watcher.setFuture(QtConcurrent::run([file, detector, frames, settings, this] {
+    m_watcher.setFuture(QtConcurrent::run([file, detector, frames, settings, training = m_training, this] {
         Job result;
         try {
-            result.frame = AirImageData::read(file, detector, frames, settings, m_stop, &m_percent);
+            result.frame = AirImageData::read(file, detector, frames, settings, m_stop, &m_percent, training);
         } catch (const std::exception &e) {
             result.error = QString::fromUtf8(e.what());
         }
@@ -539,7 +614,14 @@ void AirImageWorkspace::finish() {
         m_view->setFrame(m_frame);
         if (!replayed) {
             const auto &p = m_frame->parameters;
-            if (p.method != AirImage::Method::SumPlane) {
+            if (m_frame->learning) {
+                emit calculated(tr("去空气散射 · %1 · %2 · 帧 %3–%4 · 保护 %5 个峰 · %6 帧采用训练扫描")
+                                    .arg(m_method->currentText(), QFileInfo(m_frame->file).fileName())
+                                    .arg(m_frame->first())
+                                    .arg(m_frame->last())
+                                    .arg(m_frame->learning->protectedPeaks)
+                                    .arg(m_frame->learning->matchedFrames));
+            } else if (p.method != AirImage::Method::SumPlane) {
                 emit calculated(tr("%1 · %2 · %3 · 帧 %4–%5 · %6 帧暗通道全零 · %7 个候选光斑")
                                     .arg(m_method->currentText(), QFileInfo(m_frame->file).fileName(),
                                          m_frame->detector())
@@ -573,7 +655,9 @@ void AirImageWorkspace::exportImage() {
     try {
         auto stem = SavePaths::token(QFileInfo(frame->file).completeBaseName(), 72) + "_" +
                     frame->detector() + QString("_%1-%2_air").arg(frame->first()).arg(frame->last());
-        if (frame->parameters.method != AirImage::Method::SumPlane)
+        if (frame->learning)
+            stem += "_ml";
+        else if (frame->parameters.method != AirImage::Method::SumPlane)
             stem += frame->parameters.method == AirImage::Method::FrameDark ? "_dcp" : "_dcp_rate";
         const auto dir = SavePaths::newResultDirectory(parent, stem);
         frame->save(dir, AirImageView::report({frame}));

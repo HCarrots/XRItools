@@ -314,13 +314,15 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
             if (roi.rect.isEmpty() || roi.state == RoiState::Pending)
                 continue;
             const bool hot = !hovered.isEmpty() && roi.label == hovered;
-            const bool selected = roi.label == m_selectedRoi;
+            const bool selected = m_selectedRois.contains(roi.label);
+            const bool guide = m_guides.contains(roi.label);
             QColor ink = hot && !selected                 ? QColor("#ffe073")
                          : selected                        ? QColor("#00ffff")
+                         : guide                          ? QColor("#ffd166")
                          : roi.state == RoiState::Invalid ? QColor("#999999")
                                                           : QColor("#ff655f");
             p.setPen(QPen(ink, selected || hot ? 2 : 1,
-                          roi.state == RoiState::Invalid ? Qt::DashLine : Qt::SolidLine));
+                          guide || roi.state == RoiState::Invalid ? Qt::DashLine : Qt::SolidLine));
             p.setBrush(Qt::NoBrush);
             auto sr = screenRect(roi.rect);
             if (!sr.intersects(r))
@@ -329,7 +331,7 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
             const int labelHeight = p.fontMetrics().height() + 2;
             QRectF label(sr.left(), sr.top() - labelHeight - 2,
                          p.fontMetrics().horizontalAdvance(roi.label) + 6, labelHeight);
-            if (hot || (selected && hovered.isEmpty())) {
+            if (hot || (selected && m_selectedRois.size() == 1 && hovered.isEmpty())) {
                 label.moveLeft(std::clamp(label.left(), r.left(), std::max(r.left(), r.right() - label.width())));
                 if (label.top() < r.top())
                     label.moveTop(std::clamp(sr.bottom() + 2, r.top(), std::max(r.top(), r.bottom() - label.height())));
@@ -551,8 +553,13 @@ void ScientificPlot::setRoiSelectionEnabled(bool enabled) {
     update();
 }
 void ScientificPlot::setRoiOverlays(const QVector<CrystalRoi> &rois, const QString &selected) {
+    setRoiEditorOverlays(rois, selected.isEmpty() ? QSet<QString>{} : QSet<QString>{selected}, {});
+}
+void ScientificPlot::setRoiEditorOverlays(const QVector<CrystalRoi> &rois, const QSet<QString> &selected,
+                                           const QSet<QString> &guides) {
     m_rois = rois;
-    m_selectedRoi = selected;
+    m_selectedRois = selected;
+    m_guides = guides;
     update();
 }
 void ScientificPlot::mousePressEvent(QMouseEvent *e) {
@@ -571,6 +578,7 @@ void ScientificPlot::mousePressEvent(QMouseEvent *e) {
         return;
     }
     if (e->button() == Qt::LeftButton && m_profilePicking && m_data.yAxis >= 0 && !m_data.values.isEmpty() &&
+        !(m_roiEnabled && e->modifiers().testFlag(Qt::ShiftModifier)) &&
         plotRect(rect()).contains(e->position())) {
         auto hit =
             e->modifiers().testFlag(Qt::ControlModifier) ? ProfileDrag::Both : profileHit(e->position());
@@ -599,16 +607,20 @@ void ScientificPlot::mousePressEvent(QMouseEvent *e) {
         QWidget::mousePressEvent(e);
 }
 QString ScientificPlot::overlayAt(const QPoint &pixel) const {
+    QString guide;
     if (pixel.x() >= 0 && pixel.y() >= 0)
         for (const auto &roi : m_rois)
-            if (roi.state != RoiState::Pending && roi.rect.contains(pixel))
-                return roi.label;
-    return {};
+            if (roi.state != RoiState::Pending && roi.rect.contains(pixel)) {
+                if (!m_guides.contains(roi.label))
+                    return roi.label;
+                guide = roi.label;
+            }
+    return guide;
 }
-void ScientificPlot::pickOverlay(const QPointF &position) {
+void ScientificPlot::pickOverlay(const QPointF &position, bool toggle) {
     const auto label = overlayAt(sampleAt(position));
     if (!label.isEmpty())
-        emit roiClicked(label);
+        emit roiClicked(label, toggle);
 }
 
 void ScientificPlot::mouseReleaseEvent(QMouseEvent *e) {
@@ -656,8 +668,15 @@ void ScientificPlot::mouseReleaseEvent(QMouseEvent *e) {
         y2 = std::min(m_data.height, int(std::ceil(area.bottom())));
     if ((e->position() - m_screenStart).manhattanLength() >= 4 && x2 > x1 && y2 > y1)
         emit rectangleSelected(QRect(x1, y1, x2 - x1, y2 - y1));
-    else if ((e->position() - m_screenStart).manhattanLength() < 4)
-        pickOverlay(e->position());
+    else if ((e->position() - m_screenStart).manhattanLength() < 4) {
+        if (e->modifiers().testFlag(Qt::ShiftModifier)) {
+            const auto sample = sampleAt(e->position());
+            if (sample.x() >= 0)
+                emit samplePicked(sample);
+        } else {
+            pickOverlay(e->position(), e->modifiers().testFlag(Qt::ControlModifier));
+        }
+    }
     update();
 }
 void ScientificPlot::keyPressEvent(QKeyEvent *e) {

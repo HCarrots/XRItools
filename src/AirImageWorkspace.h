@@ -21,7 +21,8 @@ class AirImageWorkspace final : public QWidget {
     Q_OBJECT
   public:
     explicit AirImageWorkspace(QWidget *parent = nullptr,
-                               AirImage::Method initialMethod = AirImage::Method::SumPlane);
+                               AirImage::Method initialMethod = AirImage::Method::SumPlane,
+                               const QString &training = {});
     ~AirImageWorkspace() override;
 
     void setSources(const QStringList &files, const QString &preferred = {}, const QString &detector = {},
@@ -67,6 +68,10 @@ class AirImageWorkspace final : public QWidget {
     QToolButton *m_reset, *m_previous, *m_next;
     QLabel *m_summary, *m_hint, *m_message, *m_footer;
     QLabel *m_radiusLabel, *m_guardLabel, *m_recipe;
+    QWidget *m_learningRow;
+    QPushButton *m_chooseGrid, *m_clearGrid;
+    QLabel *m_gridName;
+    QString m_training;
     QStackedWidget *m_stack;
     QProgressBar *m_progress;
     QTimer *m_timer;

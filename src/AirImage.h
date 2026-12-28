@@ -6,7 +6,7 @@
 // Full-detector counts. No spectrum, energy axis, ROI list or calibration is
 // used in this calculation. Coordinates refer to the original detector pixels.
 namespace AirImage {
-enum class Method { SumPlane, FrameDark, FrameRateDark };
+enum class Method { SumPlane, FrameDark, FrameRateDark, FrameLearned };
 struct Parameters {
     int radius = 24;
     int guard = 5;

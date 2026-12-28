@@ -45,6 +45,7 @@ class RoiDetectionDialog : public QWidget {
     bool syncBrowserSource();
     int detector() const;
     void updateFrameRange();
+    void updateDetectionInput();
     void changeDetector();
     void run(bool both);
     void startWorker();
@@ -53,6 +54,7 @@ class RoiDetectionDialog : public QWidget {
     void displayDetection();
     void loadReports();
     void loadSchemes();
+    void matchReference();
     void showReview();
     void removeReview();
     void updateProgress();
@@ -65,7 +67,7 @@ class RoiDetectionDialog : public QWidget {
 
     std::unique_ptr<FileCommit::ScratchDirectory> m_work;
     QProcess m_process;
-    QString m_browserSource, m_source, m_savedPath;
+    QString m_browserSource, m_source, m_savedPath, m_referencePath;
     SpotRoiPlan m_plan;
     QMap<QString, QJsonObject> m_drafts;
     std::array<QPixmap, 2> m_overlays;
@@ -73,7 +75,9 @@ class RoiDetectionDialog : public QWidget {
     QStackedWidget *m_pages = nullptr;
     QWidget *m_detection = nullptr, *m_parameters = nullptr;
     QLineEdit *m_nativeModel = nullptr;
-    QComboBox *m_detector = nullptr, *m_mode = nullptr;
+    QComboBox *m_detector = nullptr, *m_mode = nullptr, *m_input = nullptr;
+    std::array<bool, 2> m_useAir{};
+    std::array<QString, 2> m_training;
     QSpinBox *m_frame = nullptr;
     QDoubleSpinBox *m_score = nullptr, *m_maskThreshold = nullptr;
     QLabel *m_message = nullptr, *m_counts = nullptr, *m_issue = nullptr;
@@ -82,6 +86,7 @@ class RoiDetectionDialog : public QWidget {
     QTableWidget *m_table = nullptr;
     QPushButton *m_run = nullptr, *m_runBoth = nullptr, *m_cancel = nullptr;
     QPushButton *m_matchSaved = nullptr, *m_load = nullptr, *m_matchCurrent = nullptr;
+    QPushButton *m_matchReference = nullptr;
     QPushButton *m_save = nullptr, *m_use = nullptr;
     QList<int> m_queue;
     int m_runningDetector = -1;

@@ -26,7 +26,7 @@ using Progress = std::function<void(int, int)>;
 std::vector<float> features(Image image);
 std::vector<Instance> detect(const std::vector<float> &features, int width, int height,
                              float score, float maskThreshold, const Predict &predict, const Progress &progress = {});
-QJsonObject measure(Image image, const Instance &spot);
+QJsonObject measure(Image image, const Instance &spot, const double *background = nullptr);
 QJsonArray report(Image image, const std::vector<float> &features, const std::vector<Instance> &instances,
-                  QImage &preview, bool annotate = true);
+                  QImage &preview, bool annotate = true, const double *background = nullptr);
 } // namespace SpotRoi

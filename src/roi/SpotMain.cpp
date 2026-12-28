@@ -1,9 +1,10 @@
-#include "SpotDetection.h"
+#include "AirImageData.h"
 #include "HdfFile.h"
 #include "Save.h"
+#include "SpotDetection.h"
+#include "SpotWeights.h"
 #include <QCommandLineParser>
 #include <QDir>
-#include "SpotWeights.h"
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -48,21 +49,42 @@ void infer(const QCommandLineParser &parser) {
     const auto weights = SpotRoi::readWeights(argument(parser, "weights"));
     SpotRoi::Model model(weights.parameters, threads);
     std::cout << "Reading detector data" << std::endl;
-    const auto detectorImage = HdfFile::spotImage(file, "/entry/data/" + detector, frame);
+    AirImagePtr cleaned;
+    if (parser.isSet("air-ml") || parser.isSet("air-grid")) {
+        std::cout << "Learning detector background" << std::endl;
+        AirImage::Parameters settings;
+        settings.method = AirImage::Method::FrameLearned;
+        const std::atomic_bool cancel{false};
+        const auto range = frame < 0 ? FrameRange{} : FrameRange{frame, frame};
+        const auto training = parser.isSet("air-grid") ? argument(parser, "air-grid") : QString{};
+        cleaned = AirImageData::read(file, detector.mid(2), range, settings, cancel, nullptr, training);
+    }
+    const auto detectorImage =
+        cleaned ? cleaned->raw : HdfFile::spotImage(file, "/entry/data/" + detector, frame);
     const SpotRoi::Image raw{detectorImage.values.constData(), detectorImage.width, detectorImage.height};
     std::cout << "Running Mask R-CNN" << std::endl;
-    const auto channels = SpotRoi::features(raw);
+    // Localization uses the short-range filtering branch. Integrate signed
+    // residuals of the wider blind model without a second local median.
+    const auto channels = SpotRoi::features(
+        cleaned ? SpotRoi::Image{cleaned->learning->localization.data(), raw.width, raw.height} : raw);
     const auto instances = SpotRoi::detect(channels, raw.width, raw.height, float(score), float(maskThreshold),
         [&](float *tile, const SpotRoi::Consume &consume) { model.predict(tile, consume); },
         [](int completed, int total) { std::cout << "Tiles " << completed << "/" << total << std::endl; });
     QImage overlay;
-    const auto spots = SpotRoi::report(raw, channels, instances, overlay, !parser.isSet("overlay-only"));
-    const QJsonObject report{{"schema", ConfigDoc::schema(ConfigDoc::Type::RoiDetection)},
-                             {"source", QDir::toNativeSeparators(file)},
-                             {"detector", detector}, {"frame", frame}, {"shape_yx", QJsonArray{raw.height, raw.width}},
-                             {"score_threshold", score}, {"mask_threshold", maskThreshold},
-                             {"training", weights.training},
-                             {"mask_encoding", "zero-based row-major runs [start,length]"}, {"spots", spots}};
+    const auto spots = SpotRoi::report(raw, channels, instances, overlay, !parser.isSet("overlay-only"),
+                                       cleaned ? cleaned->field.background.data() : nullptr);
+    QJsonObject report{{"schema", ConfigDoc::schema(ConfigDoc::Type::RoiDetection)},
+                       {"source", QDir::toNativeSeparators(file)},
+                       {"detector", detector},
+                       {"frame", frame},
+                       {"shape_yx", QJsonArray{raw.height, raw.width}},
+                       {"score_threshold", score},
+                       {"mask_threshold", maskThreshold},
+                       {"training", weights.training},
+                       {"mask_encoding", "zero-based row-major runs [start,length]"},
+                       {"spots", spots}};
+    if (cleaned)
+        report["air_correction"] = cleaned->metadata();
     FileCommit::commitFile(preview, [&](const QString &staged) {
         if (!overlay.save(staged, "PNG"))
             throw std::runtime_error("Cannot save spot preview.");
@@ -83,14 +105,18 @@ int main(int argc, char **argv) {
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addPositionalArgument("infer", "Run spot detection.");
-    parser.addOptions({{"file", "HDF5 input.", "path"}, {"detector", "D_LAMBDA or D_MINIPIX.", "name"},
+    parser.addOptions({{"file", "HDF5 input.", "path"},
+                       {"detector", "D_LAMBDA or D_MINIPIX.", "name"},
                        {"frame", "Frame index, -1 sums all frames.", "index", "-1"},
+                       {"air-ml", "Detect on the learned localization map and measure signed net counts."},
+                       {"air-grid", "Optional moving-sample training scan (implies --air-ml).", "path"},
                        {"weights", "XRI Mask R-CNN .safetensors weights.", "path"},
                        {"threads", "CPU threads.", "count", "4"},
                        {"score", "Confidence threshold.", "value", "0.55"},
                        {"mask-threshold", "Mask probability threshold.", "value", "0.5"},
                        {"overlay-only", "Leave the preview numbers to the interactive viewer."},
-                       {"preview", "New PNG preview.", "path"}, {"output", "New JSON report.", "path"}});
+                       {"preview", "New PNG preview.", "path"},
+                       {"output", "New JSON report.", "path"}});
     parser.process(app);
     if (parser.positionalArguments() != QStringList{"infer"})
         parser.showHelp(2);

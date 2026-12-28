@@ -3,6 +3,7 @@
 #include "HdfFile.h"
 #include <QImage>
 #include <QRectF>
+#include <QSet>
 #include <QWidget>
 #include <optional>
 
@@ -30,6 +31,9 @@ class ScientificPlot : public QWidget {
     void highlightSample(const QPoint &sample);
     void setRoiSelectionEnabled(bool enabled);
     void setRoiOverlays(const QVector<CrystalRoi> &rois, const QString &selected);
+    void setRoiEditorOverlays(const QVector<CrystalRoi> &rois, const QSet<QString> &selected,
+                              const QSet<QString> &guides);
+    const QImage &displayImage() const { return m_image; }
     void setProfilePosition(const QPoint &position);
     void setProfilePickingEnabled(bool enabled) {
         m_profilePicking = enabled;
@@ -54,7 +58,7 @@ class ScientificPlot : public QWidget {
     void rectangleSelected(const QRect &rect);
     void profilePointPicked(const QPoint &position);
     void samplePicked(const QPoint &sample);
-    void roiClicked(const QString &label);
+    void roiClicked(const QString &label, bool toggle = false);
 
   protected:
     void paintEvent(QPaintEvent *) override;
@@ -74,7 +78,7 @@ class ScientificPlot : public QWidget {
     QPointF toData(const QPointF &point) const;
     QPoint sampleAt(const QPointF &point) const;
     QString overlayAt(const QPoint &pixel) const;
-    void pickOverlay(const QPointF &position);
+    void pickOverlay(const QPointF &position, bool toggle = false);
     QColor color(double fraction) const;
     enum class ProfileDrag { None, X, Y, Both };
     ProfileDrag profileHit(const QPointF &point) const;
@@ -98,7 +102,7 @@ class ScientificPlot : public QWidget {
     QPointF m_hover{-1, -1};
     QPoint m_highlight{-1, -1};
     QVector<CrystalRoi> m_rois;
-    QString m_selectedRoi;
+    QSet<QString> m_selectedRois, m_guides;
     bool m_roiEnabled = false, m_dragging = false;
     QPointF m_dragStart, m_dragEnd, m_screenStart;
     QPoint m_profilePosition{-1, -1};

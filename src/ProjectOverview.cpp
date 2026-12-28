@@ -173,7 +173,7 @@ void MainWindow::projectContents(bool logs) {
             add(spectra, tr("逐晶体谱本底"), tr("%1 项测量已启用扣除").arg(airCount), "air_background", i);
         const auto field = sample.state["air_image"].toObject();
         const auto file = QFileInfo(field["source_path"].toString()).fileName();
-        auto *air = add(row, tr("低q全场空气散射"),
+        auto *air = add(row, tr("去空气散射"),
                         file.isEmpty() ? tr("选择探测器图像") : field["detector"].toString() + " · " + file,
                         "air_image", i);
         air->setIcon(0, QIcon(":/assets/air-scattering.svg"));

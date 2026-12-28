@@ -1,5 +1,6 @@
-#include "BondFigures.h"
+#include "AirImageView.h"
 #include "AirImageWorkspace.h"
+#include "BondFigures.h"
 #include "BondWorkspace.h"
 #include "ImagingDialog.h"
 #include "MainWindow.h"
@@ -61,9 +62,17 @@ int main(int argc, char *argv[]) {
     parser.addOption({"roi-profiles", "Show X/Y line profiles on the ROI page"});
     parser.addOption({"spectroscopy", "Open the spectroscopy workbench"});
     parser.addOption({"prediction", "Open Spectrum Prediction in the main window"});
-    parser.addOption({"air-scattering", "Open Low-q Full-field Air Scattering for detector images (default MINIPIX)"});
-    parser.addOption({"air-method", "Open the image tool with this initial method for new scans. Projects restore their saved method.",
-                      "plane|dcp|dcp-low"});
+    parser.addOption(
+        {"air-scattering", "Open the Remove Air Scattering tool for detector images (default MINIPIX)"});
+    parser.addOption(
+        {"air-method",
+         "Open the image tool with this initial method for new scans. Projects restore their saved method.",
+         "plane|dcp|dcp-low|ml"});
+    parser.addOption(
+        {"air-grid", "Optional moving-sample energy grid for masked regression (implies ml)", "path"});
+    parser.addOption({"air-export",
+                      "Process one detector scan and write a new result directory without opening a window",
+                      "directory"});
     parser.addOption({"compare", "Open Data Comparison, optionally with a spectrum directory as the positional argument"});
     parser.addOption({"compare-project", "Import a copy of a legacy XRICompare file", "path"});
     parser.addOption({"imaging", "Open the imaging workbench"});
@@ -76,11 +85,19 @@ int main(int argc, char *argv[]) {
                       "iy,iz,xmin,xmax[,lo:hi,lo:hi]"});
     parser.addOption({"smoke-test", "Render current dataset and exit with verification status", "directory"});
     parser.process(app);
-    const bool openAir = parser.isSet("air-scattering") || parser.isSet("air-method");
-    AirImage::Method initialAirMethod = AirImage::Method::SumPlane;
+    const bool openAir =
+        parser.isSet("air-scattering") || parser.isSet("air-method") || parser.isSet("air-grid");
+    const QString training =
+        parser.isSet("air-grid") ? QFileInfo(parser.value("air-grid")).absoluteFilePath() : QString();
+    AirImage::Method initialAirMethod =
+        training.isEmpty() ? AirImage::Method::SumPlane : AirImage::Method::FrameLearned;
     if (parser.isSet("air-method")) {
         const auto method = parser.value("air-method");
-        if (method == "dcp")
+        if (method == "ml")
+            initialAirMethod = AirImage::Method::FrameLearned;
+        else if (!training.isEmpty())
+            parser.showHelp(1);
+        else if (method == "dcp")
             initialAirMethod = AirImage::Method::FrameDark;
         else if (method == "dcp-low")
             initialAirMethod = AirImage::Method::FrameRateDark;
@@ -117,6 +134,32 @@ int main(int argc, char *argv[]) {
     const auto language = requestedLanguage.isEmpty() ? UiLanguage::preference() : requestedLanguage;
     QTranslator translator;
     UiLanguage::configure(app, language, translator);
+    if (parser.isSet("air-export")) {
+        const auto inputs = parser.positionalArguments();
+        const auto dataset = parser.value("dataset");
+        const auto directory = parser.value("air-export");
+        if (inputs.size() != 1 || directory.isEmpty() ||
+            (!dataset.isEmpty() && dataset != "/entry/data/D_MINIPIX" && dataset != "/entry/data/D_LAMBDA"))
+            parser.showHelp(1);
+        try {
+            if (QFileInfo::exists(directory))
+                throw std::runtime_error("Air export requires a new directory");
+            AirImage::Parameters settings;
+            settings.method = initialAirMethod;
+            const auto detector = dataset == "/entry/data/D_LAMBDA" ? "LAMBDA" : "MINIPIX";
+            const std::atomic_bool stop{false};
+            const auto data = AirImageData::read(inputs.first(), detector, sum.value_or(FrameRange{}),
+                                                 settings, stop, nullptr, training);
+            data->save(directory, AirImageView::report({data}));
+            std::printf("Remove Air Scattering: %s, %s, frames %d-%d, %d candidates\n",
+                        qPrintable(AirImageData::methodId(settings.method)), detector, data->first(),
+                        data->last(), int(data->field.spots.size()));
+            return 0;
+        } catch (const std::exception &e) {
+            std::fprintf(stderr, "Air export failed: %s\n", e.what());
+            return 2;
+        }
+    }
     const bool languageSaved = requestedLanguage.isEmpty() || parser.isSet("smoke-test") ||
                                UiLanguage::savePreference(language);
     MainWindow window(nullptr, [](const QStringList &arguments) {
@@ -178,7 +221,7 @@ int main(int argc, char *argv[]) {
     if (parser.isSet("prediction"))
         window.openPrediction();
     if (openAir)
-        window.openAirBackground(true, initialAirMethod);
+        window.openAirBackground(true, initialAirMethod, training);
     if (parser.isSet("bond-result")) {
         bond = window.openBondImaging();
         bond->openVolume(parser.value("bond-result"), carbon, waterfall);
@@ -284,7 +327,7 @@ int main(int argc, char *argv[]) {
                 } else
                     ok = window.grab().save(directory + "/window.png") && ok;
                 if (air) {
-                    std::printf("%s: Low-q Full-field Air Scattering\n", ok ? "PASS" : "FAIL");
+                    std::printf("%s: Remove Air Scattering\n", ok ? "PASS" : "FAIL");
                     if (const auto frame = air->frame())
                         std::printf("%s %dx%d, frames %d-%d, candidates %d, invalid %d\n",
                                     qPrintable(frame->detector()), frame->field.width, frame->field.height,

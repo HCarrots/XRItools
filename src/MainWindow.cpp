@@ -379,7 +379,7 @@ void MainWindow::buildUi() {
     predict->setObjectName("OpenSpectrumPrediction");
     predict->setToolTip(tr("用 DABAX 或截面文件预测谱线和计数率"));
     connect(predict, &QAction::triggered, this, [this] { openPrediction(); });
-    auto *air = tools->addAction(QIcon(":/assets/air-scattering.svg"), tr("低q全场空气散射"));
+    auto *air = tools->addAction(QIcon(":/assets/air-scattering.svg"), tr("去空气散射"));
     air->setObjectName("OpenAirBackground");
     air->setToolTip(tr("从探测器图像估计弥散本底，对照原图、扣除图和光斑增强预览。"));
     connect(air, &QAction::triggered, this, [this] { openAirBackground(); });
@@ -1836,10 +1836,11 @@ void MainWindow::ensureSpectroscopy(const QString &focusScan) {
     m_spectroscopy->setAvailableFiles(openedFiles());
 }
 
-AirImageWorkspace *MainWindow::openAirBackground(bool followBrowser, AirImage::Method initialMethod) {
+AirImageWorkspace *MainWindow::openAirBackground(bool followBrowser, AirImage::Method initialMethod,
+                                                 const QString &training) {
     const bool creating = !m_airImage;
     if (creating) {
-        m_airImage = new AirImageWorkspace(m_workspaces, initialMethod);
+        m_airImage = new AirImageWorkspace(m_workspaces, initialMethod, training);
         m_workspaces->addWidget(m_airImage);
         connect(m_airImage, &AirImageWorkspace::importRequested, this, &MainWindow::importHdfFiles);
         connect(m_airImage, &AirImageWorkspace::edited, this, [this] { m_dirty = true; });

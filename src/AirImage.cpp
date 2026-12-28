@@ -303,11 +303,27 @@ Result FrameReducer::finish(const double *rawSum, double threshold, const std::a
     if (sum_.frames.empty() || !rawSum || !(threshold >= 2. && threshold <= 30.))
         throw std::invalid_argument("Missing detector frames or invalid threshold");
     auto &out = sum_;
-    const int w = out.width, h = out.height, n = w * h;
     const double typical = inspectCounts(out, rawSum, cancel);
     out.excludedCount = out.invalidCount;
+    detail::finishMarkers(out, rawSum, typical, threshold, cancel);
+    return std::move(out);
+}
+
+double detail::inspectSum(Result &out, const double *counts, const std::atomic_bool *cancel) {
+    return inspectCounts(out, counts, cancel);
+}
+
+std::vector<double> detail::locator(const Result &out, const double *counts, const std::atomic_bool *cancel) {
+    return smooth(Values(counts, counts + out.width * out.height), out.invalid, out.width, out.height,
+                  nullptr, cancel);
+}
+
+void detail::finishMarkers(Result &out, const double *rawSum, double typical, double threshold,
+                           const std::atomic_bool *cancel, const std::vector<double> *locatorInput) {
+    const int w = out.width, h = out.height, n = w * h;
     Values bandwidth(n), score(n), ring(n);
-    out.preview = smooth(out.net, out.invalid, w, h, &bandwidth, cancel);
+    const auto &input = locatorInput ? *locatorInput : out.net;
+    out.preview = smooth(input, out.invalid, w, h, &bandwidth, cancel);
 
     // A flat dark channel can leave the entire pedestal intact. Score markers
     // relative to a surrounding ring, never feed this into the net image.
@@ -326,7 +342,7 @@ Result FrameReducer::finish(const double *rawSum, double threshold, const std::a
                     const int rr = (x - i) * (x - i) + (y - j) * (y - j);
                     if (rr < 100 || rr > 225 || out.invalid[q])
                         continue;
-                    net += out.net[q];
+                    net += input[q];
                     raw += rawSum[q];
                     ++used;
                 }
@@ -339,6 +355,5 @@ Result FrameReducer::finish(const double *rawSum, double threshold, const std::a
     }
     check(cancel);
     collectSpots(out, score, threshold, &ring);
-    return std::move(out);
 }
 } // namespace AirImage

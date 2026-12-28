@@ -6,32 +6,6 @@
 #include <algorithm>
 #include <utility>
 
-namespace {
-// Only shared pixels count. Bounding boxes of two disjoint masks may intersect.
-bool intersect(const CrystalRoi &a, const CrystalRoi &b) {
-    if (!a.rect.intersects(b.rect))
-        return false;
-    if (a.mask.isEmpty() && b.mask.isEmpty())
-        return true;
-    if (a.mask.isEmpty() || b.mask.isEmpty()) {
-        const auto &mask = a.mask.isEmpty() ? b.mask : a.mask;
-        const auto &rect = a.mask.isEmpty() ? a.rect : b.rect;
-        return std::any_of(mask.cbegin(), mask.cend(), [&](QPoint p) { return rect.contains(p); });
-    }
-    // CrystalRois guarantees row-major order, so no detector-sized buffer is needed.
-    auto i = a.mask.cbegin(), j = b.mask.cbegin();
-    while (i != a.mask.cend() && j != b.mask.cend()) {
-        if (*i == *j)
-            return true;
-        if (i->y() < j->y() || (i->y() == j->y() && i->x() < j->x()))
-            ++i;
-        else
-            ++j;
-    }
-    return false;
-}
-} // namespace
-
 QString SpotRoiPlan::name(int detector) {
     return detector == 0 ? QStringLiteral("D_LAMBDA") : QStringLiteral("D_MINIPIX");
 }
@@ -76,7 +50,7 @@ SpotRoiPlan::Progress SpotRoiPlan::progress() const {
                 continue;
             ++p.valid;
             for (int j = first(d); j < i && p.conflict < 0; ++j) {
-                if (rows[j].state == RoiState::Valid && intersect(row, rows[j])) {
+                if (rows[j].state == RoiState::Valid && row.sharesPixels(rows[j])) {
                     p.conflict = i;
                     p.issue = tr("%1 的 %2 和 %3 共用像素，请重新匹配。")
                                   .arg(name(d), rows[j].label, row.label);

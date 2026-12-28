@@ -95,7 +95,8 @@ class MainWindow : public QMainWindow {
     compare::ProjectWindow *openDataComparison(const QString &directory = {});
     prediction::PredictionPage *openPrediction();
     AirImageWorkspace *openAirBackground(bool followBrowser = true,
-                                         AirImage::Method initialMethod = AirImage::Method::SumPlane);
+                                         AirImage::Method initialMethod = AirImage::Method::SumPlane,
+                                         const QString &training = {});
     AirBackgroundPanel *openSpectralAir();
     RoiDialog *openRoi(const QString &file = {}, const QString &scheme = {});
 

@@ -17,7 +17,7 @@ endif()
 find_package(Torch 2.10.0 EXACT CONFIG REQUIRED)
 set(vision_ops "${XRI_VISION_SOURCE}/torchvision/csrc/ops")
 add_executable(XRISpot src/roi/SpotMain.cpp src/roi/SpotDetection.cpp src/roi/SpotWeights.cpp
-    src/roi/SpotModel.cpp src/HdfFile.cpp
+    src/roi/SpotModel.cpp src/HdfFile.cpp src/AirImageData.cpp
     "${vision_ops}/nms.cpp" "${vision_ops}/roi_align.cpp"
     "${vision_ops}/cpu/nms_kernel.cpp" "${vision_ops}/cpu/roi_align_kernel.cpp")
 # Keep helpers/ next to XRI for both Ninja and multi-configuration generators.
@@ -32,7 +32,7 @@ set_target_properties(XRISpot PROPERTIES AUTOMOC OFF RUNTIME_OUTPUT_DIRECTORY "$
 qt_add_resources(XRISpot "spot_preview_font" PREFIX "/" FILES assets/fonts/NotoSans-Bold.ttf)
 target_include_directories(XRISpot PRIVATE "${XRI_VISION_SOURCE}")
 target_compile_definitions(XRISpot PRIVATE TORCHVISION_BUILD_STATIC_LIBS)
-target_link_libraries(XRISpot PRIVATE xri_imaging ${TORCH_LIBRARIES})
+target_link_libraries(XRISpot PRIVATE xri_imaging xri_air_core ${TORCH_LIBRARIES})
 if(MSVC)
     target_compile_options(XRISpot PRIVATE /utf-8 /bigobj /fp:precise)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

@@ -129,9 +129,13 @@ QRectF panel(QPainter &p, const QRectF &cell, const AirImageData &frame, int mod
     };
     p.setFont(face(paper ? 23 : 14, true));
     p.setPen(ink);
-    const bool frameMask = mode == View::Mask && !frame.field.frames.empty();
-    p.drawText(QRectF(cell.left(), map.top() - 2.5 * fs, cell.width(), 1.9 * fs), Qt::AlignCenter,
-               frameMask ? AirImageView::tr("异常像素") : title(mode));
+    const bool frameMask = mode == View::Mask && !frame.field.frames.empty() && !frame.learning;
+    QString heading = frameMask ? AirImageView::tr("异常像素") : title(mode);
+    if (frame.learning && mode == View::Enhanced)
+        heading = AirImageView::tr("定位增强 · 仅预览");
+    if (frame.learning && mode == View::Background)
+        heading = AirImageView::tr("估计本底 · 机器学习");
+    p.drawText(QRectF(cell.left(), map.top() - 2.5 * fs, cell.width(), 1.9 * fs), Qt::AlignCenter, heading);
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
     p.drawImage(map, image, source);
     p.setFont(face(fs));
@@ -226,6 +230,8 @@ QString AirImageView::methodName(AirImage::Method method) {
         return tr("逐帧 · 暗通道");
     case AirImage::Method::FrameRateDark:
         return tr("逐帧 · 暗通道（低计数）");
+    case AirImage::Method::FrameLearned:
+        return tr("逐帧 · 机器学习");
     default:
         return tr("先叠加 · 局部平面");
     }
@@ -380,15 +386,16 @@ void AirImageView::mouseMoveEvent(QMouseEvent *event) {
         if (!m_moving)
             setCursor(Qt::CrossCursor);
         const int i = y * f.width + x;
+        QString flag = f.invalid[i] ? tr("   异常像素") : f.excluded[i] ? tr("   保护区域") : QString();
+        if (m_frame->learning && m_frame->learning->clippedHits[i])
+            flag += tr("   疑似截顶 %1 帧").arg(m_frame->learning->clippedHits[i]);
         emit inspected(tr("x %1   y %2     原始 %3     本底 %4     净计数 %5%6")
                            .arg(x)
                            .arg(y)
                            .arg(m_frame->raw.values.at(i), 0, 'g', 8)
                            .arg(f.background[i], 0, 'f', 2)
                            .arg(f.net[i], 0, 'f', 2)
-                           .arg(f.invalid[i]    ? tr("   异常像素")
-                                : f.excluded[i] ? tr("   保护区域")
-                                                : QString()));
+                           .arg(flag));
     } else {
         m_pixel = {-1, -1};
         if (!m_moving)
@@ -423,7 +430,7 @@ QImage AirImageView::report(const QList<AirImagePtr> &scans) {
         p.drawText(QRect(margin, y, width - margin * 2, size + 14), Qt::AlignVCenter | Qt::AlignLeft,
                    p.fontMetrics().elidedText(s, Qt::ElideMiddle, width - margin * 2));
     };
-    draw(11, tr("低q全场空气散射") + "    /    " + scans.first()->detector(), 34, true);
+    draw(11, tr("去空气散射") + "    /    " + scans.first()->detector(), 34, true);
     draw(61, tr("探测器全场计数  ·  同列共用色标  ·  左上角为原点，横坐标 x 和纵坐标 y 均为像素编号"), 21,
          false);
     int y = top;
@@ -451,7 +458,10 @@ QImage AirImageView::report(const QList<AirImagePtr> &scans) {
         y += row;
     }
     draw(y - 6,
-         std::all_of(scans.begin(), scans.end(), [](const auto &scan) { return scan->unchanged(); })
+         std::any_of(scans.begin(), scans.end(), [](const auto &scan) { return bool(scan->learning); })
+             ? tr("机器学习的定位增强图仅用于寻找光斑。积分使用带符号的净计数。没有独立空白时，估计本底可能含"
+                  "样品信号。")
+         : std::all_of(scans.begin(), scans.end(), [](const auto &scan) { return scan->unchanged(); })
              ? tr("暗通道均为零。原图与净图共用线性色标。增强图仅改变显示，不代表已扣除本底。")
              : tr("原始与本底采用线性色标。净图保留负值，增强图仅显示高斯平滑后的正值（σ = 1.6 "
                   "px）。两者均采用 "

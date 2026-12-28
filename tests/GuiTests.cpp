@@ -21,6 +21,7 @@
 #include "PlotStyle.h"
 #include "RoiDetectionDialog.h"
 #include "RoiDialog.h"
+#include "RoiReferenceTests.h"
 #include "ScientificPlot.h"
 #include "SpectroscopyDialog.h"
 #include "SpectroscopySession.h"
@@ -148,6 +149,23 @@ class GuiTests : public QObject {
         QVERIFY(dialog.grab().save(QDir(directory).filePath(name)));
     }
 
+    // A visible non-native file picker can already have focus in the name
+    // editor. Fill that editor explicitly, then accept on the next timer tick
+    // so the new directory and its selection have had time to update.
+    static void selectDialogFile(QFileDialog *picker, QPointer<QFileDialog> &active, const QString &file,
+                                 const QString &directory = {}) {
+        if (active != picker) {
+            active = picker;
+            if (!directory.isEmpty())
+                picker->setDirectory(directory);
+            picker->selectFile(file);
+            if (auto *name = picker->findChild<QLineEdit *>("fileNameEdit"))
+                name->setText(file);
+            return;
+        }
+        QMetaObject::invokeMethod(picker, "accept");
+    }
+
     template <typename Control>
     static void chooseWorkflowFile(Control *control, const QString &path) {
         const bool native = !QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
@@ -163,16 +181,8 @@ class GuiTests : public QObject {
             if (deadline.hasExpired(5000)) {
                 modal->reject();
             } else if (auto *picker = qobject_cast<QFileDialog *>(modal)) {
-                if (activePicker != picker) {
-                    activePicker = picker;
-                    const QFileInfo file(path);
-                    picker->setDirectory(file.absolutePath());
-                    picker->selectFile(file.fileName());
-                    if (auto *name = picker->findChild<QLineEdit *>("fileNameEdit"))
-                        name->setText(file.fileName());
-                    return;
-                }
-                QMetaObject::invokeMethod(picker, "accept");
+                const QFileInfo file(path);
+                selectDialogFile(picker, activePicker, file.fileName(), file.absolutePath());
             } else {
                 modal->reject();
             }
@@ -3035,7 +3045,7 @@ class GuiTests : public QObject {
         QCOMPARE(predictionAction->text(), QStringLiteral("谱预测"));
         auto *air = window.findChild<QAction *>("OpenAirBackground");
         QVERIFY(air && !air->icon().isNull());
-        QCOMPARE(air->text(), QStringLiteral("低q全场空气散射"));
+        QCOMPARE(air->text(), QStringLiteral("去空气散射"));
         QCOMPARE(menu->actions(), (QList<QAction *>{action, predictionAction, air}));
         const auto top = window.menuBar()->actions();
         const auto index = top.indexOf(menu->menuAction());
@@ -3444,7 +3454,7 @@ class GuiTests : public QObject {
             QCOMPARE(english.findChild<QMenu *>("ToolsMenu")->title(), QStringLiteral("&Tools"));
             QCOMPARE(english.findChild<QAction *>("OpenDataComparison")->text(), QStringLiteral("Data Comparison"));
             QCOMPARE(english.findChild<QAction *>("OpenSpectrumPrediction")->text(), QStringLiteral("Spectrum Prediction"));
-            QCOMPARE(english.findChild<QAction *>("OpenAirBackground")->text(), QStringLiteral("Low-q Full-field Air Scattering"));
+            QCOMPARE(english.findChild<QAction *>("OpenAirBackground")->text(), QStringLiteral("Remove Air Scattering"));
             QCOMPARE(english.findChild<QAction *>("SelectCrystalRois")->text(), QStringLiteral("Manual ROI"));
             QCOMPARE(english.findChild<QAction *>("DetectSpotRois")->text(), QStringLiteral("Detect ROIs"));
             QVERIFY(english.findChild<QAction *>("Language_en")->isChecked());
@@ -3649,6 +3659,58 @@ class GuiTests : public QObject {
             QVERIFY(spec->result().included[i]);
         capture(host, "spectrum");
     }
+    void nativeLearnedRoi() {
+        const auto scan = qEnvironmentVariable("XRI_AIR_ML_SCAN");
+        const auto grid = qEnvironmentVariable("XRI_AIR_ML_GRID");
+        if (scan.isEmpty() || grid.isEmpty())
+            QSKIP("Optional 2120 and 2121 scans not provided");
+        RoiDetectionDialog page(scan);
+        page.resize(1280, 790);
+        page.show();
+        auto *detector = page.findChild<QComboBox *>("SpotRoiDetector");
+        detector->setCurrentText("D_MINIPIX");
+        auto *input = page.findChild<QComboBox *>("SpotRoiInput");
+        QVERIFY(input && input->currentIndex() == 0);
+        QPushButton picker;
+        connect(&picker, &QPushButton::clicked, input, [input] { emit input->activated(2); });
+        chooseWorkflowFile(&picker, grid);
+        QCOMPARE(input->currentIndex(), 3);
+        detector->setCurrentText("D_LAMBDA");
+        QCOMPARE(input->currentIndex(), 0);
+        detector->setCurrentText("D_MINIPIX");
+        QCOMPARE(input->currentIndex(), 3);
+        page.findChild<QPushButton *>("RunSpotRoiDetection")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!page.isBusy(), 45000);
+        const auto state = page.sampleState();
+        QVERIFY2(!state.isEmpty(), qPrintable(page.findChild<QLabel *>("SpotRoiStatus")->text()));
+        auto report = state.first().toObject()["reports"].toArray().first().toObject();
+        QCOMPARE(report["air_correction"].toObject()["grid_matched_frames"].toInt(), 26);
+        QCOMPARE(report["score_threshold"].toDouble(), .55);
+        report["source"] = scan;
+        QString error;
+        SpotRoiPlan plan(scan, RoiReferenceTests::sizes);
+        QCOMPARE(plan.acceptReport(report, error), 1);
+        CrystalRois reference;
+        QVERIFY2(RoiReference::load(RoiReference::builtinPath(), RoiReferenceTests::sizes, reference, error),
+                 qPrintable(error));
+        QVector<int> rows;
+        for (int row = 60; row < 75; ++row)
+            rows.append(row);
+        const auto suggestions =
+            RoiReference::suggest(1, {256, 256}, plan.rois(), reference, rows,
+                                  RoiReference::detectedSpots(plan.detection(1)), {18, true, true, false});
+        QCOMPARE(suggestions.size(), 15);
+        for (const auto &s : suggestions) {
+            QVERIFY2(s.available(), qPrintable(s.issue));
+            QVERIFY(plan.assign(1, s.row - 60, s.spot.index, error));
+        }
+        QCOMPARE(plan.progress().confirmed[1], 15);
+        RoiReferenceTests::capture(page, "air-ml-roi");
+        RoiDetectionDialog restored(scan);
+        restored.restoreSampleState(state);
+        QCOMPARE(restored.findChild<QComboBox *>("SpotRoiInput")->currentIndex(), 3);
+    }
+
     void nativeSpotRoi() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -3808,6 +3870,11 @@ class GuiTests : public QObject {
         QCOMPARE(dialog.findChild<QProgressBar *>("SpotRoiProgress")->value(), 1);
     }
 #endif
+
+    void roiReferenceGeometry() { RoiReferenceTests::geometry(); }
+    void roiReferenceMatching() { RoiReferenceTests::matching(); }
+    void roiReferenceManual() { RoiReferenceTests::manual(); }
+    void roiReferenceAutomatic() { RoiReferenceTests::automatic(); }
 
     void spotPlanGuards() {
         QTemporaryDir temp;
@@ -6199,6 +6266,7 @@ class GuiTests : public QObject {
         auto *action = window.findChild<QAction *>("ExportTextRois");
         QVERIFY(action && action->isEnabled());
         bool sawApproximation = false, sawSuccess = false;
+        QPointer<QFileDialog> activePicker;
         QElapsedTimer deadline;
         deadline.start();
         QTimer driveDialogs;
@@ -6210,8 +6278,9 @@ class GuiTests : public QObject {
                 modal->reject();
             } else if (auto *picker = qobject_cast<QFileDialog *>(modal)) {
                 if (picker->fileMode() != QFileDialog::Directory)
-                    picker->selectFile(QFileInfo(source).fileName());
-                QMetaObject::invokeMethod(picker, "accept");
+                    selectDialogFile(picker, activePicker, QFileInfo(source).fileName());
+                else
+                    QMetaObject::invokeMethod(picker, "accept");
             } else if (auto *message = qobject_cast<QMessageBox *>(modal)) {
                 if (auto *confirm = message->button(QMessageBox::Yes)) {
                     sawApproximation = message->detailedText().contains("VD-A1");
@@ -6649,6 +6718,7 @@ class GuiTests : public QObject {
         QTimer respond;
         int pickerAttempts = 0;
         bool reportedInvalid = false, reportedMissing = false;
+        QPointer<QFileDialog> activePicker;
         connect(&respond, &QTimer::timeout, &reopened, [&] {
             auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!dialog)
@@ -6656,9 +6726,7 @@ class GuiTests : public QObject {
             if (deadline.hasExpired(7000)) {
                 dialog->reject();
             } else if (auto *picker = qobject_cast<QFileDialog *>(dialog)) {
-                picker->setDirectory(moved.path());
-                picker->selectFile(reportedInvalid ? manifest : unrelated);
-                QMetaObject::invokeMethod(picker, "accept");
+                selectDialogFile(picker, activePicker, reportedInvalid ? manifest : unrelated, moved.path());
             } else if (auto *error = qobject_cast<QMessageBox *>(dialog)) {
                 reportedInvalid |= error->icon() == QMessageBox::Critical &&
                                    error->text() == QStringLiteral("无法恢复工作区。");
@@ -7973,7 +8041,7 @@ class GuiTests : public QObject {
         tool.setSources({file}, file, "MINIPIX", FrameRange{1, 2});
         QTRY_VERIFY_WITH_TIMEOUT(!tool.isBusy() && tool.frame(), 10000);
         auto *method = tool.findChild<QComboBox *>("AirImageMethod");
-        QVERIFY(method && method->count() == 3);
+        QVERIFY(method && method->count() == 4);
         const auto legacy = tool.state();
         method->setCurrentIndex(1);
         QTRY_VERIFY_WITH_TIMEOUT(!tool.isBusy() && tool.frame(), 10000);
@@ -8018,6 +8086,85 @@ class GuiTests : public QObject {
         tool.cancel();
         QTRY_VERIFY_WITH_TIMEOUT(!tool.isBusy(), 10000);
         QVERIFY(!tool.frame());
+    }
+
+    void learnedAirImageWorkflow() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        constexpr int w = 64, h = 48, n = w * h;
+        const auto scan = tmp.filePath("test.nxs"), grid = tmp.filePath("motion.nxs");
+        QVector<double> frames(3 * n), move(18 * n), energies, positions;
+        for (int k = 0; k < 18; ++k) {
+            positions.append(double(k / 2));
+            energies.append(9.685 + .0004 * (k % 2));
+            for (int p = 0; p < n; ++p) {
+                const auto base = 5. + .5 * (p % w) + (p / w == 20 ? 50. : 0.);
+                const int x = p % w, y = p / w;
+                move[k * n + p] = base + (x == 6 * (k / 2) && y == 20 ? 300. : 0.);
+                if (k < 2)
+                    frames[(1 + k) * n + p] =
+                        base + ((x - 28) * (x - 28) + (y - 20) * (y - 20) < 9 ? 1022. - base : 0.);
+            }
+        }
+        {
+            ImagingH5 f(scan, true), training(grid, true);
+            f.write("/entry/data/D_MINIPIX", {3, h, w}, frames.constData());
+            const double e[]{9.684, 9.685, 9.686};
+            f.write("/entry/instrument/M_DCM_B5Energy", {3}, e);
+            training.write("/entry/data/D_MINIPIX", {18, h, w}, move.constData());
+            training.write("/entry/instrument/M_DCM_B5Energy_setpoint", {18}, energies.constData());
+            training.write("/entry/instrument/M_Stage_X_setpoint", {18}, positions.constData());
+        }
+        AirImageWorkspace page;
+        page.resize(1050, 670);
+        page.show();
+        page.setSources({scan}, scan, "MINIPIX", FrameRange{1, 2});
+        QTRY_VERIFY_WITH_TIMEOUT(!page.isBusy() && page.frame(), 10000);
+        auto *method = page.findChild<QComboBox *>("AirImageMethod");
+        method->setCurrentIndex(method->findData("frame_masked_ridge_v1"));
+        QTRY_VERIFY_WITH_TIMEOUT(!page.isBusy() && page.frame(), 10000);
+        QVERIFY(page.frame()->learning && !page.frame()->library);
+        auto *select = page.findChild<QPushButton *>("AirImageTraining");
+        QVERIFY(select && select->isVisible());
+        chooseWorkflowFile(select, grid);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.isBusy() && page.frame(), 10000);
+        const auto result = page.frame();
+        QVERIFY(result->library && result->learning);
+        QCOMPARE(result->learning->matchedFrames, 1);
+        QCOMPARE(result->learning->clippedReadings, std::uint64_t(50));
+        QCOMPARE(result->learning->clippedHits[20 * w + 28], 2u);
+        QCOMPARE(result->field.frames[0].index, std::uint64_t(1));
+        const auto state = page.state();
+        QCOMPARE(state["training"].toObject()["source_path"].toString(), grid);
+        const auto run = tmp.filePath("ml-test");
+        result->save(run, AirImageView::report({result}));
+        {
+            ImagingH5 h5(run + "/air_image.h5");
+            QVector<quint64> dims;
+            const auto net = h5.read("/net_frames", &dims), bg = h5.read("/background_frames");
+            QCOMPARE(dims, (QVector<quint64>{2, h, w}));
+            for (int i = 0; i < 2 * n; ++i)
+                QVERIFY(std::abs(net[i] + bg[i] - frames[n + i]) < 1.e-10);
+            QCOMPARE(h5.read("/training_energy_ev").size(), 2);
+            QCOMPARE(h5.read("/stationary_templates").size(), 2 * n);
+            QCOMPARE(h5.read("/suspected_clipped_hits").at(20 * w + 28), 2.);
+            QCOMPARE(h5.read("/excluded_from_fit").at(20 * w + 28), 1.);
+            QCOMPARE(h5.read("/regression_weights").size(), 2 * 3 * int(AirImage::AirWeights{}.size()));
+            QCOMPARE(h5.read("/localization_input").size(), n);
+            QVERIFY(!h5.contains("/radiance_sum"));
+        }
+        page.findChild<QPushButton *>("AirImageTrainingClear")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!page.isBusy() && page.frame(), 10000);
+        QVERIFY(!page.frame()->library && !page.state().contains("training"));
+        page.restoreState(state, {scan});
+        QTRY_VERIFY_WITH_TIMEOUT(!page.isBusy() && page.frame(), 10000);
+        QVERIFY(page.frame()->library && page.frame()->field.net == result->field.net);
+        page.findChild<QSpinBox *>("AirImageGuard")->setValue(7);
+        QVERIFY(!page.frame() && !page.findChild<QPushButton *>("AirImageExport")->isEnabled());
+        std::atomic_bool stop{false};
+        QVERIFY_EXCEPTION_THROWN(
+            AirImageData::read(scan, "MINIPIX", {}, result->parameters, stop, nullptr, scan),
+            std::invalid_argument);
     }
 
     void airImageEmptyProject() {

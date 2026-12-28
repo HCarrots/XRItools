@@ -1,5 +1,6 @@
 #include "AirFrame.h"
 #include "AirImage.h"
+#include "AirLearning.h"
 #include <QtTest>
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,147 @@
 class AirImageTests : public QObject {
     Q_OBJECT
   private slots:
+    void learnedMaskedRidge() {
+        using namespace AirImage;
+        constexpr int w = 96, h = 72, n = w * h;
+        std::vector<double> frame(n), sum(n), empty(n);
+        double expected = 0.;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int q = y * w + x;
+                const double streak = 25. + 52. * std::exp(-.5 * (y - 35.) * (y - 35.) / 3.);
+                const double r2 = (x - 49) * (x - 49) + (y - 35) * (y - 35);
+                const double spot = 400. * std::exp(-.5 * r2 / 4.);
+                frame[q] = sum[q] = streak + spot + (x + y) % 3;
+                if (r2 <= 16.)
+                    expected += spot;
+            }
+        const auto original = sum;
+        LearnedReducer model(sum.data(), w, h, 2, {});
+        model.add(5, empty.data(), w, h);
+        model.add(6, frame.data(), w, h);
+        const auto [result, info] = std::move(model).finish(sum.data());
+        QVERIFY(sum == original && frame == original);
+        QCOMPARE(result.frames.front().input, 0.);
+        QCOMPARE(result.frames.front().estimated, 0.);
+        QCOMPARE(result.frames[1].index, std::uint64_t(6));
+        QCOMPARE(info.protectedPeaks, 1);
+        QVERIFY(info.fits[1].samples > 100);
+        QVERIFY(result.excluded[35 * w + 49]);
+        double recovered = 0., before = 0., after = 0.;
+        for (int p = 0; p < n; ++p) {
+            QCOMPARE(info.netFrames[p], 0.);
+            QCOMPARE(info.backgroundFrames[p], 0.);
+            QCOMPARE(info.netFrames[p + n], result.net[p]);
+            QVERIFY(result.background[p] >= 0.);
+            QVERIFY(std::abs(result.net[p] + result.background[p] - frame[p]) < 1.e-9);
+            const int x = p % w, y = p / w;
+            if ((x - 49) * (x - 49) + (y - 35) * (y - 35) <= 16)
+                recovered += result.net[p];
+            if (std::abs(x - 49) > 15 && std::abs(y - 35) < 2) {
+                before += frame[p];
+                after += std::abs(result.net[p]);
+            }
+        }
+        QVERIFY(after < .1 * before);
+        QVERIFY(std::abs(recovered / expected - 1.) < .15);
+        QVERIFY(*std::min_element(result.net.begin(), result.net.end()) < 0.);
+    }
+
+    void excludedCoreCannotTrainItsOwnBackground() {
+        using namespace AirImage;
+        constexpr int w = 72, h = 60, n = w * h;
+        const auto run = [&](double intensity) {
+            std::vector<double> frame(n);
+            for (int p = 0; p < n; ++p) {
+                const int x = p % w - 38, y = p / w - 30;
+                const int d2 = x * x + y * y;
+                frame[p] = 10. + (y == 0 ? 30. : 0.) + (d2 <= 9 ? intensity : 0.);
+            }
+            LearnedReducer model(frame.data(), w, h, 1, {});
+            model.add(0, frame.data(), w, h);
+            return std::move(model).finish(frame.data());
+        };
+        const auto a = run(400.), b = run(700.);
+        QCOMPARE(a.info.protectedPeaks, 1);
+        QVERIFY(a.field.excluded == b.field.excluded);
+        QVERIFY(a.field.background == b.field.background);
+        const int center = 30 * w + 38;
+        QVERIFY(std::abs(b.field.net[center] - a.field.net[center] - 300.) < 1.e-9);
+        QCOMPARE(b.info.localization[center], b.field.net[center]);
+        QVERIFY(b.info.localization != b.field.net);
+    }
+
+    void motionTrainingAndRejection() {
+        using namespace AirImage;
+        constexpr int w = 48, h = 32, n = w * h;
+        std::vector<double> energies, positions, a(n), b(n), source(n);
+        for (int k = 0; k < 11; ++k)
+            for (double e : {9685., 9685.4}) {
+                energies.push_back(e);
+                positions.push_back(k);
+            }
+        MotionTraining trainer(w, h, energies, positions);
+        for (int p = 0; p < n; ++p) {
+            a[p] = 30. + p % w;
+            b[p] = 40. + p % w;
+            source[p] = 1.5 * (a[p] + b[p]) * .5;
+        }
+        for (int k = 0; k < 22; ++k) {
+            auto v = k % 2 ? b : a;
+            for (int j = 0; j < h; ++j)
+                v[j * w + k / 2] += 250.;
+            trainer.add(k, v.data(), w, h);
+        }
+        const auto lib = std::move(trainer).finish();
+        std::vector<double> interp;
+        QVERIFY(!lib.interpolate(9684., interp));
+        QVERIFY(lib.interpolate(9685.2, interp));
+        for (int p = 0; p < n; ++p)
+            QVERIFY(std::abs(interp[p] * 1.5 - source[p]) < 1.e-8);
+        auto run = [&](double e) {
+            LearnedReducer model(source.data(), w, h, 1, {});
+            model.add(8, source.data(), w, h, e, &lib);
+            return std::move(model).finish(source.data());
+        };
+        const auto matched = run(9685.2);
+        QCOMPARE(matched.info.matchedFrames, 1);
+        QVERIFY(std::abs(matched.info.fits[0].gridGain - 1.5) < 1.e-8);
+        QCOMPARE(run(9684.).info.matchedFrames, 0);
+        std::reverse(source.begin(), source.end());
+        const auto rejected = run(9685.2);
+        QVERIFY(rejected.info.fits[0].inRange);
+        QCOMPARE(rejected.info.matchedFrames, 0);
+        QVERIFY(rejected.info.fits[0].gridCorrelation < 0.);
+    }
+
+    void learnedValidationAndCancellation() {
+        using namespace AirImage;
+        const std::vector<double> small(16, 10.);
+        LearnedReducer tiny(small.data(), 4, 4, 1, {});
+        tiny.add(0, small.data(), 4, 4);
+        QCOMPARE(std::move(tiny).finish(small.data()).info.interpolationFrames, 1);
+        std::vector<double> data(64 * 32, 20.);
+        data[30] = 1022.;
+        std::atomic_bool stop{true};
+        QVERIFY_EXCEPTION_THROWN(LearnedReducer(data.data(), 64, 32, 1, {}, 0., &stop), std::runtime_error);
+        LearnedReducer model(data.data(), 64, 32, 1, {}, 1022.);
+        QVERIFY_EXCEPTION_THROWN(model.add(1, data.data(), 32, 64), std::invalid_argument);
+        QVERIFY_EXCEPTION_THROWN(model.add(1, data.data(), 64, 32, 0., nullptr, &stop), std::runtime_error);
+        model.add(1, data.data(), 64, 32);
+        const auto result = std::move(model).finish(data.data());
+        QCOMPARE(result.info.clippedReadings, std::uint64_t(1));
+        QCOMPARE(result.info.clippedHits[30], 1u);
+        LearnedReducer other(data.data(), 64, 32, 1, {});
+        data[7] = -1.;
+        QVERIFY_EXCEPTION_THROWN(other.add(0, data.data(), 64, 32), std::invalid_argument);
+        QVERIFY_EXCEPTION_THROWN(MotionTraining(64, 32, {1., 2.}, {1., 1.}), std::invalid_argument);
+        QVERIFY_EXCEPTION_THROWN(MotionTraining(64, 32,
+                                                {1., 1., 1., 1., 1., 1., 1., 2., 2., 2., 2., 2., 2., 2.},
+                                                {0., 1., 2., 3., 4., 5., 6., 0., 1., 2., 3., 4., 5., 5.}),
+                                 std::invalid_argument);
+    }
+
     void frameDarkIsNotAppliedToTheSum() {
         constexpr int w = 59, h = 35, n = w * h;
         std::vector<double> a(n), b(n), total(n, 4.), empty(n);

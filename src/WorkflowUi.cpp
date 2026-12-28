@@ -157,8 +157,12 @@ void showGuide(QWidget *parent, GuidePage current) {
         {"Ctrl+S", QCoreApplication::translate("WorkflowUi", "保存整个项目，包括自动 ROI 候选光斑和匹配草稿。谱分解掩膜需先应用。")},
         {QCoreApplication::translate("WorkflowUi", "手动 ROI"),
          QCoreApplication::translate("WorkflowUi", "谱学使用弹性扫描，成像和 IXS 使用样品文件。单击已有框选择晶体，拖动绘制选区。")},
+        {QCoreApplication::translate("WorkflowUi", "参考位置"),
+         QCoreApplication::translate("WorkflowUi", "载入参考后，选中本组并采用参考位置可整组平移。也可直接寻找临近光斑，或用 Shift 单击放置中心。")},
+        {"Ctrl / Shift · Delete · Ctrl+Z",
+         QCoreApplication::translate("WorkflowUi", "在手动 ROI 表格中多选或连选，按 Delete 清除所选，按 Ctrl+Z 撤销编辑。")},
         {QCoreApplication::translate("WorkflowUi", "自动 ROI"),
-         QCoreApplication::translate("WorkflowUi", "识别两台探测器，分别匹配 60 和 15 个晶体。无可用光斑时明确标记失效。全部确认后保存一份通用 ROI。")},
+         QCoreApplication::translate("WorkflowUi", "识别后可用参考粗配对预览候选掩膜。核对 60 和 15 个晶体，明确标记失效项，全部确认后保存通用 ROI。")},
         {QCoreApplication::translate("WorkflowUi", "成像与 IXS"),
          QCoreApplication::translate("WorkflowUi", "校验输入后查看标定、剖面或三维结果。点击右上方返回按钮退出报告或参数页。")},
     });
@@ -171,10 +175,12 @@ void showGuide(QWidget *parent, GuidePage current) {
          QCoreApplication::translate("WorkflowUi", "将所选谱线的完整数据加入当前比较，保留已有谱线。没有能区交集时会新建能区。")},
         {"Ctrl+S", QCoreApplication::translate("WorkflowUi", "预测参数、导入的截面表和已加入比较的谱线随项目保存。")},
     });
-    page(QCoreApplication::translate("WorkflowUi", "低q全场空气散射"), {
+    page(QCoreApplication::translate("WorkflowUi", "去空气散射"), {
         {"Ctrl+I", QCoreApplication::translate("WorkflowUi", "直接打开扫描文件，选择 MINIPIX 或 LAMBDA。默认求和所有帧，也可指定首末帧。")},
         {QCoreApplication::translate("WorkflowUi", "估计并扣除"),
          QCoreApplication::translate("WorkflowUi", "先保护光斑再拟合二维弥散本底。半径与保护宽度以像素为单位。仅凭图像不能判定本底全来自空气。")},
+        {QCoreApplication::translate("WorkflowUi", "逐帧 · 机器学习"),
+         QCoreApplication::translate("WorkflowUi", "从光斑外学习条纹。可选择相同几何的移动样品训练扫描。检查拟合区域和疑似截顶提示，未测空白时请谨慎解释净强度。")},
         {QCoreApplication::translate("WorkflowUi", "三图对照"),
          QCoreApplication::translate("WorkflowUi", "滚轮同步缩放，拖动平移，双击复位。关闭增强预览可查看带正负号的未平滑净图。")},
         {QCoreApplication::translate("WorkflowUi", "导出结果"),

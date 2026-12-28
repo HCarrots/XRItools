@@ -1,4 +1,5 @@
 #include "RoiDialog.h"
+#include "RoiReferenceDialog.h"
 #include <QCoreApplication>
 #include "ScientificPlot.h"
 #include "WorkflowUi.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 using WorkspacePaths::Kind;
@@ -107,16 +109,19 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
         m_plots[i]->setObjectName(i == 0 ? "RoiLambdaPlot" : "RoiMinipixPlot");
         m_plots[i]->setLogarithmic(true);
         m_plots[i]->setRoiSelectionEnabled(true);
-        m_plots[i]->setToolTip(tr("单击已有框定位晶体，拖动绘制 ROI，滚轮缩放。"));
+        m_plots[i]->setToolTip(tr("单击框选择晶体，Ctrl+单击多选，Shift+单击移动到光斑中心。拖动绘制，滚轮缩放。"));
         box->addWidget(m_plots[i]);
         images->addWidget(group);
         images->setStretchFactor(i, 1);
         connect(m_plots[i], &ScientificPlot::rectangleSelected, this,
                 [this, i](const QRect &rect) { assign(i, rect); });
-        connect(m_plots[i], &ScientificPlot::roiClicked, this, [this](const QString &label) {
+        connect(m_plots[i], &ScientificPlot::samplePicked, this,
+                [this, i](const QPoint &pixel) { centerOnPixel(i, pixel); });
+        connect(m_plots[i], &ScientificPlot::roiClicked, this, [this](const QString &label, bool toggle) {
             for (int row = 0; row < m_table->rowCount(); ++row)
                 if (m_rois.items()[row].label == label) {
-                    m_table->setCurrentCell(row, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+                    const auto flags = toggle ? QItemSelectionModel::Toggle : QItemSelectionModel::ClearAndSelect;
+                    m_table->setCurrentCell(row, 0, flags | QItemSelectionModel::Rows);
                     m_table->scrollToItem(m_table->item(row, 0));
                     break;
                 }
@@ -136,6 +141,41 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
             m_frames.append(0);
         }
     }
+    auto referenceBar = new QHBoxLayout;
+    m_reference = new RoiReferencePicker(m_sizes, file, true, this);
+    referenceBar->addWidget(m_reference);
+    m_adopt = new QPushButton(tr("采用所选参考"));
+    m_adopt->setObjectName("AdoptReferenceRois");
+    m_adopt->setToolTip(tr("只把所选未设置晶体的参考位置复制到草稿，保留有效和失效的晶体。"));
+    referenceBar->addWidget(m_adopt);
+    m_find = WorkflowUi::button("crosshair", tr("寻找临近光斑…"));
+    m_find->setObjectName("FindNearbyRois");
+    m_find->setToolTip(tr("在当前图像中，以所选 ROI 或参考位置为起点搜索。先预览，再应用。"));
+    referenceBar->addWidget(m_find);
+    auto help = new QLabel(tr("Shift+单击放置中心 · Ctrl / Shift 多选表格行"));
+    help->setToolTip(help->text());
+    help->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    help->setAlignment(Qt::AlignCenter);
+    referenceBar->addWidget(help, 1);
+    m_undo = WorkflowUi::button("rotate-ccw", tr("撤销"));
+    m_undo->setObjectName("UndoCrystalRois");
+    m_undo->setToolTip(tr("撤销上一次 ROI 编辑（Ctrl+Z）"));
+    referenceBar->addWidget(m_undo);
+    main->addLayout(referenceBar);
+    connect(m_reference, &RoiReferencePicker::changed, this, [this] {
+        refresh();
+        m_message->setText(m_reference->path().isEmpty() ? tr("已关闭参考位置。")
+                                                          : tr("虚线为参考位置，可采用所选参考或直接寻斑。"));
+    });
+    connect(m_reference, &RoiReferencePicker::failed, this, [this](const QString &reason) {
+        m_message->setText(reason);
+    });
+    connect(m_adopt, &QPushButton::clicked, this, &RoiDialog::adoptReference);
+    connect(m_find, &QPushButton::clicked, this, &RoiDialog::findNearby);
+    connect(m_undo, &QPushButton::clicked, this, &RoiDialog::undo);
+    auto undoKey = new QShortcut(QKeySequence::Undo, this);
+    undoKey->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(undoKey, &QShortcut::activated, m_undo, &QPushButton::click);
     images->setSizes({500, 500});
     auto imageArea = new QSplitter(Qt::Vertical);
     imageArea->setObjectName("RoiProfileSplit");
@@ -198,6 +238,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     m_table->setHorizontalHeaderLabels({tr("晶体"), tr("探测器"), tr("状态"), tr("ROI [x1,x2) × [y1,y2)")});
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_table->setToolTip(tr("Ctrl 多选，Shift 连选，Ctrl+A 全选，Delete 清除所选。"));
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setAlternatingRowColors(true);
     m_table->verticalHeader()->hide();
@@ -208,6 +249,48 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     m_table->setMinimumWidth(315);
     m_table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     panel->addWidget(m_table, 1);
+    auto moduleRow = new QHBoxLayout;
+    moduleRow->addWidget(new QLabel(tr("模组")));
+    m_module = new QComboBox;
+    m_module->setObjectName("RoiModule");
+    m_module->setPlaceholderText("—");
+    for (int i = 0; i < m_rois.items().size(); i += CrystalRois::ModuleSize)
+        m_module->addItem(m_rois.items()[i].label.section('-', 0, 0));
+    moduleRow->addWidget(m_module);
+    m_selectModule = new QPushButton(tr("选中本组"));
+    m_selectModule->setObjectName("SelectRoiModule");
+    moduleRow->addWidget(m_selectModule, 1);
+    m_clip = new QCheckBox(tr("允许裁边"));
+    m_clip->setObjectName("AllowRoiClipping");
+    m_clip->setToolTip(tr("平移或寻斑越界时，舍弃探测器外的像素。完全越界仍拒绝移动。"));
+    moduleRow->addWidget(m_clip);
+    panel->addLayout(moduleRow);
+    connect(m_module, &QComboBox::activated, this, &RoiDialog::selectModule);
+    connect(m_selectModule, &QPushButton::clicked, this, [this] { selectModule(m_module->currentIndex()); });
+    auto moves = new QHBoxLayout;
+    moves->addWidget(new QLabel(tr("整组平移")));
+    m_step = new QSpinBox;
+    m_step->setObjectName("RoiMoveStep");
+    m_step->setRange(1, 99);
+    m_step->setSuffix(" px");
+    moves->addWidget(m_step, 1);
+    const QPoint directions[] = {{-1, 0}, {0, -1}, {0, 1}, {1, 0}};
+    const QStringList names = {"Left", "Up", "Down", "Right"};
+    const QStringList hints = {tr("整组左移"), tr("整组上移"), tr("整组下移"), tr("整组右移")};
+    const Qt::ArrowType arrows[] = {Qt::LeftArrow, Qt::UpArrow, Qt::DownArrow, Qt::RightArrow};
+    for (int i = 0; i < 4; ++i) {
+        auto *arrow = m_arrows[i] = new QToolButton;
+        arrow->setObjectName("MoveRoiModule" + names[i]);
+        arrow->setArrowType(arrows[i]);
+        arrow->setMinimumSize(32, 28);
+        arrow->setAccessibleName(hints[i]);
+        arrow->setToolTip(hints[i]);
+        arrow->setAutoRepeat(true);
+        arrow->setAutoRepeatInterval(140);
+        moves->addWidget(arrow);
+        connect(arrow, &QToolButton::clicked, this, [this, direction = directions[i]] { translateModule(direction); });
+    }
+    panel->addLayout(moves);
     m_current = new QLabel;
     m_current->setWordWrap(true);
     panel->addWidget(m_current);
@@ -236,6 +319,10 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     auto clear = new QPushButton(tr("清除重选"));
     m_clear = clear;
     clear->setObjectName("ClearCrystalRoi");
+    clear->setToolTip(tr("清除所选晶体的坐标和掩膜，恢复为未设置。支持 Ctrl / Shift 多选。"));
+    auto deleteKey = new QShortcut(QKeySequence::Delete, m_table);
+    deleteKey->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(deleteKey, &QShortcut::activated, clear, &QPushButton::click);
     rowButtons->addWidget(invalid);
     rowButtons->addWidget(clear);
     panel->addLayout(rowButtons);
@@ -289,7 +376,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
         if (rows.size() != 1)
             return;
         const int row = rows.first();
-        const auto &rect = m_rois.items()[row].rect;
+        const auto &rect = seed(row).rect;
         if (rect.isEmpty())
             return;
         int d = row < 60 ? 0 : 1;
@@ -314,20 +401,28 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
         const auto rows = selectedRows();
         if (rows.isEmpty())
             return;
+        auto next = m_rois;
         for (int row : rows)
-            m_rois.invalidate(row);
-        refresh();
-        storeDraft();
+            next.invalidate(row);
+        commitEdit(next, tr("已标记 %1 个晶体失效。").arg(rows.size()));
         if (rows.size() == 1 && m_advance->isChecked())
             nextPending();
     });
     connect(clear, &QPushButton::clicked, this, [this] {
         const auto rows = selectedRows();
-        if (rows.size() != 1)
+        if (rows.isEmpty())
             return;
-        m_rois.clear(rows.first());
-        refresh();
-        storeDraft();
+        auto next = m_rois;
+        int cleared = 0;
+        for (int row : rows)
+            if (m_rois.items()[row].state != RoiState::Pending || !m_rois.items()[row].rect.isEmpty()) {
+                next.clear(row);
+                ++cleared;
+            }
+        if (cleared)
+            commitEdit(next, tr("已清除 %1 个晶体的设置。").arg(cleared));
+        else
+            m_message->setText(tr("所选晶体均未设置。"));
     });
     connect(next, &QPushButton::clicked, this, &RoiDialog::nextPending);
     connect(close, &QPushButton::clicked, this, &RoiDialog::reject);
@@ -341,7 +436,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     connect(load, &QPushButton::clicked, this, [this] {
         auto path = QFileDialog::getOpenFileName(this, tr("加载 ROI 方案"),
                                                  WorkspacePaths::directory(Workflow::Roi, Kind::Config),
-                                                 "ROI (*.roi.json)");
+                                                 tr("XRI ROI (*.roi.json *.json)"));
         if (!path.isEmpty())
             loadFrom(path);
     });
@@ -418,6 +513,9 @@ void RoiDialog::loadImages() {
     m_progressTimer.start();
     m_mode->setEnabled(false);
     m_frame->setEnabled(false);
+    m_find->setEnabled(false);
+    m_apply->setEnabled(false);
+    m_finish->setEnabled(false);
     for (auto plot : m_plots) {
         plot->setEnabled(false);
         plot->setData({});
@@ -464,6 +562,7 @@ void RoiDialog::refresh() {
         }
     }
     int pending = m_rois.count(RoiState::Pending);
+    m_undo->setEnabled(!m_history.isEmpty());
     m_progress->setText(tr("共 75 个 · 有效 %1 · 失效 %2 · 未设置 %3")
                             .arg(m_rois.count(RoiState::Valid))
                             .arg(m_rois.count(RoiState::Invalid))
@@ -478,49 +577,195 @@ QVector<int> RoiDialog::selectedRows() const {
     std::sort(rows.begin(), rows.end());
     return rows;
 }
+const CrystalRoi &RoiDialog::seed(int row) const {
+    const auto &roi = m_rois.items()[row];
+    const auto &ref = m_reference->positions().items()[row];
+    return roi.state == RoiState::Pending && ref.state == RoiState::Valid ? ref : roi;
+}
+
 void RoiDialog::selectRow() {
     const auto rows = selectedRows();
     const bool single = rows.size() == 1;
-    const int active = single ? int(rows.first() >= 60) : -1;
+    const int active = !rows.isEmpty() && (rows.first() < 60) == (rows.last() < 60) ? int(rows.first() >= 60) : -1;
+    const int module = !rows.isEmpty() && rows.first() / CrystalRois::ModuleSize == rows.last() / CrystalRois::ModuleSize
+                           ? rows.first() / CrystalRois::ModuleSize : -1;
+    m_module->setCurrentIndex(module);
+    m_selectModule->setEnabled(module >= 0);
+    bool movable = false;
+    if (module >= 0)
+        for (int i = module * CrystalRois::ModuleSize; i < (module + 1) * CrystalRois::ModuleSize; ++i)
+            movable |= !m_rois.items()[i].rect.isEmpty();
+    for (auto *arrow : m_arrows)
+        arrow->setEnabled(movable);
     for (int d = 0; d < 2; ++d)
         m_detectorPanels[d]->setVisible(!m_singleDetector->isChecked() || active < 0 || active == d);
     if (active >= 0 && m_singleDetector->isChecked())
         m_profileDetector->setCurrentIndex(active);
     m_profileDetector->setEnabled(!m_singleDetector->isChecked() || active < 0);
-    m_profileCenter->setEnabled(single && !m_rois.items()[rows.first()].rect.isEmpty() && !m_loading);
-    m_apply->setEnabled(single);
-    m_clear->setEnabled(single);
+    m_profileCenter->setEnabled(single && !seed(rows.first()).rect.isEmpty() && !m_loading);
+    m_apply->setEnabled(single && !m_loading);
+    m_clear->setEnabled(!rows.isEmpty());
+    m_clear->setText(rows.size() > 1 ? tr("清除所选（%1）").arg(rows.size()) : tr("清除重选"));
     m_invalid->setEnabled(!rows.isEmpty());
     m_invalid->setText(rows.size() > 1 ? tr("批量标记失效（%1）").arg(rows.size()) : tr("标记失效"));
-    for (auto coordinate : m_coords)
+    for (auto coordinate : m_coords) {
         coordinate->setEnabled(single);
-    if (!single) {
-        m_current->setText(rows.isEmpty() ? QString{} : tr("已选 %1 个晶体").arg(rows.size()));
-        for (int d = 0; d < 2; ++d) {
-            QVector<CrystalRoi> overlays;
-            for (const auto &roi : m_rois.items())
-                if (roi.detector == (d == 0 ? "D_LAMBDA" : "D_MINIPIX"))
-                    overlays.append(roi);
-            m_plots[d]->setRoiOverlays(overlays, {});
+        coordinate->setSpecialValueText(single ? QString() : QStringLiteral("—"));
+        if (!single)
+            coordinate->setValue(0);
+    }
+    if (single) {
+        const int row = rows.first();
+        const auto &r = m_rois.items()[row];
+        const auto &source = seed(row);
+        const bool guide = r.state == RoiState::Pending && source.state == RoiState::Valid;
+        m_current->setText(tr("当前：%1 · %2").arg(r.label, guide ? tr("参考坐标（未采用）") : stateText(r.state)));
+        const auto &box = source.rect;
+        int values[] = {box.x(), box.x() + box.width(), box.y(), box.y() + box.height()};
+        for (int i = 0; i < 4; ++i) {
+            m_coords[i]->setMaximum(i < 2 ? m_sizes[active].width() : m_sizes[active].height());
+            m_coords[i]->setValue(values[i]);
         }
+    } else {
+        m_current->setText(rows.isEmpty() ? QString{} : tr("已选 %1 个晶体").arg(rows.size()));
+    }
+
+    bool canAdopt = false, canFind = false;
+    QSet<QString> selected, guides;
+    QVector<CrystalRoi> overlays[2];
+    for (int i = 0; i < m_rois.items().size(); ++i) {
+        const auto &source = seed(i);
+        const bool guide = source.state == RoiState::Valid && m_rois.items()[i].state == RoiState::Pending;
+        const int d = int(i >= 60);
+        if (rows.contains(i)) {
+            selected.insert(source.label);
+            canAdopt |= guide;
+            canFind |= source.state == RoiState::Valid && m_plots[d]->isEnabled();
+        }
+        if (guide)
+            guides.insert(source.label);
+        overlays[d].append(source);
+    }
+    for (int d = 0; d < 2; ++d)
+        m_plots[d]->setRoiEditorOverlays(overlays[d], selected, guides);
+    m_adopt->setEnabled(canAdopt);
+    m_find->setEnabled(canFind && !m_loading);
+}
+
+void RoiDialog::selectModule(int module) {
+    if (module < 0 || module >= m_module->count())
+        return;
+    const int first = module * CrystalRois::ModuleSize;
+    auto *model = m_table->model();
+    const QItemSelection group(model->index(first, 0), model->index(first + CrystalRois::ModuleSize - 1, 3));
+    m_table->setCurrentCell(first, 0, QItemSelectionModel::NoUpdate);
+    m_table->selectionModel()->select(group, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    m_table->scrollToItem(m_table->item(first, 0), QAbstractItemView::PositionAtTop);
+}
+
+void RoiDialog::translateModule(const QPoint &step) {
+    auto next = m_rois;
+    QString error;
+    const auto delta = step * m_step->value();
+    if (!next.translateModule(m_module->currentIndex(), delta, m_sizes, m_clip->isChecked(), error)) {
+        m_message->setText(error);
         return;
     }
-    int row = rows.first();
-    const auto &r = m_rois.items()[row];
-    m_current->setText(tr("当前：%1 · %2").arg(r.label, stateText(r.state)));
-    int v[] = {r.rect.x(), r.rect.x() + r.rect.width(), r.rect.y(), r.rect.y() + r.rect.height()};
-    for (int i = 0; i < 4; ++i) {
-        m_coords[i]->setMaximum(i < 2 ? m_sizes[row < 60 ? 0 : 1].width()
-                                      : m_sizes[row < 60 ? 0 : 1].height());
-        m_coords[i]->setValue(v[i]);
+    int clipped = 0;
+    for (int i = 0; i < next.items().size(); ++i) {
+        const auto &a = m_rois.items()[i], &b = next.items()[i];
+        if (a.rect.size() != b.rect.size() || a.mask.size() != b.mask.size())
+            ++clipped;
     }
-    for (int d = 0; d < 2; ++d) {
-        QVector<CrystalRoi> overlays;
-        for (const auto &roi : m_rois.items())
-            if (roi.detector == (d == 0 ? "D_LAMBDA" : "D_MINIPIX"))
-                overlays.append(roi);
-        m_plots[d]->setRoiOverlays(overlays, r.label);
+    auto text = tr("%1 整组平移 · ΔX %2 px · ΔY %3 px").arg(m_module->currentText()).arg(delta.x()).arg(delta.y());
+    if (clipped)
+        text += tr(" · %1 个 ROI 已裁边").arg(clipped);
+    commitEdit(next, text);
+}
+
+void RoiDialog::adoptReference() {
+    auto next = m_rois;
+    const auto rows = selectedRows();
+    for (int row : rows) {
+        const auto &ref = m_reference->positions().items()[row];
+        if (m_rois.items()[row].state == RoiState::Pending && ref.state == RoiState::Valid &&
+            !next.assignGeometry(row, ref, m_sizes[row < 60 ? 0 : 1]))
+            return;
     }
+    commitEdit(next, tr("已采用 %1 个参考位置。").arg(next.count(RoiState::Valid) - m_rois.count(RoiState::Valid)));
+    if (rows.size() == 1 && m_advance->isChecked())
+        nextPending();
+}
+
+void RoiDialog::centerOnPixel(int detector, const QPoint &pixel) {
+    const auto rows = selectedRows();
+    if (rows.size() != 1 || int(rows.first() >= 60) != detector ||
+        seed(rows.first()).state != RoiState::Valid) {
+        m_message->setText(tr("请先选中当前探测器上有 ROI 或参考位置的一个晶体。"));
+        return;
+    }
+    const int row = rows.first();
+    const auto &source = seed(row);
+    auto next = m_rois;
+    if (!next.assignGeometry(row, source, m_sizes[detector], pixel - source.rect.center(), m_clip->isChecked())) {
+        m_message->setText(tr("放置后 ROI 将越界，请调整中心或允许裁边。"));
+        return;
+    }
+    commitEdit(next);
+    if (m_advance->isChecked())
+        nextPending();
+}
+
+void RoiDialog::findNearby() {
+    if (m_loading)
+        return;
+    RoiReferenceDialog::Input input;
+    input.current = m_rois;
+    input.sizes = m_sizes;
+    input.manualReference = &m_reference->positions();
+    input.clip = m_clip->isChecked();
+    for (int row : selectedRows()) {
+        const int d = int(row >= 60);
+        if (m_rois.items()[row].state != RoiState::Invalid && m_plots[d]->isEnabled()) {
+            input.rows.append(row);
+            input.images[d] = m_plots[d]->displayImage();
+        }
+    }
+    for (int d = 0; d < 2; ++d)
+        if (!input.images[d].isNull())
+            input.spots[d] = RoiReference::localPeaks(m_plots[d]->data());
+    RoiReferenceDialog preview(std::move(input), this);
+    if (preview.exec() != QDialog::Accepted)
+        return;
+    const auto results = preview.checked();
+    if (results.isEmpty())
+        return;
+    auto next = m_rois;
+    for (const auto &p : results)
+        if (!next.assignGeometry(p.row, p.target, m_sizes[p.row < 60 ? 0 : 1]))
+            return;
+    commitEdit(next, tr("已应用 %1 个寻斑结果。").arg(results.size()));
+    if (selectedRows().size() == 1 && m_advance->isChecked())
+        nextPending();
+}
+
+void RoiDialog::commitEdit(const CrystalRois &next, const QString &message) {
+    if (m_history.size() == 40)
+        m_history.removeFirst();
+    m_history.append(m_rois);
+    m_rois = next;
+    refresh();
+    if (storeDraft())
+        m_message->setText(message);
+}
+
+void RoiDialog::undo() {
+    if (m_history.isEmpty())
+        return;
+    m_rois = m_history.takeLast();
+    refresh();
+    if (storeDraft())
+        m_message->setText(tr("已撤销上一次 ROI 编辑。"));
 }
 void RoiDialog::updateProfiles() {
     if (m_loading)
@@ -561,12 +806,12 @@ void RoiDialog::assign(int detector, const QRect &rect) {
         m_message->setText(tr("当前晶体属于另一台探测器，请在对应图像上框选。"));
         return;
     }
-    if (!m_plots[detector]->isEnabled() || !m_rois.assign(row, rect, m_sizes[detector])) {
+    auto next = m_rois;
+    if (!m_plots[detector]->isEnabled() || !next.assign(row, rect, m_sizes[detector])) {
         m_message->setText(tr("ROI 必须位于探测器内，且 x2 > x1、y2 > y1。"));
         return;
     }
-    refresh();
-    storeDraft();
+    commitEdit(next);
     if (m_advance->isChecked())
         nextPending();
 }
@@ -609,6 +854,7 @@ bool RoiDialog::restoreSampleState(const QByteArray &bytes) {
         m_message->setText(error.isEmpty() ? tr("ROI 方案过大。") : error);
         return false;
     }
+    m_history.clear();
     refresh();
     storeDraft();
     return true;
@@ -628,10 +874,9 @@ void RoiDialog::updateDraftLocation(const QString &sampleId) {
     else if (carry)
         storeDraft();
 }
-void RoiDialog::storeDraft() {
+bool RoiDialog::storeDraft() {
     m_workspaceScheme.clear();
-    if (m_autoDraft && !m_draftPath.isEmpty())
-        saveTo(m_draftPath);
+    return !m_autoDraft || m_draftPath.isEmpty() || saveTo(m_draftPath);
 }
 
 QString RoiDialog::currentSchemePath() const {

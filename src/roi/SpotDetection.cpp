@@ -380,17 +380,17 @@ struct EllipseSolver {
 };
 } // namespace
 
-QJsonObject measure(Image image, const Instance &spot) {
+QJsonObject measure(Image image, const Instance &spot, const double *background) {
     const auto &pixels = spot.pixels;
     const auto box = bounds(pixels, image.width);
-    const auto bg = localMedian(image, pixels, box);
+    const auto bg = background ? 0. : localMedian(image, pixels, box);
     const int count = int(pixels.size());
     double x = 0., y = 0., wx = 0., wy = 0.;
     std::vector<double> values(count), net(count), weights(count);
     for (int i = 0; i < count; ++i) {
         const int p = pixels[i], col = p % image.width, row = p / image.width;
         values[i] = std::isfinite(image.data[p]) ? image.data[p] : bg;
-        net[i] = values[i] - bg;
+        net[i] = values[i] - (background ? background[p] : bg);
         const double w = std::max(net[i], 0.);
         wx += col * w;
         wy += row * w;
@@ -413,14 +413,21 @@ QJsonObject measure(Image image, const Instance &spot) {
     if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(bg) || !std::isfinite(gross) ||
         !std::isfinite(corrected))
         throw std::runtime_error("Non-finite spot measurement.");
-    return {{"score", double(spot.score)}, {"bbox_xyxy", QJsonArray{box.left, box.top, box.right, box.bottom}},
-            {"mask_area", count}, {"centroid_xy", QJsonArray{cx, cy}}, {"integrated_counts", gross},
-            {"net_counts", corrected}, {"background_per_pixel", bg}, {"ellipse_major_px", major},
-            {"ellipse_minor_px", minor}, {"ellipse_angle_deg", angle}, {"mask_runs", encodeRuns(pixels)}};
+    return {{"score", double(spot.score)},
+            {"bbox_xyxy", QJsonArray{box.left, box.top, box.right, box.bottom}},
+            {"mask_area", count},
+            {"centroid_xy", QJsonArray{cx, cy}},
+            {"integrated_counts", gross},
+            {"net_counts", corrected},
+            {"background_per_pixel", background ? (gross - corrected) / count : bg},
+            {"ellipse_major_px", major},
+            {"ellipse_minor_px", minor},
+            {"ellipse_angle_deg", angle},
+            {"mask_runs", encodeRuns(pixels)}};
 }
 
 QJsonArray report(Image image, const std::vector<float> &channels, const std::vector<Instance> &instances,
-                  QImage &preview, bool annotate) {
+                  QImage &preview, bool annotate, const double *background) {
     struct Measured {
         double x, y;
         QJsonObject spot;
@@ -428,7 +435,7 @@ QJsonArray report(Image image, const std::vector<float> &channels, const std::ve
     };
     std::vector<Measured> measured;
     for (const auto &instance : instances) {
-        auto object = measure(image, instance);
+        auto object = measure(image, instance, background);
         const auto center = object["centroid_xy"].toArray();
         measured.push_back({center[0].toDouble(), center[1].toDouble(), std::move(object), &instance.pixels});
     }
@@ -436,11 +443,13 @@ QJsonArray report(Image image, const std::vector<float> &channels, const std::ve
         return a.y != b.y ? a.y < b.y : a.x < b.x;
     });
     preview = QImage(image.width, image.height, QImage::Format_RGB32);
-    const auto *logImage = channels.data() + 2 * image.width * image.height;
+    // Log scaling makes weak signed residuals dominate a corrected preview.
+    // Use the root-count channel for display only on the learned route.
+    const auto *display = channels.data() + (background ? 1 : 2) * image.width * image.height;
     for (int y = 0; y < image.height; ++y) {
         auto *line = reinterpret_cast<QRgb *>(preview.scanLine(y));
         for (int x = 0; x < image.width; ++x) {
-            const int gray = int(std::nearbyint(logImage[y * image.width + x] * 200.f));
+            const int gray = int(std::nearbyint(display[y * image.width + x] * 200.f));
             line[x] = qRgb(gray, gray, gray);
         }
     }

@@ -43,7 +43,7 @@
 | 谱学叠加 | `spectra.h5`、`spectrum_data.txt`、`spectrum_all_data.txt` | HDF5 谱、总谱及模组谱、完整逐晶体文本矩阵 |
 | 谱学叠加 | `spectrum_info.json`、`spectrum_rois.txt`、ROI 方案与掩膜 | 输入和处理参数、晶体拟合、动量转移及像素选择 |
 | 谱学空气本底（可选） | `spectrum_air.txt`、`spectrum_air_diagnostics.json`、`spectra.h5` 中的额外数据集 | [扣前、本底、扣后谱，逐扫描参照像素和扣除状态](spectroscopy-air.md) |
-| 低q全场空气散射 | `air_image.h5`、`comparison.png`、`candidates.csv`、`parameters.json`、`run.json`，逐帧时另有 `frames.csv` | [全场求和、弥散本底、带符号净图、预览、掩膜、候选光斑与逐帧记录](air-image.md) |
+| 去空气散射 | `air_image.h5`、`comparison.png`、`candidates.csv`、`parameters.json`、`run.json`，逐帧时另有 `frames.csv` | [全场求和、弥散本底、带符号净图、预览、掩膜、候选光斑与逐帧记录](air-image.md) |
 | 近边 | 独立 HDF5 或 TSV 文本 | 能损轴、信号、背底分量和扣除结果 |
 
 成像和谱学叠加目录中的 `run.json` 记录起止时间、状态与产物。IXS 的清单位于 `<名称>_inputs/run.json`，其中的路径以体素 HDF5 所在目录为基准。每项产物记录相对路径、职责、schema（文件声明时）、字节数和 SHA-256。完成态结果原子发布。已开始的运行失败或取消时，只发布对应的清单。独立近边谱导出以单文件事务发布。
@@ -72,7 +72,7 @@
 
 ## 文件清单
 
-[可机读的文件清单](artifacts.json)由源码中的文件类型表生成。运行目录中的每个文件都有稳定的 role 标识，重命名文件不改变已发布标识的含义。表中 Legacy 标记的记录用于解释旧版本。低 q 全场空气散射单独写入 air_image 运行目录。逐帧处理时，frames.csv 与净图、候选光斑和参数一起列入 run.json。
+[可机读的文件清单](artifacts.json)由源码中的文件类型表生成。运行目录中的每个文件都有稳定的 role 标识，重命名文件不改变已发布标识的含义。表中 Legacy 标记的记录用于解释旧版本。去空气散射单独写入 air_image 运行目录。逐帧处理时，frames.csv 与净图、候选光斑和参数一起列入 run.json。
 
 <!-- BEGIN ARTIFACTS -->
 

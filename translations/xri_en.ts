@@ -2044,6 +2044,18 @@ Shaded %2 of %3 layers</translation></message>
             <source>晶体 %1 的掩膜编码或边界无效。</source>
             <translation>Invalid mask encoding or bounds for crystal %1.</translation>
         </message>
+        <message>
+            <source>%1 将完全移出探测器，整组未移动。</source>
+            <translation>%1 would leave the detector. The module has not moved.</translation>
+        </message>
+        <message>
+            <source>%1 将越界，整组未移动。可减小步长或勾选“允许裁边”。</source>
+            <translation>%1 would cross the edge. Use a smaller step or enable clipping.</translation>
+        </message>
+        <message>
+            <source>本模组还没有 ROI。可先选中本组并采用参考位置。</source>
+            <translation>This module has no ROIs. Select the module and apply its reference positions first.</translation>
+        </message>
     </context>
     <context>
         <name>Imaging</name>
@@ -4683,8 +4695,8 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Summing raw counts at each pixel…</translation>
         </message>
         <message>
-            <source>低q全场空气散射</source>
-            <translation>Low-q Full-field Air Scattering</translation>
+            <source>去空气散射</source>
+            <translation>Remove Air Scattering</translation>
         </message>
         <message>
             <source>按当前测量估计或扣除空气散射，检查参照区和扣前扣后谱线。</source>
@@ -4861,6 +4873,62 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
     <context>
         <name>RoiDetectionDialog</name>
         <message>
+            <source>全部帧叠加</source>
+            <translation>Sum all frames</translation>
+        </message>
+        <message>
+            <source>单帧</source>
+            <translation>Single frame</translation>
+        </message>
+        <message>
+            <source>当前探测器的识别输入</source>
+            <translation>Detection input for this detector</translation>
+        </message>
+        <message>
+            <source>原始计数</source>
+            <translation>Raw counts</translation>
+        </message>
+        <message>
+            <source>去空气散射 · 自学习</source>
+            <translation>Remove air · Self-trained</translation>
+        </message>
+        <message>
+            <source>去空气散射 · 选训练扫描…</source>
+            <translation>Remove air · Select training scan…</translation>
+        </message>
+        <message>
+            <source>选择移动样品训练扫描</source>
+            <translation>Select a moving-sample training scan</translation>
+        </message>
+        <message>
+            <source>扫描文件 (*.nxs *.h5 *.hdf5)</source>
+            <translation>Scan files (*.nxs *.h5 *.hdf5)</translation>
+        </message>
+        <message>
+            <source>去空气散射 · %1</source>
+            <translation>Remove air · %1</translation>
+        </message>
+        <message>
+            <source>只影响当前探测器的下一次识别。机器学习从光斑外估计本底，可另选相同几何的移动样品扫描。</source>
+            <translation>Applies to the next run for this detector. Learn from pixels outside the spots, optionally using a moving-sample scan with matching geometry.</translation>
+        </message>
+        <message>
+            <source>%1 · 正在去空气散射并生成掩膜…</source>
+            <translation>%1 · Removing air scattering and creating masks…</translation>
+        </message>
+        <message>
+            <source> · 增强定位，净图积分</source>
+            <translation> · Enhanced detection, signed net integral</translation>
+        </message>
+        <message>
+            <source> · %1 帧采用训练扫描</source>
+            <translation> · Training scan used for %1 frames</translation>
+        </message>
+        <message>
+            <source> · 有疑似截顶</source>
+            <translation> · Possible clipping</translation>
+        </message>
+        <message>
             <source>全图</source>
             <translation>Full image</translation>
         </message>
@@ -4911,14 +4979,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>全部帧求和</source>
             <translation>Sum all frames</translation>
-        </message>
-        <message>
-            <source>全部帧叠加（原始计数）</source>
-            <translation>Sum All Frames (Raw Counts)</translation>
-        </message>
-        <message>
-            <source>单帧（原始计数）</source>
-            <translation>Single Frame (Raw Counts)</translation>
         </message>
         <message>
             <source>帧</source>
@@ -5284,6 +5344,22 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <source>像素数</source>
             <translation>Pixels</translation>
         </message>
+        <message>
+            <source>参考粗配对…</source>
+            <translation>Match by Reference…</translation>
+        </message>
+        <message>
+            <source>按参考位置给未设置晶体推荐识别掩膜。先预览，再应用。</source>
+            <translation>Preview detected masks near reference positions for unassigned crystals.</translation>
+        </message>
+        <message>
+            <source>匹配状态已改变，请重新预览。</source>
+            <translation>Assignments have changed. Open the preview again.</translation>
+        </message>
+        <message>
+            <source>已按参考位置配对 %1 个光斑，请核对晶体编号。</source>
+            <translation>Matched %1 spots by position. Check the crystal labels.</translation>
+        </message>
     </context>
     <context>
         <name>RoiDialog</name>
@@ -5490,6 +5566,142 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>对数</source>
             <translation>Log</translation>
+        </message>
+        <message>
+            <source>单击框选择晶体，Ctrl+单击多选，Shift+单击移动到光斑中心。拖动绘制，滚轮缩放。</source>
+            <translation>Click a box to select a crystal. Ctrl-click to toggle, Shift-click to place its centre. Drag to draw and scroll to zoom.</translation>
+        </message>
+        <message>
+            <source>采用所选参考</source>
+            <translation>Apply Reference</translation>
+        </message>
+        <message>
+            <source>只把所选未设置晶体的参考位置复制到草稿，保留有效和失效的晶体。</source>
+            <translation>Copy reference positions for selected unassigned crystals. Keep valid and excluded crystals unchanged.</translation>
+        </message>
+        <message>
+            <source>寻找临近光斑…</source>
+            <translation>Find Nearby Spots…</translation>
+        </message>
+        <message>
+            <source>在当前图像中，以所选 ROI 或参考位置为起点搜索。先预览，再应用。</source>
+            <translation>Search the current image around selected ROIs or reference positions. Review before applying.</translation>
+        </message>
+        <message>
+            <source>Shift+单击放置中心 · Ctrl / Shift 多选表格行</source>
+            <translation>Shift-click to centre</translation>
+        </message>
+        <message>
+            <source>撤销</source>
+            <translation>Undo</translation>
+        </message>
+        <message>
+            <source>撤销上一次 ROI 编辑（Ctrl+Z）</source>
+            <translation>Undo the last ROI edit (Ctrl+Z)</translation>
+        </message>
+        <message>
+            <source>已关闭参考位置。</source>
+            <translation>Reference positions hidden.</translation>
+        </message>
+        <message>
+            <source>虚线为参考位置，可采用所选参考或直接寻斑。</source>
+            <translation>Dashed guides show references. Apply them or find nearby spots.</translation>
+        </message>
+        <message>
+            <source>已标记 %1 个晶体失效。</source>
+            <translation>Marked %1 crystals invalid.</translation>
+        </message>
+        <message>
+            <source>已清除 %1 个晶体的设置。</source>
+            <translation>Cleared %1 crystals.</translation>
+        </message>
+        <message>
+            <source>所选晶体均未设置。</source>
+            <translation>The selected crystals are already unassigned.</translation>
+        </message>
+        <message>
+            <source>%1 整组平移 · ΔX %2 px · ΔY %3 px</source>
+            <translation>Moved %1 · ΔX %2 px · ΔY %3 px</translation>
+        </message>
+        <message>
+            <source> · %1 个 ROI 已裁边</source>
+            <translation> · %1 ROIs clipped</translation>
+        </message>
+        <message>
+            <source>已采用 %1 个参考位置。</source>
+            <translation>Applied %1 reference positions.</translation>
+        </message>
+        <message>
+            <source>已应用 %1 个寻斑结果。</source>
+            <translation>Applied %1 spot positions.</translation>
+        </message>
+        <message>
+            <source>已撤销上一次 ROI 编辑。</source>
+            <translation>Last ROI edit undone.</translation>
+        </message>
+        <message>
+            <source>Ctrl 多选，Shift 连选，Ctrl+A 全选，Delete 清除所选。</source>
+            <translation>Ctrl-click to toggle, Shift-click for a range, Ctrl+A for all, Delete to clear.</translation>
+        </message>
+        <message>
+            <source>模组</source>
+            <translation>Module</translation>
+        </message>
+        <message>
+            <source>选中本组</source>
+            <translation>Select Module</translation>
+        </message>
+        <message>
+            <source>允许裁边</source>
+            <translation>Clip at edges</translation>
+        </message>
+        <message>
+            <source>平移或寻斑越界时，舍弃探测器外的像素。完全越界仍拒绝移动。</source>
+            <translation>Clip pixels outside the detector when shifting or locating a spot. Fully off-detector moves are rejected.</translation>
+        </message>
+        <message>
+            <source>整组平移</source>
+            <translation>Shift module</translation>
+        </message>
+        <message>
+            <source>整组左移</source>
+            <translation>Move module left</translation>
+        </message>
+        <message>
+            <source>整组上移</source>
+            <translation>Move module up</translation>
+        </message>
+        <message>
+            <source>整组下移</source>
+            <translation>Move module down</translation>
+        </message>
+        <message>
+            <source>整组右移</source>
+            <translation>Move module right</translation>
+        </message>
+        <message>
+            <source>清除所选晶体的坐标和掩膜，恢复为未设置。支持 Ctrl / Shift 多选。</source>
+            <translation>Clear coordinates and masks for the selected crystals. Use Ctrl or Shift to select multiple rows.</translation>
+        </message>
+        <message>
+            <source>XRI ROI (*.roi.json *.json)</source>
+            <translation>XRI ROI (*.roi.json *.json)</translation>
+        </message>
+        <message>
+            <source>清除所选（%1）</source>
+            <translation>Clear Selected (%1)</translation>
+        </message>
+        <message>
+            <source>参考坐标（未采用）</source>
+            <translation>Reference only</translation>
+        </message>
+        <message>
+            <source>请先选中当前探测器上有 ROI 或参考位置的一个晶体。</source>
+            <translation>Select one crystal with an ROI or reference on this detector first.</translation>
+        </message>
+        <message>
+            <source>放置后 ROI 将越界，请调整中心或允许裁边。</source>
+            <translation>The ROI would cross the edge. Adjust the centre or enable clipping.</translation>
         </message>
     </context>
     <context>
@@ -8853,8 +9065,8 @@ Hover to highlight. Click to isolate or restore.</translation>
             <translation>Reset both preview and export to the entire energy range of this result.</translation>
         </message>
         <message>
-            <source> · 已应用低q全场空气散射扣除</source>
-            <translation> · Low-q full-field air scattering subtracted</translation>
+            <source> · 已去除空气散射本底</source>
+            <translation> · Air-scattering background subtracted</translation>
         </message>
         <message>
             <source> · 已应用逐晶体谱本底扣除</source>
@@ -9077,6 +9289,14 @@ Hover to highlight. Click to isolate or restore.</translation>
     </context>
     <context>
         <name>WorkflowUi</name>
+        <message>
+            <source>逐帧 · 机器学习</source>
+            <translation>Per frame · Machine learning</translation>
+        </message>
+        <message>
+            <source>从光斑外学习条纹。可选择相同几何的移动样品训练扫描。检查拟合区域和疑似截顶提示，未测空白时请谨慎解释净强度。</source>
+            <translation>Learn streaks from pixels outside the spots. Optionally select a moving-sample training scan with matching geometry. Check the fit mask and clipping flags. Interpret net intensities with care if no blank was measured.</translation>
+        </message>
         <message>
             <source>谱预测</source>
             <translation>Spectrum Prediction</translation>
@@ -9422,16 +9642,28 @@ Hover to highlight. Click to isolate or restore.</translation>
             <translation>Save the entire project, including detected spots and draft assignments. Apply spectral masks before saving.</translation>
         </message>
         <message>
-            <source>识别两台探测器，分别匹配 60 和 15 个晶体。无可用光斑时明确标记失效。全部确认后保存一份通用 ROI。</source>
-            <translation>Match 60 LAMBDA and 15 MINIPIX crystals. Mark unusable crystals as invalid. Save one shared ROI when all 75 are confirmed.</translation>
+            <source>参考位置</source>
+            <translation>Reference positions</translation>
+        </message>
+        <message>
+            <source>载入参考后，选中本组并采用参考位置可整组平移。也可直接寻找临近光斑，或用 Shift 单击放置中心。</source>
+            <translation>Select a module and apply its reference positions to shift it as a group. You can also find nearby spots or Shift-click a centre.</translation>
+        </message>
+        <message>
+            <source>在手动 ROI 表格中多选或连选，按 Delete 清除所选，按 Ctrl+Z 撤销编辑。</source>
+            <translation>In the manual ROI table, select multiple rows or a range. Press Delete to clear them or Ctrl+Z to undo an edit.</translation>
+        </message>
+        <message>
+            <source>识别后可用参考粗配对预览候选掩膜。核对 60 和 15 个晶体，明确标记失效项，全部确认后保存通用 ROI。</source>
+            <translation>After detection, use Match by Reference to preview masks. Check the 60 and 15 crystals, mark exclusions, then save the shared ROI.</translation>
         </message>
         <message>
             <source>点“帧求和”累加所有帧，或指定首帧和末帧。点“单帧”返回原帧。</source>
             <translation>Choose Sum frames to add all frames or set the first and last frame. Choose Single to return to the previous frame.</translation>
         </message>
         <message>
-            <source>低q全场空气散射</source>
-            <translation>Low-q Full-field Air Scattering</translation>
+            <source>去空气散射</source>
+            <translation>Remove Air Scattering</translation>
         </message>
         <message>
             <source>当前测量</source>
@@ -11251,8 +11483,8 @@ Edge jump = %3</translation>
             <translation>If cyan covers other spots or bright tails, adjust the guard and band width, then extract again.</translation>
         </message>
         <message>
-            <source>低q全场空气散射</source>
-            <translation>Low-q Full-field Air Scattering</translation>
+            <source>去空气散射</source>
+            <translation>Remove Air Scattering</translation>
         </message>
         <message>
             <source>当前测量</source>
@@ -12292,6 +12524,26 @@ Choose another folder or save a total or near-edge text spectrum in Spectroscopy
     <context>
         <name>AirImageView</name>
         <message>
+            <source>定位增强 · 仅预览</source>
+            <translation>Localization · Preview only</translation>
+        </message>
+        <message>
+            <source>估计本底 · 机器学习</source>
+            <translation>Learned background</translation>
+        </message>
+        <message>
+            <source>机器学习的定位增强图仅用于寻找光斑。积分使用带符号的净计数。没有独立空白时，估计本底可能含样品信号。</source>
+            <translation>Use the enhanced image only to locate spots. Integrate signed net counts. Without a separate blank, the estimated background may contain sample signal.</translation>
+        </message>
+        <message>
+            <source>逐帧 · 机器学习</source>
+            <translation>Per frame · Machine learning</translation>
+        </message>
+        <message>
+            <source>   疑似截顶 %1 帧</source>
+            <translation>   Possible clipping in %1 frames</translation>
+        </message>
+        <message>
             <source>异常像素</source>
             <translation>Invalid pixels</translation>
         </message>
@@ -12364,8 +12616,8 @@ Choose another folder or save a total or near-edge text spectrum in Spectroscopy
             <translation>   Protected</translation>
         </message>
         <message>
-            <source>低q全场空气散射</source>
-            <translation>Low-q Full-field Air Scattering</translation>
+            <source>去空气散射</source>
+            <translation>Remove Air Scattering</translation>
         </message>
         <message>
             <source>探测器全场计数  ·  同列共用色标  ·  左上角为原点，横坐标 x 和纵坐标 y 均为像素编号</source>
@@ -12383,12 +12635,88 @@ Choose another folder or save a total or near-edge text spectrum in Spectroscopy
     <context>
         <name>AirImageWorkspace</name>
         <message>
-            <source>本底扣除方法</source>
-            <translation>Background method</translation>
+            <source>  %1 帧训练像素不足，使用方向插值。</source>
+            <translation>  Directional interpolation used for %1 frames with too few training pixels.</translation>
         </message>
         <message>
-            <source>局部平面先求和再拟合。暗通道在每帧内估计本底，保留负值，最后叠加。</source>
-            <translation>Local plane fits the sum. Dark channel estimates the background within each frame, then sums the signed differences.</translation>
+            <source>定位增强</source>
+            <translation>Localization</translation>
+        </message>
+        <message>
+            <source>估计本底</source>
+            <translation>Estimated background</translation>
+        </message>
+        <message>
+            <source>定位增强突出紧凑光斑，可能压低弱信号。关闭后查看带符号的积分用净图。</source>
+            <translation>Localization emphasizes compact spots and can attenuate weak signals. Turn it off to inspect signed net counts for integration.</translation>
+        </message>
+        <message>
+            <source>局部平面先求和再拟合。暗通道和机器学习逐帧估计并扣除本底，保留负值后叠加。</source>
+            <translation>Local plane fits the sum. Dark channel and machine learning estimate the background in each frame and sum the signed differences.</translation>
+        </message>
+        <message>
+            <source>训练扫描…</source>
+            <translation>Training scan…</translation>
+        </message>
+        <message>
+            <source>可选。选择相同探测器几何的移动样品网格扫描，从不同样品位置学习固定条纹。</source>
+            <translation>Optionally select a moving-sample grid scan with matching geometry to learn stationary streaks across sample positions.</translation>
+        </message>
+        <message>
+            <source>仅用当前扫描</source>
+            <translation>Use current scan only</translation>
+        </message>
+        <message>
+            <source>选择移动样品训练扫描</source>
+            <translation>Select a moving-sample training scan</translation>
+        </message>
+        <message>
+            <source>扫描文件 (*.nxs *.h5 *.hdf5)</source>
+            <translation>Scan files (*.nxs *.h5 *.hdf5)</translation>
+        </message>
+        <message>
+            <source>保护 %1 个局部峰，半径 %2 px。净计数保留负值，估计本底可能包含样品信号。</source>
+            <translation>Protected %1 peaks within %2 px. Signed net counts. Background may include sample signal.</translation>
+        </message>
+        <message>
+            <source>  疑似截顶 %1 次，未恢复峰高。</source>
+            <translation>  %1 possibly clipped readings. Peak heights remain censored.</translation>
+        </message>
+        <message>
+            <source>  大扫描仅导出求和图、模型和逐帧统计。</source>
+            <translation>  Large scan. Export includes sums, model and per-frame statistics only.</translation>
+        </message>
+        <message>
+            <source>当前扫描自监督学习。可选同一几何下的移动样品扫描。</source>
+            <translation>Self-supervised on this scan. You can add a moving-sample scan with matching geometry.</translation>
+        </message>
+        <message>
+            <source>  ·  %1 个位置  ·  %2 / %3 帧采用训练扫描</source>
+            <translation>  ·  %1 positions  ·  Training scan used in %2 / %3 frames</translation>
+        </message>
+        <message>
+            <source>  ·  无匹配，仅用当前扫描</source>
+            <translation>  ·  No match, using current scan only</translation>
+        </message>
+        <message>
+            <source>保护扩展 (px)</source>
+            <translation>Extra guard (px)</translation>
+        </message>
+        <message>
+            <source>在 4 像素基础半径上增加保护宽度。亮斑中心及保护区不参与回归。</source>
+            <translation>Extend the 4 px base radius. Peak centres and protected regions are excluded from regression.</translation>
+        </message>
+        <message>
+            <source>正在保护 %1 光斑，学习条纹并逐帧扣除…</source>
+            <translation>Protecting %1 spots, learning streaks and subtracting per frame…</translation>
+        </message>
+        <message>
+            <source>去空气散射 · %1 · %2 · 帧 %3–%4 · 保护 %5 个峰 · %6 帧采用训练扫描</source>
+            <translation>Remove Air Scattering · %1 · %2 · frames %3–%4 · %5 protected peaks · training scan used in %6 frames</translation>
+        </message>
+        <message>
+            <source>本底扣除方法</source>
+            <translation>Background method</translation>
         </message>
         <message>
             <source>正在生成叠加图和候选光斑…</source>
@@ -12451,8 +12779,8 @@ Choose another folder or save a total or near-edge text spectrum in Spectroscopy
             <translation>%1 · %2 · %3 · Frames %4–%5 · %6 zero dark channels · %7 candidates</translation>
         </message>
         <message>
-            <source>低q全场空气散射</source>
-            <translation>Low-q Full-field Air Scattering</translation>
+            <source>去空气散射</source>
+            <translation>Remove Air Scattering</translation>
         </message>
         <message>
             <source>打开扫描</source>
@@ -12688,5 +13016,182 @@ Choose another folder or save a total or near-edge text spectrum in Spectroscopy
         <message><source>PNG 图像 (*.png)</source><translation>PNG image (*.png)</translation></message>
         <message><source>图片文件名须以 .png 结尾。</source><translation>The image filename must end in .png.</translation></message>
         <message><source>无法保存图片到 %1。</source><translation>Could not save the image to %1.</translation></message>
+    </context>
+    <context>
+        <name>RoiReference</name>
+        <message>
+            <source>参考 ROI 文件过大。</source>
+            <translation>The reference ROI file is too large.</translation>
+        </message>
+        <message>
+            <source>参考 ROI 与 %1 的尺寸不符。</source>
+            <translation>Reference ROI dimensions do not match %1.</translation>
+        </message>
+        <message>
+            <source>当前探测器没有可用的参考位置。</source>
+            <translation>No reference positions are available for this detector.</translation>
+        </message>
+        <message>
+            <source>无参考位置</source>
+            <translation>No reference</translation>
+        </message>
+        <message>
+            <source>附近无可靠光斑</source>
+            <translation>No reliable spot nearby</translation>
+        </message>
+        <message>
+            <source>位置有歧义</source>
+            <translation>Ambiguous</translation>
+        </message>
+        <message>
+            <source>超出探测器</source>
+            <translation>Outside detector</translation>
+        </message>
+        <message>
+            <source>质心与掩膜不符</source>
+            <translation>Centroid outside mask bounds</translation>
+        </message>
+        <message>
+            <source>边缘已裁切</source>
+            <translation>Clipped at edge</translation>
+        </message>
+        <message>
+            <source>与 %1 共用像素</source>
+            <translation>Shares pixels with %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>RoiReferenceDialog</name>
+        <message>
+            <source>按参考位置粗配对</source>
+            <translation>Match Spots by Reference</translation>
+        </message>
+        <message>
+            <source>寻找临近光斑</source>
+            <translation>Find Nearby Spots</translation>
+        </message>
+        <message>
+            <source>全部识别结果</source>
+            <translation>All detections</translation>
+        </message>
+        <message>
+            <source>所选晶体</source>
+            <translation>Selected crystals</translation>
+        </message>
+        <message>
+            <source>匹配半径</source>
+            <translation>Radius</translation>
+        </message>
+        <message>
+            <source>估计模组平移</source>
+            <translation>Estimate module shift</translation>
+        </message>
+        <message>
+            <source>至少 4 对位置一致才估计模组平移。匹配半径限制平移后的残差。</source>
+            <translation>Estimate a shift from at least four consistent pairs. The radius limits the residual after shifting.</translation>
+        </message>
+        <message>
+            <source>放大所选</source>
+            <translation>Zoom to selection</translation>
+        </message>
+        <message>
+            <source>虚线为参考位置，绿色为勾选的掩膜。点击表格核对每个晶体。</source>
+            <translation>Dashed boxes show references. Green masks are checked. Select a row to inspect a crystal.</translation>
+        </message>
+        <message>
+            <source>虚线为原位置，绿色为勾选的建议。已有 ROI 优先于参考位置。</source>
+            <translation>Dashed boxes show starting positions. Green boxes are checked. Existing ROIs take precedence.</translation>
+        </message>
+        <message>
+            <source>采用</source>
+            <translation>Use</translation>
+        </message>
+        <message>
+            <source>晶体</source>
+            <translation>Crystal</translation>
+        </message>
+        <message>
+            <source>光斑</source>
+            <translation>Spot</translation>
+        </message>
+        <message>
+            <source>质心 X, Y</source>
+            <translation>Centre X, Y</translation>
+        </message>
+        <message>
+            <source>残差 / px</source>
+            <translation>Residual / px</translation>
+        </message>
+        <message>
+            <source>状态</source>
+            <translation>Status</translation>
+        </message>
+        <message>
+            <source>勾选建议</source>
+            <translation>Check Suggested</translation>
+        </message>
+        <message>
+            <source>全部取消勾选</source>
+            <translation>Uncheck All</translation>
+        </message>
+        <message>
+            <source>应用勾选</source>
+            <translation>Apply Checked</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>已勾选 %1 / %2 个晶体。未勾选的行保持原样。</source>
+            <translation>%1 of %2 crystals checked. Unchecked rows stay unchanged.</translation>
+        </message>
+        <message>
+            <source>建议采用</source>
+            <translation>Suggested</translation>
+        </message>
+        <message>
+            <source>没有待处理的晶体。</source>
+            <translation>No crystals to process.</translation>
+        </message>
+        <message>
+            <source>%1 · %2 · 模组平移 (%3) px</source>
+            <translation>%1 · %2 · Shift (%3) px</translation>
+        </message>
+    </context>
+    <context>
+        <name>RoiReferencePicker</name>
+        <message>
+            <source>参考位置</source>
+            <translation>Reference</translation>
+        </message>
+        <message>
+            <source>关闭</source>
+            <translation>Off</translation>
+        </message>
+        <message>
+            <source>请选择参考 ROI</source>
+            <translation>Choose a reference</translation>
+        </message>
+        <message>
+            <source>内置 · 2026-12-28</source>
+            <translation>Built-in · 2026-12-28</translation>
+        </message>
+        <message>
+            <source>载入参考…</source>
+            <translation>Load Reference…</translation>
+        </message>
+        <message>
+            <source>只读取有效晶体的位置和形状，不改变已有 ROI。</source>
+            <translation>Load the positions and shapes of valid crystals. Existing ROIs stay unchanged.</translation>
+        </message>
+        <message>
+            <source>选择参考 ROI</source>
+            <translation>Select Reference ROIs</translation>
+        </message>
+        <message>
+            <source>XRI ROI (*.roi.json *.json)</source>
+            <translation>XRI ROI (*.roi.json *.json)</translation>
+        </message>
     </context>
 </TS>

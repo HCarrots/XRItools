@@ -1,4 +1,6 @@
 #include "RoiDetectionDialog.h"
+#include "RoiReferenceDialog.h"
+#include "SpotMaskView.h"
 #include "CrystalRoi.h"
 #include "HdfFile.h"
 #include "WorkflowUi.h"
@@ -14,12 +16,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProgressBar>
-#include <QRubberBand>
 #include <QTimer>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSet>
 #include "Save.h"
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <functional>
@@ -39,104 +41,6 @@ QString packagedModel(const QString &name) {
     return path;
 }
 
-class MaskView final : public QGraphicsView {
-  public:
-    explicit MaskView(QGraphicsScene *scene) : QGraphicsView(scene) {
-        setDragMode(ScrollHandDrag);
-        setTransformationAnchor(AnchorUnderMouse);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    }
-    std::function<void(const QPoint &, QGraphicsItem *)> pick;
-    std::function<void(const QRect &)> boxDrawn;
-
-    void setBoxMode(bool enabled) {
-        boxMode = enabled;
-        if (band)
-            band->hide();
-        setDragMode(enabled ? NoDrag : ScrollHandDrag);
-        if (enabled)
-            viewport()->setCursor(Qt::CrossCursor);
-        else
-            viewport()->setCursor(Qt::OpenHandCursor);
-    }
-
-    void resetZoom(QRectF area = {}) {
-        fit = true;
-        focusArea = area.isEmpty() ? sceneRect() : area;
-        fitInView(focusArea, Qt::KeepAspectRatio);
-    }
-
-  protected:
-    void resizeEvent(QResizeEvent *event) override {
-        QGraphicsView::resizeEvent(event);
-        if (fit)
-            resetZoom(focusArea);
-    }
-    void wheelEvent(QWheelEvent *event) override {
-        if (!event->angleDelta().y())
-            return;
-        fit = false;
-        const double factor = event->angleDelta().y() > 0 ? 1.25 : .8;
-        const double zoom = transform().m11() * factor;
-        if (zoom >= .05 && zoom <= 64.)
-            scale(factor, factor);
-        event->accept();
-    }
-    void mousePressEvent(QMouseEvent *event) override {
-        press = event->position();
-        if (boxMode && event->button() == Qt::LeftButton) {
-            if (sceneRect().contains(mapToScene(press.toPoint()))) {
-                if (!band)
-                    band = new QRubberBand(QRubberBand::Rectangle, viewport());
-                band->setGeometry(QRect(press.toPoint(), QSize(1, 1)));
-                band->show();
-            }
-            event->accept();
-            return;
-        }
-        QGraphicsView::mousePressEvent(event);
-    }
-    void mouseMoveEvent(QMouseEvent *event) override {
-        if (boxMode && band && band->isVisible()) {
-            band->setGeometry(QRect(press.toPoint(), event->position().toPoint()).normalized());
-            event->accept();
-            return;
-        }
-        QGraphicsView::mouseMoveEvent(event);
-    }
-    void mouseReleaseEvent(QMouseEvent *event) override {
-        if (boxMode && event->button() == Qt::LeftButton) {
-            if (band && band->isVisible()) {
-                band->hide();
-                const auto pixelAt = [this](QPointF point) {
-                    const auto scenePoint = mapToScene(point.toPoint());
-                    return QPoint(int(std::floor(scenePoint.x())), int(std::floor(scenePoint.y())));
-                };
-                const auto a = pixelAt(press), b = pixelAt(event->position());
-                const auto box = QRect(QPoint(qMin(a.x(), b.x()), qMin(a.y(), b.y())),
-                                       QPoint(qMax(a.x(), b.x()), qMax(a.y(), b.y()))) & sceneRect().toRect();
-                if (boxDrawn && !box.isEmpty() && (event->position() - press).manhattanLength() >= 3.)
-                    boxDrawn(box);
-            }
-            event->accept();
-            return;
-        }
-        const auto position = mapToScene(event->position().toPoint());
-        QGraphicsView::mouseReleaseEvent(event);
-        if (event->button() == Qt::LeftButton &&
-            (event->position() - press).manhattanLength() < QApplication::startDragDistance() &&
-            sceneRect().contains(position) && pick)
-            pick({int(std::floor(position.x())), int(std::floor(position.y()))}, itemAt(event->position().toPoint()));
-    }
-
-  private:
-    QPointF press;
-    QRectF focusArea;
-    bool fit = true;
-    bool boxMode = false;
-    QRubberBand *band = nullptr;
-};
 class SpotLabel final : public QGraphicsSimpleTextItem {
   public:
     explicit SpotLabel(int id) : QGraphicsSimpleTextItem(QString::number(id)) {
@@ -162,6 +66,43 @@ class SpotLabel final : public QGraphicsSimpleTextItem {
         QGraphicsSimpleTextItem::paint(painter, option, widget);
     }
 };
+
+// The labels have a constant screen size. A full set of crystal names is
+// wider than the numeric ids, so place them in viewport pixels after a zoom.
+void placeCrystalLabels(SpotMaskView *view, const QVector<QGraphicsSimpleTextItem *> &labels,
+                        const QVector<QPointF> &centers) {
+    const double scale = view->transform().m11();
+    if (scale <= 0.)
+        return;
+    const auto area = view->sceneRect().size() * scale;
+    QVector<QRectF> occupied;
+    for (int i = 0; i < labels.size(); ++i) {
+        auto *label = labels[i];
+        auto font = label->font();
+        font.setPixelSize(std::clamp(qRound(13 * scale), 10, 13));
+        label->setFont(font);
+        const auto bounds = label->boundingRect();
+        const auto center = (centers[i] + QPointF(.5, .5)) * scale;
+        const double w = bounds.width(), h = bounds.height();
+        const double x = std::clamp(center.x() - w / 2, 0., std::max(0., area.width() - w));
+        QRectF chosen;
+        for (const double y : {center.y() + 5., center.y() - h - 5.}) {
+            if (y < 0. || y + h > area.height())
+                continue;
+            const QRectF box(x, y, w, h);
+            if (chosen.isEmpty())
+                chosen = box;
+            if (std::none_of(occupied.cbegin(), occupied.cend(), [&](const QRectF &r) { return r.intersects(box); })) {
+                chosen = box;
+                break;
+            }
+        }
+        if (chosen.isEmpty())
+            chosen = QRectF(x, center.y(), w, h);
+        occupied.append(chosen);
+        label->setPos((chosen.topLeft() - bounds.topLeft()) / scale);
+    }
+}
 } // namespace
 
 class RoiDetectionDialog::ResultPreview final : public QStackedWidget {
@@ -186,7 +127,7 @@ class RoiDetectionDialog::ResultPreview final : public QStackedWidget {
         actions->addWidget(dimensions);
         layout->addLayout(actions);
         scene = new QGraphicsScene(this);
-        view = new MaskView(scene);
+        view = new SpotMaskView(scene);
         view->setObjectName("SpotRoiPreview");
         view->setToolTip(RoiDetectionDialog::tr("滚轮缩放，拖动平移。点击光斑或编号可定位表格中的测量值。"));
         view->setBackgroundBrush(QColor(22, 28, 36));
@@ -289,7 +230,7 @@ class RoiDetectionDialog::ResultPreview final : public QStackedWidget {
     QWidget *page;
     QPushButton *fitSpots;
     QGraphicsScene *scene;
-    MaskView *view;
+    SpotMaskView *view;
     QGraphicsRectItem *selection = nullptr;
     QVector<QRect> boxes;
     QVector<QJsonArray> runs;
@@ -364,7 +305,7 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     auto choices = new QHBoxLayout;
     m_mode = new QComboBox;
     m_mode->setObjectName("SpotRoiFrameMode");
-    m_mode->addItems({tr("全部帧叠加（原始计数）"), tr("单帧（原始计数）")});
+    m_mode->addItems({tr("全部帧叠加"), tr("单帧")});
     m_frame = new QSpinBox;
     m_frame->setObjectName("SpotRoiFrame");
     m_frame->setEnabled(false);
@@ -381,6 +322,33 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     choices->addWidget(m_mode);
     choices->addWidget(new QLabel(tr("帧")));
     choices->addWidget(m_frame);
+    m_input = new QComboBox;
+    m_input->setObjectName("SpotRoiInput");
+    m_input->setAccessibleName(tr("当前探测器的识别输入"));
+    m_input->setMinimumContentsLength(15);
+    m_input->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_input->addItems({tr("原始计数"), tr("去空气散射 · 自学习"), tr("去空气散射 · 选训练扫描…")});
+    choices->addWidget(m_input);
+    connect(m_input, &QComboBox::activated, this, [this](int index) {
+        const int d = detector();
+        if (d < 0 || isBusy())
+            return;
+        if (index == 2) {
+            const auto path = QFileDialog::getOpenFileName(
+                this, tr("选择移动样品训练扫描"), QFileInfo(m_source).absolutePath(),
+                tr("扫描文件 (*.nxs *.h5 *.hdf5)"));
+            if (path.isEmpty()) {
+                updateDetectionInput();
+                return;
+            }
+            m_training[d] = path;
+        } else if (index <= 1) {
+            m_training[d].clear();
+        }
+        m_useAir[d] = index != 0;
+        updateDetectionInput();
+        emit edited();
+    });
     choices->addStretch();
     auto backend = new QLabel(tr("Mask R-CNN · C++ / CPU"));
     backend->setObjectName("SpotRoiBackend");
@@ -448,6 +416,9 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     m_load = WorkflowUi::button("folder-open", tr("合并已有 ROI…"));
     m_load->setObjectName("LoadSpotRoiBaseline");
     m_load->setToolTip(tr("可选择一份或多份兼容的 ROI 方案，补齐未设置的晶体。"));
+    m_matchReference = WorkflowUi::button("crosshair", tr("参考粗配对…"));
+    m_matchReference->setObjectName("MatchReferenceSpotRois");
+    m_matchReference->setToolTip(tr("按参考位置给未设置晶体推荐识别掩膜。先预览，再应用。"));
     m_message = new QLabel;
     m_message->setObjectName("SpotRoiStatus");
     m_message->setWordWrap(true);
@@ -455,6 +426,7 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     m_message->setTextInteractionFlags(Qt::TextSelectableByMouse);
     footer->addWidget(m_matchSaved);
     footer->addWidget(m_load);
+    footer->addWidget(m_matchReference);
     footer->addWidget(m_message, 1);
     root->addLayout(footer);
     connect(m_detector, &QComboBox::currentIndexChanged, this, &RoiDetectionDialog::changeDetector);
@@ -480,6 +452,7 @@ RoiDetectionDialog::RoiDetectionDialog(const QString &source, QWidget *parent)
     });
     connect(m_matchSaved, &QPushButton::clicked, this, &RoiDetectionDialog::loadReports);
     connect(m_load, &QPushButton::clicked, this, &RoiDetectionDialog::loadSchemes);
+    connect(m_matchReference, &QPushButton::clicked, this, &RoiDetectionDialog::matchReference);
     connect(m_matchCurrent, &QPushButton::clicked, this, &RoiDetectionDialog::showReview);
     connect(&m_process, &QProcess::finished, this, &RoiDetectionDialog::completed);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -556,6 +529,8 @@ void RoiDetectionDialog::inspectSource() {
     m_detector->clear();
     m_overlays = {};
     m_previewPng = {};
+    m_useAir = {};
+    m_training = {};
     m_savedPath.clear();
     if (QFileInfo(m_source).isFile()) {
         for (int i = 0; i < 2; ++i) {
@@ -595,6 +570,12 @@ QJsonObject RoiDetectionDialog::currentDraft() const {
     entry["frame"] = m_mode->currentIndex() == 1 ? m_frame->value() : -1;
     entry["score"] = m_score->value();
     entry["threshold"] = m_maskThreshold->value();
+    QJsonObject air;
+    for (int d = 0; d < 2; ++d)
+        if (m_useAir[d])
+            air[SpotRoiPlan::name(d)] = QJsonObject{{"source_path", m_training[d]}};
+    if (!air.isEmpty())
+        entry["air_inputs"] = air;
     if (!m_savedPath.isEmpty())
         entry["scheme_path"] = m_savedPath;
     return entry;
@@ -660,7 +641,13 @@ void RoiDetectionDialog::restoreCurrentDraft() {
         m_frame->setValue(std::max(0, frame));
         m_score->setValue(entry["score"].toDouble(.55));
         m_maskThreshold->setValue(entry["threshold"].toDouble(.50));
+        const auto air = entry["air_inputs"].toObject();
+        for (int d = 0; d < 2; ++d) {
+            m_useAir[d] = air.contains(SpotRoiPlan::name(d));
+            m_training[d] = air[SpotRoiPlan::name(d)].toObject()["source_path"].toString();
+        }
     }
+    updateDetectionInput();
     updateFrameRange();
     setRunning(false);
     displayDetection();
@@ -697,9 +684,25 @@ void RoiDetectionDialog::updateFrameRange() {
                            m_frame->value() < std::min(m_detector->itemData(0).toInt(), m_detector->itemData(1).toInt())));
 }
 
+void RoiDetectionDialog::updateDetectionInput() {
+    const int d = detector();
+    const QSignalBlocker blocker(m_input);
+    if (m_input->count() > 3)
+        m_input->removeItem(3);
+    const bool ml = d >= 0 && m_useAir[d];
+    const auto path = ml ? m_training[d] : QString{};
+    if (!path.isEmpty())
+        m_input->addItem(tr("去空气散射 · %1").arg(QFileInfo(path).completeBaseName().section('_', 0, 0)));
+    m_input->setCurrentIndex(!ml ? 0 : path.isEmpty() ? 1 : 3);
+    m_input->setEnabled(d >= 0);
+    m_input->setToolTip(tr("只影响当前探测器的下一次识别。机器学习从光斑外估计本底，可另选相同几何的移动样品扫描。") +
+                        (path.isEmpty() ? QString{} : "\n" + QDir::toNativeSeparators(path)));
+}
+
 void RoiDetectionDialog::changeDetector() {
     const bool matching = reviewing();
     removeReview();
+    updateDetectionInput();
     updateFrameRange();
     displayDetection();
     if (matching)
@@ -741,6 +744,10 @@ void RoiDetectionDialog::updateProgress() {
     m_use->setEnabled(!isBusy() && QFileInfo(m_savedPath).isFile());
     m_matchCurrent->setEnabled(!isBusy() && d >= 0 &&
                               (!m_plan.detection(d).report.isEmpty() || m_plan.hasAssignments()));
+    bool canMatch = false;
+    for (int i = 0; i < 2; ++i)
+        canMatch |= !m_plan.detection(i).masks.isEmpty() && p.confirmed[i] < SpotRoiPlan::count(i);
+    m_matchReference->setEnabled(!isBusy() && canMatch);
 }
 
 void RoiDetectionDialog::run(bool both) {
@@ -787,8 +794,14 @@ void RoiDetectionDialog::startWorker() {
          << "--weights" << QFileInfo(weights).absoluteFilePath() << "--score" << QString::number(m_score->value())
          << "--mask-threshold" << QString::number(m_maskThreshold->value())
          << "--output" << m_work->filePath("spots.json") << "--preview" << m_work->filePath("spots.png");
+    if (m_useAir[m_runningDetector]) {
+        args << "--air-ml";
+        if (!m_training[m_runningDetector].isEmpty())
+            args << "--air-grid" << QFileInfo(m_training[m_runningDetector]).absoluteFilePath();
+    }
     m_table->setRowCount(0);
-    m_preview->setText(tr("%1 · 正在生成掩膜…").arg(name));
+    m_preview->setText((m_useAir[m_runningDetector] ? tr("%1 · 正在去空气散射并生成掩膜…")
+                                                   : tr("%1 · 正在生成掩膜…")).arg(name));
     UiTheme::setStatus(m_message, tr("%1 · 正在启动识别…").arg(name), UiTheme::Tone::Ready);
     m_process.setWorkingDirectory(m_work->path());
     SpotWorker::start(m_process, args);
@@ -911,6 +924,15 @@ void RoiDetectionDialog::displayDetection() {
                                      .arg(object.value("detector").toString(),
                                           frame < 0 ? tr("全部帧求和") : tr("第 %1 帧").arg(frame))
                                      .arg(spots.size()));
+    const auto air = object["air_correction"].toObject();
+    if (!air.isEmpty()) {
+        auto text = m_message->text() + tr(" · 增强定位，净图积分");
+        if (air.contains("training_source"))
+            text += tr(" · %1 帧采用训练扫描").arg(air["grid_matched_frames"].toInt());
+        if (air["suspected_clipped_readings"].toDouble() > 0.)
+            text += tr(" · 有疑似截顶");
+        m_message->setText(text);
+    }
     const auto &other = m_plan.detection(1 - d);
     if (!other.report.isEmpty())
         m_message->setText(m_message->text() + tr("   ·   %1 已识别 %2 个").arg(SpotRoiPlan::name(1 - d)).arg(other.ids.size()));
@@ -951,10 +973,60 @@ void RoiDetectionDialog::loadReports() {
         const QSignalBlocker blocked(m_detector);
         m_detector->setCurrentText(SpotRoiPlan::name(first));
     }
+    updateDetectionInput();
     updateFrameRange();
     displayDetection();
     showReview();
     emit edited();
+}
+
+void RoiDetectionDialog::matchReference() {
+    if (isBusy())
+        return;
+    RoiReferenceDialog::Input input;
+    input.current = m_plan.rois();
+    input.source = m_source;
+    input.referencePath = m_referencePath;
+    for (int d = 0; d < 2; ++d) {
+        input.sizes.append(m_plan.size(d));
+        const auto &detection = m_plan.detection(d);
+        if (detection.masks.isEmpty())
+            continue;
+        input.images[d] = m_overlays[d].toImage();
+        input.spots[d] = RoiReference::detectedSpots(detection);
+        for (int i = SpotRoiPlan::first(d); i < SpotRoiPlan::first(d) + SpotRoiPlan::count(d); ++i)
+            if (input.current.items()[i].state == RoiState::Pending)
+                input.rows.append(i);
+    }
+    RoiReferenceDialog preview(std::move(input), this);
+    const auto result = preview.exec();
+    m_referencePath = preview.referencePath();
+    if (result != QDialog::Accepted)
+        return;
+    const auto matches = preview.checked();
+    if (matches.isEmpty())
+        return;
+    auto next = m_plan;
+    QString error;
+    for (const auto &p : matches) {
+        const int d = int(p.row >= SpotRoiPlan::first(1));
+        if (next.rois().items()[p.row].state != RoiState::Pending ||
+            !next.assign(d, p.row - SpotRoiPlan::first(d), p.spot.index, error)) {
+            UiTheme::setStatus(m_message, error.isEmpty() ? tr("匹配状态已改变，请重新预览。") : error,
+                               UiTheme::Tone::Warning);
+            return;
+        }
+    }
+    m_plan = std::move(next);
+    markEdited();
+    const auto active = detector();
+    if (std::none_of(matches.cbegin(), matches.cend(), [active](const auto &p) { return int(p.row >= 60) == active; }))
+        m_detector->setCurrentText(SpotRoiPlan::name(int(matches.first().row >= 60)));
+    if (reviewing())
+        emit assignmentsChanged();
+    else
+        showReview();
+    UiTheme::setStatus(m_message, tr("已按参考位置配对 %1 个光斑，请核对晶体编号。").arg(matches.size()));
 }
 
 void RoiDetectionDialog::loadSchemes() {
@@ -1087,8 +1159,9 @@ void RoiDetectionDialog::showReview() {
     QPen outlinePen(QColor(250, 203, 80), 2);
     outlinePen.setCosmetic(true);
     auto outline = scene->addRect({}, outlinePen);
-    auto view = new MaskView(scene);
+    auto view = new SpotMaskView(scene);
     view->setObjectName("SpotRoiMaskView");
+    view->zoomChanged = [view, labels, centers] { placeCrystalLabels(view, labels, centers); };
     view->setToolTip(tr("选择晶体后，点击对应光斑。"));
     auto previewGroup = new QGroupBox(SpotRoiPlan::name(d));
     auto previewLayout = new QVBoxLayout(previewGroup);
@@ -1181,7 +1254,7 @@ void RoiDetectionDialog::showReview() {
             }
         }
     };
-    auto refresh = [this, d, first, count, base, hasPreview, masks, centers, ids, labels, image, table,
+    auto refresh = [this, d, first, count, base, hasPreview, masks, view, ids, labels, image, table,
                     pending, showSelection] {
         const auto matches = m_plan.matches(d);
         const auto &output = m_plan.rois();
@@ -1193,7 +1266,6 @@ void RoiDetectionDialog::showReview() {
                 for (const auto &pixel : masks[i])
                     picture.setPixelColor(pixel, color);
             }
-            labels[i]->setPos(centers[i] + QPointF(.5, .5));
             labels[i]->setBrush(row >= 0 ? QColor(255, 238, 132) : Qt::white);
             labels[i]->setText(row >= 0 ? output.items()[first + row].label : QString::number(ids[i]));
         }
@@ -1223,6 +1295,7 @@ void RoiDetectionDialog::showReview() {
         painter.end();
         pending->setEnabled(anyPending);
         image->setPixmap(QPixmap::fromImage(picture));
+        view->zoomChanged();
         showSelection();
     };
     connect(this, &RoiDetectionDialog::assignmentsChanged, review, refresh);

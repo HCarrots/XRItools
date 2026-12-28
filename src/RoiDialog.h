@@ -14,6 +14,8 @@ class QSpinBox;
 class QCheckBox;
 class QPushButton;
 class QGroupBox;
+class RoiReferencePicker;
+class QToolButton;
 class RoiDialog : public QDialog {
     Q_OBJECT
   public:
@@ -44,11 +46,26 @@ class RoiDialog : public QDialog {
     void selectRow();
     QVector<int> selectedRows() const;
     void assign(int detector, const QRect &rect);
+    void selectModule(int module);
+    void translateModule(const QPoint &step);
+    void adoptReference();
+    void centerOnPixel(int detector, const QPoint &pixel);
+    void findNearby();
+    void commitEdit(const CrystalRois &next, const QString &message = {});
+    void undo();
+    const CrystalRoi &seed(int row) const;
     void nextPending();
-    void storeDraft();
+    bool storeDraft();
     void updateProfiles();
     QString m_file, m_draftPath, m_workspaceScheme;
     CrystalRois m_rois;
+    QVector<CrystalRois> m_history;
+    RoiReferencePicker *m_reference = nullptr;
+    QComboBox *m_module = nullptr;
+    QSpinBox *m_step = nullptr;
+    QCheckBox *m_clip = nullptr;
+    QPushButton *m_adopt = nullptr, *m_find = nullptr, *m_undo = nullptr, *m_selectModule = nullptr;
+    QToolButton *m_arrows[4]{};
     QVector<QSize> m_sizes;
     QVector<quint64> m_frames;
     ScientificPlot *m_plots[2]{};

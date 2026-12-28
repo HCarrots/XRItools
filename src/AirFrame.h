@@ -2,6 +2,15 @@
 #include "AirImage.h"
 
 namespace AirImage {
+namespace detail {
+// Shared detector checks and display-only filtering. A learned model builds
+// its own exclusion mask after inspecting the sum, before visiting the frames.
+double inspectSum(Result &out, const double *counts, const std::atomic_bool *cancel);
+std::vector<double> locator(const Result &out, const double *counts, const std::atomic_bool *cancel);
+void finishMarkers(Result &out, const double *rawSum, double typical, double threshold,
+                   const std::atomic_bool *cancel, const std::vector<double> *locatorInput = nullptr);
+} // namespace detail
+
 // Frame-local dark-channel processing. The only state passed between frames
 // consists of accumulated output images and diagnostics, never a fitted model.
 class FrameReducer {

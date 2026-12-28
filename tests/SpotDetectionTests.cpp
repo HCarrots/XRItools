@@ -27,6 +27,21 @@ void rectangle(const Consume &consume, float score, int x, int y, int w, int h) 
 class SpotDetectionTests : public QObject {
     Q_OBJECT
   private slots:
+    void learnedBackgroundIsSubtractedExactlyOnce() {
+        std::vector<double> raw(256, 40.), bg(256, 40.);
+        raw[119] = 18.;
+        raw[120] = 35.;
+        raw[121] = 14.;
+        bg[119] = 12.;
+        bg[120] = 17.;
+        bg[121] = 19.;
+        const auto result = measure({raw.data(), 16, 16}, {.9f, {119, 120, 121}, false}, bg.data());
+        QCOMPARE(result["integrated_counts"].toDouble(), 67.);
+        QCOMPARE(result["net_counts"].toDouble(), 19.);
+        QCOMPARE(result["background_per_pixel"].toDouble(), 16.);
+        QCOMPARE(result["centroid_xy"].toArray().first().toDouble(), 7.75);
+    }
+
     void detectorFrames() {
         QTemporaryDir dir;
         const auto path = dir.filePath("stack.nxs");

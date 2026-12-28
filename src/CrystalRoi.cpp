@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 struct TextRoi {
@@ -150,6 +151,36 @@ CrystalRois::CrystalRois() {
                                 RoiState::Pending,
                                 {}});
 }
+// Only shared pixels count. Bounding boxes of two disjoint masks may intersect.
+bool CrystalRoi::sharesPixels(const CrystalRoi &b) const {
+    const auto &a = *this;
+    if (!a.rect.intersects(b.rect))
+        return false;
+    if (a.mask.isEmpty() && b.mask.isEmpty())
+        return true;
+    if (a.mask.isEmpty() || b.mask.isEmpty()) {
+        const auto &points = a.mask.isEmpty() ? b.mask : a.mask;
+        const auto &box = a.mask.isEmpty() ? a.rect : b.rect;
+        return std::any_of(points.cbegin(), points.cend(), [&](QPoint p) { return box.contains(p); });
+    }
+    // CrystalRois guarantees row-major order, so no detector-sized buffer is needed.
+    auto i = a.mask.cbegin(), j = b.mask.cbegin();
+    while (i != a.mask.cend() && j != b.mask.cend()) {
+        if (*i == *j)
+            return true;
+        if (i->y() < j->y() || (i->y() == j->y() && i->x() < j->x()))
+            ++i;
+        else
+            ++j;
+    }
+    return false;
+}
+
+QPointF CrystalRoi::center() const {
+    // Integer coordinates denote pixel centres, including for even-sized boxes.
+    return (QPointF(rect.topLeft()) + QPointF(rect.bottomRight())) / 2.;
+}
+
 bool CrystalRois::assign(int row, const QRect &rect, const QSize &size) {
     if (row < 0 || row >= m_items.size() || rect.width() <= 0 || rect.height() <= 0 ||
         !QRect(QPoint(0, 0), size).contains(rect))
@@ -177,6 +208,49 @@ bool CrystalRois::assignMask(int row, const QVector<QPoint> &mask, const QSize &
     m_items[row].mask = mask;
     return true;
 }
+bool CrystalRois::assignGeometry(int row, const CrystalRoi &roi, const QSize &size, QPoint delta, bool clip) {
+    const QRect detector(QPoint(), size);
+    const auto box = roi.rect.translated(delta);
+    if (roi.rect.isEmpty() || size.isEmpty() || (!clip && !detector.contains(box)))
+        return false;
+    if (roi.mask.isEmpty())
+        return assign(row, box & detector, size);
+    QVector<QPoint> shifted;
+    shifted.reserve(roi.mask.size());
+    for (const auto &p : roi.mask)
+        if (!clip || detector.contains(p + delta))
+            shifted.append(p + delta);
+    return assignMask(row, shifted, size);
+}
+
+bool CrystalRois::translateModule(int module, QPoint delta, const QVector<QSize> &sizes, bool clip,
+                                  QString &error) {
+    error.clear();
+    if (module < 0 || module >= m_items.size() / ModuleSize || delta.isNull())
+        return false;
+    // Prepare the whole move first. Never change only the in-bounds part of a module.
+    auto next = *this;
+    bool moved = false;
+    for (int i = module * ModuleSize; i < (module + 1) * ModuleSize; ++i) {
+        const auto &roi = std::as_const(m_items)[i];
+        if (roi.rect.isEmpty())
+            continue;
+        if (!next.assignGeometry(i, roi, sizes.value(i < 60 ? 0 : 1), delta, clip)) {
+            error = clip ? QCoreApplication::translate("CrystalRoi", "%1 将完全移出探测器，整组未移动。").arg(roi.label)
+                         : QCoreApplication::translate("CrystalRoi", "%1 将越界，整组未移动。可减小步长或勾选“允许裁边”。").arg(roi.label);
+            return false;
+        }
+        next.m_items[i].state = roi.state;
+        moved = true;
+    }
+    if (!moved) {
+        error = QCoreApplication::translate("CrystalRoi", "本模组还没有 ROI。可先选中本组并采用参考位置。");
+        return false;
+    }
+    *this = std::move(next);
+    return true;
+}
+
 void CrystalRois::invalidate(int row) {
     if (row >= 0 && row < m_items.size())
         m_items[row].state = RoiState::Invalid;
