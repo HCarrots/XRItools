@@ -16,7 +16,8 @@ struct SpectrumSeries {
     QString sourcePath;
     QString displayName;
     QString channel;
-    QString colorKey = QStringLiteral("#000000");
+    QString colorKey = QStringLiteral("#1966ad");
+    QString legend; // Optional English figure label; the original name is retained.
     QString marker = QStringLiteral("none");
     double lineWidth = 2;
     bool visible = true;
@@ -31,8 +32,9 @@ struct SpectrumSeries {
     int smoothingWindow = 0;
     int smoothingOrder = 2;
     bool showOriginalPoints = true;
-    QString plotLabel() const {
-        QString title = displayName;
+    QString plotLabel(QString title = {}) const {
+        if (title.isEmpty())
+            title = displayName;
         if (smoothingWindow)
             title += QStringLiteral("  [SG %1/%2]").arg(smoothingWindow).arg(smoothingOrder);
         if (energyShiftEv != 0.)

@@ -13,6 +13,7 @@
 #include "UiTheme.h"
 #include "compare/ProjectWindow.h"
 #include "prediction/PredictionPage.h"
+#include "qmerge/QMergePage.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QCommandLineParser>
@@ -62,6 +63,8 @@ int main(int argc, char *argv[]) {
     parser.addOption({"roi-profiles", "Show X/Y line profiles on the ROI page"});
     parser.addOption({"spectroscopy", "Open the spectroscopy workbench"});
     parser.addOption({"prediction", "Open Spectrum Prediction in the main window"});
+    parser.addOption({"q-merge", "Open Multi-angle q Merge in the main window"});
+    parser.addOption({"q-source", "Add a spectroscopy export to q Merge (repeat for more angles)", "path"});
     parser.addOption(
         {"air-scattering", "Open the Remove Air Scattering tool for detector images (default MINIPIX)"});
     parser.addOption(
@@ -220,6 +223,8 @@ int main(int argc, char *argv[]) {
         spectroscopy = window.openSpectroscopy();
     if (parser.isSet("prediction"))
         window.openPrediction();
+    if (parser.isSet("q-merge") || parser.isSet("q-source"))
+        window.openQMerge()->addPaths(parser.values("q-source"));
     if (openAir)
         window.openAirBackground(true, initialAirMethod, training);
     if (parser.isSet("bond-result")) {
@@ -242,6 +247,10 @@ int main(int argc, char *argv[]) {
     }
     if (parser.isSet("smoke-test")) {
         QPointer<prediction::PredictionPage> predictionPage = window.findChild<prediction::PredictionPage *>();
+        QPointer<QMergePage> qMerge;
+        for (auto *page : window.findChildren<QMergePage *>())
+            if (page->isVisible())
+                qMerge = page;
         QPointer<AirImageWorkspace> air;
         for (auto *page : window.findChildren<AirImageWorkspace *>())
             if (page->isVisible())
@@ -259,7 +268,7 @@ int main(int argc, char *argv[]) {
         QObject::connect(
             timer, &QTimer::timeout, &window,
             [&window, &app, timer, directory, attempts, roiEditor, spectroscopy, imaging, bond, comparison,
-             predictionPage, automatic, air, startupOk, carbon, waterfall, sum] {
+             predictionPage, automatic, air, qMerge, startupOk, carbon, waterfall, sum] {
                 if (++*attempts > 1200) {
                     timer->stop();
                     delete attempts;
@@ -268,6 +277,7 @@ int main(int argc, char *argv[]) {
                 }
                 if (window.isReading() || (roiEditor && roiEditor->isLoading()) || (bond && bond->isBusy()) ||
                     (comparison && comparison->isBusy()) || (predictionPage && predictionPage->isBusy()) ||
+                    (qMerge && qMerge->isBusy()) ||
                     (spectroscopy && spectroscopy->isBusy()) ||
                     (automatic && automatic->isBusy()) || (air && air->isBusy()))
                     return;
@@ -287,7 +297,10 @@ int main(int argc, char *argv[]) {
                                              : ((imaging && imaging->hasResult()) ||
                                                 restoredSpectrum ||
                                                 (sumOk && data.error.isEmpty() && !data.values.isEmpty())));
-                if (comparison)
+                if (qMerge)
+                    ok = startupOk && qMerge->isVisible() && qMerge->window() == &window &&
+                         window.grab().save(directory + "/window.png") && (!qMerge->hasSources() || qMerge->result());
+                else if (comparison)
                     ok = startupOk && comparison->isVisible() && window.grab().save(directory + "/window.png");
                 else if (air) {
                     const auto image = air->frame();
@@ -334,6 +347,9 @@ int main(int argc, char *argv[]) {
                                     frame->first(), frame->last(), int(frame->field.spots.size()), frame->field.invalidCount);
                 } else if (predictionPage)
                     std::printf("%s: Spectrum Prediction\n", ok ? "PASS" : "FAIL");
+                else if (qMerge)
+                    std::printf("%s: Multi-angle q Merge (%d bins)\n", ok ? "PASS" : "FAIL",
+                                qMerge->result() ? int(qMerge->result()->bins.size()) : 0);
                 else if (automatic)
                     std::printf("%s: Automatic ROI\n", ok ? "PASS" : "FAIL");
                 else if (comparison) {

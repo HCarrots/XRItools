@@ -7,6 +7,7 @@
 #include "Save.h"
 #include "SpectrumFixture.h"
 #include "SpectrumProcessing.h"
+#include "qmerge/QMerge.h"
 #include <QCoreApplication>
 #include <QDirIterator>
 #include <QJsonArray>
@@ -117,7 +118,8 @@ QJsonObject fingerprint(const QDir &directory, const QString &scratch) {
                 addJsonStructure(signature, embedded, path + diagnostic);
                 item.insert("embedded_diagnostics", signature);
             }
-        } else if (relative.endsWith(".json") || relative.endsWith(".txt") || relative.endsWith(".log")) {
+        } else if (relative.endsWith(".json") || relative.endsWith(".txt") || relative.endsWith(".log") ||
+                   relative.endsWith(".tsv")) {
             auto content = read(path);
             content.replace(scratch.toUtf8(), "$FIXTURE");
             content.replace("\r\n", "\n");
@@ -175,6 +177,18 @@ void checkManifestsAndStrip(QJsonObject &actual) {
 
 const QJsonObject fixtureZeroSources{{"1_test", "table"}, {"2_second", "table"}};
 
+// All three scans in this fixture start with valid counts, including the descending scan.
+QJsonObject expectedFirstFrameFilter() {
+    const auto record = [](const QString &role, const QString &file, double energy) {
+        return QJsonObject{{"role", role}, {"file", file}, {"energy_keV", energy}, {"omitted_crystals", QJsonArray{}}};
+    };
+    return {{"sample", true}, {"elastic", true}, {"frame_index", 0},
+            {"criterion", "integrated_counts_equal_zero_before_air_subtraction"}, {"integration", "filtered"},
+            {"scans", QJsonArray{record("elastic", "1_scan_20261106000000_1.nxs", 9.680),
+                                 record("sample", "2_scan_20261106000000_1.nxs", 9.685),
+                                 record("sample", "3_scan_20261106000000_1.nxs", 9.685 + .010)}}};
+}
+
 QJsonObject permittedChanges(QJsonObject expected) {
     // P2 renames three IXS artifacts, removes duplicate spectroscopy exports by default,
     // and adds versioned root schema attributes. All other nodes still come from P0.
@@ -217,6 +231,27 @@ QJsonObject permittedChanges(QJsonObject expected) {
     auto spectroscopy = expected["spectroscopy"].toObject();
     for (const auto &path : {"spectrum_info.txt", "VB-A1_data.txt", "VB-A2_data.txt", "VD-A1_data.txt"})
         spectroscopy.remove(path);
+    // Only the new processing record may extend the existing JSON fingerprint.
+    auto info = spectroscopy["spectrum_info.json"].toObject();
+    const QJsonObject addition{{"first_frame_filter", expectedFirstFrameFilter()}};
+    QSet<QString> addedKeys, schemas;
+    jsonStructure(addition, {}, addedKeys, schemas);
+    auto fields = info["keys"].toVariant().toStringList();
+    fields.append(addedKeys.values());
+    fields.sort();
+    info["keys"] = QJsonArray::fromStringList(fields);
+    // Drop the outer "{\n" and "}\n" and add the separating comma.
+    info["normalized_bytes"] = info["normalized_bytes"].toInteger() + QJsonDocument(addition).toJson().size() - 3;
+    spectroscopy["spectrum_info.json"] = info;
+    // Standalone step 5 files also carry the acquisition geometry and scan
+    // count in the existing optional processing_json field.
+    auto spectrum = spectroscopy["spectra.h5"].toObject();
+    auto nodes = spectrum["hdf5"].toObject();
+    nodes["/entry/spectrum/processing_json"] = QJsonObject{{"dtype", "UTF-8 / variable string"},
+                                                          {"attributes", QJsonArray{}},
+                                                          {"shape", QJsonArray{}}};
+    spectrum["hdf5"] = nodes;
+    spectroscopy["spectra.h5"] = spectrum;
     expected["spectroscopy"] = spectroscopy;
 
     using Type = ConfigDoc::Type;
@@ -236,7 +271,7 @@ QJsonObject permittedChanges(QJsonObject expected) {
         {"ixs", "volume_inputs/bond_inputs.h5", Type::BondInputs, 14464},
         {"ixs", "volume_inputs/calibration.h5", Type::BondCalibration, 0},
         {"near-edge", "edge.h5", Type::SpectrumHdf, 21702},
-        {"spectroscopy", "spectra.h5", Type::SpectrumHdf, 20172},
+        {"spectroscopy", "spectra.h5", Type::SpectrumHdf, 21618},
     };
     for (const auto &change : roots) {
         auto files = expected[change.workflow].toObject();
@@ -429,6 +464,25 @@ QJsonObject capture(const QTemporaryDir &scratch) {
     QString error;
     const bool saved = Spectroscopy::saveResult(spectra, settings, calibration, scans, spectrum, &error);
     require(saved, error);
+    const auto info = QJsonDocument::fromJson(read(QDir(spectra).filePath("spectrum_info.json"))).object();
+    require(info["first_frame_filter"].toObject() == expectedFirstFrameFilter(),
+            "First-frame settings or recorded acquisition order changed");
+
+    const auto merged = scratch.filePath("q-merge-output");
+    const QVector<QMerge::Source> states{QMerge::read({spectra})};
+    const auto standalone = scratch.filePath("single-setting.h5");
+    require(QFile::copy(QDir(spectra).filePath("spectra.h5"), standalone), "Cannot copy standalone spectrum");
+    const auto isolated = QMerge::read({standalone});
+    require(isolated.summedScans == scans.size() && !isolated.angles.isEmpty() &&
+                isolated.crystals.size() == states[0].crystals.size(),
+            "Standalone spectrum lost scan count or geometry");
+    for (qsizetype i = 0; i < isolated.crystals.size(); ++i)
+        require(std::abs(isolated.crystals[i].dq - states[0].crystals[i].dq) < 1.e-10,
+                "Standalone spectrum changed crystal q width");
+    QMerge::Settings binning;
+    binning.maxGap = 1;
+    QMerge::save(merged, states, QMerge::merge(states, binning, stop), stop);
+    require(!RunDirectory::open(merged, "q_merge").legacy, "Missing q merge manifest");
 
     const QDir edge(scratch.filePath("edge-output"));
     require(QDir().mkpath(edge.path()), edge.path());
@@ -454,6 +508,7 @@ QJsonObject capture(const QTemporaryDir &scratch) {
     require(!airLayout.legacy && QFileInfo::exists(airLayout.path("frames.csv")), "Missing per-frame air results");
 
     return {{"air_image", fingerprint(QDir(airOutput), scratch.path())},
+            {"q_merge", fingerprint(QDir(merged), scratch.path())},
             {"imaging", fingerprint(QDir(result.directory), scratch.path())},
             {"imaging-reports", fingerprint(reports, scratch.path())},
             {"ixs", fingerprint(ixs, scratch.path())},

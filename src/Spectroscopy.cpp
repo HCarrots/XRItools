@@ -1,5 +1,6 @@
 #include "Spectroscopy.h"
 #include "AnalyzerGeometry.h"
+#include "ScanEnergy.h"
 #include <QCoreApplication>
 #include "SpectrumProcessing.h"
 #include <QDateTime>
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <numeric>
+#include <utility>
 
 namespace {
 constexpr qsizetype maxPixelSpectraValues = 8'000'000;
@@ -85,18 +87,10 @@ SpectrumScan scanAxes(const QString &file, const QString &requestedEnergy, const
     int count = int(scan.energyKev.size());
     if (count < 2)
         fail(QCoreApplication::translate("Spectroscopy", "能量扫描至少需要两个点。"));
-    int direction = 0;
-    for (int i = 0; i < count; ++i) {
-        if (!std::isfinite(scan.energyKev[i]) || scan.energyKev[i] <= 0)
-            fail(QCoreApplication::translate("Spectroscopy", "能量轴包含非有限值或非正能量。"));
-        if (i) {
-            double d = scan.energyKev[i] - scan.energyKev[i - 1];
-            int sign = d > 0 ? 1 : d < 0 ? -1 : 0;
-            if (!sign || (direction && direction != sign))
-                fail(QCoreApplication::translate("Spectroscopy", "能量必须严格单调；重复或多维网格数据不能直接作为一维谱处理。"));
-            direction = sign;
-        }
-    }
+    // Frame indices, including repeats, must stay aligned with both detectors.
+    // Build a separate ordered grid only where interpolation requires one.
+    ScanEnergy::validate(scan.energyKev);
+    scan.warnings = ScanEnergy::inspect(scan.energyKev).metadata();
     scan.i0Path = normalize ? monitorPath : QString();
     scan.i0Before = normalize ? vectorData(file, scan.i0Path, count) : QVector<double>(count, 1);
     for (double &v : scan.i0Before)
@@ -117,6 +111,7 @@ SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, Sca
                          elastic ? settings.elasticI0 : settings.xrsI0, normalize);
     const int count = int(scan.energyKev.size());
     QVector<double> repairWeight(count, -1.);
+    QJsonArray midpointRepairs;
     if (normalize && !elastic && settings.repairGlitches) {
         if (!(settings.glitchDropFraction > 0 && settings.glitchDropFraction < 1))
             fail(QCoreApplication::translate("Spectroscopy", "I0 跌幅阈值须介于 0% 与 100% 之间。"));
@@ -125,14 +120,21 @@ SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, Sca
             const double a = scan.i0Before[i - 1], b = scan.i0Before[i], c = scan.i0Before[i + 1];
             if (std::isfinite(a) && a > 0 && std::isfinite(c) && c > 0 &&
                 (!std::isfinite(b) || b < ratio * std::min(a, c))) {
-                const double w = (scan.energyKev[i] - scan.energyKev[i - 1]) /
-                                 (scan.energyKev[i + 1] - scan.energyKev[i - 1]);
+                const double left = scan.energyKev[i - 1], right = scan.energyKev[i + 1], e = scan.energyKev[i];
+                // A plateau or a reversal may put both neighbours at the same
+                // energy or outside a bracket. Never divide by zero or extrapolate.
+                const bool bracketed = left != right && e >= std::min(left, right) && e <= std::max(left, right);
+                const double w = bracketed ? (e - left) / (right - left) : .5;
+                if (!bracketed)
+                    midpointRepairs.append(i);
                 scan.i0After[i] = a + w * (c - a);
                 repairWeight[i] = w;
                 scan.glitches.append(i);
             }
         }
     }
+    if (!midpointRepairs.isEmpty())
+        scan.warnings["i0_midpoint_indices"] = midpointRepairs;
     for (double v : scan.i0After)
         if (!std::isfinite(v) || v <= 0)
             fail(QCoreApplication::translate("Spectroscopy", "I0 存在零值或非有限值且无法修复，请检查扫描或关闭归一化。"));
@@ -151,6 +153,7 @@ SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, Sca
         scan.airNormalized = settings.normalizeXrs;
         scan.air.resize(75);
     }
+    QVector<bool> empty(count, detector < 0);
     for (int d = 0; d < 2; ++d) {
         if (detector >= 0 && detector != d)
             continue;
@@ -230,6 +233,9 @@ SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, Sca
         };
         HdfFile::visitFrames(file, detectorPath(d), cancel,
                              [&](int i, const double *raw, int width, int height) {
+                                 // Check the original frames before any requested I0 repair.
+                                 if (empty[i])
+                                     empty[i] = std::all_of(raw, raw + width * height, [](double v) { return v == 0.; });
                                  if (i == 0)
                                      pending = QVector<double>(raw, raw + width * height);
                                  else {
@@ -262,6 +268,12 @@ SpectrumScan loadScan(const QString &file, const SpectrumSettings &settings, Sca
             scan.images.append(image);
         }
     }
+    QJsonArray emptyIndices;
+    for (int i = 0; i < count; ++i)
+        if (empty[i])
+            emptyIndices.append(i);
+    if (!emptyIndices.isEmpty())
+        scan.warnings["empty_detector_indices"] = emptyIndices;
     return scan;
 }
 bool solve4(double matrix[4][4], double rhs[4], double solution[4]) {
@@ -327,10 +339,8 @@ void subtractBlank(SpectrumScan &sample, const SpectrumScan &blank, const Spectr
                    const ElasticCalibration &calibration, const std::atomic_bool &cancel) {
     const auto sampleAngles = AnalyzerGeometry::readAngles(sample.file);
     const auto blankAngles = AnalyzerGeometry::readAngles(blank.file);
-    auto x = blank.energyKev;
-    const bool descending = x.first() > x.last();
-    if (descending)
-        std::reverse(x.begin(), x.end());
+    const ScanEnergy::Grid blankGrid(blank.energyKev);
+    const auto &x = blankGrid.energies();
     // Allow only motor readback jitter near identical end setpoints, not extrapolation.
     const double loTolerance = std::min(2.5e-5, .25 * (x[1] - x[0]));
     const double hiTolerance = std::min(2.5e-5, .25 * (x.last() - x[x.size() - 2]));
@@ -358,9 +368,7 @@ void subtractBlank(SpectrumScan &sample, const SpectrumScan &blank, const Spectr
         } else {
             angles[module] = QJsonValue::Null;
         }
-        auto y = blank.uncorrected(r, s.useFilter);
-        if (descending)
-            std::reverse(y.begin(), y.end());
+        const auto y = blankGrid.mean(blank.uncorrected(r, s.useFilter));
         auto &background = sample.air[r].background;
         background.reserve(sample.energyKev.size());
         for (double energy : sample.energyKev) {
@@ -372,8 +380,10 @@ void subtractBlank(SpectrumScan &sample, const SpectrumScan &blank, const Spectr
     }
     sample.blankChecks = {
         {"energy_path", blank.energyPath}, {"i0_path", blank.i0Path}, {"energy_min_keV", x.first()},
-        {"energy_max_keV", x.last()},      {"points", x.size()},      {"glitches", glitches},
+        {"energy_max_keV", x.last()},      {"points", blank.energyKev.size()}, {"glitches", glitches},
         {"angle_difference_deg", angles}};
+    if (!blank.warnings.isEmpty())
+        sample.blankChecks["scan_warnings"] = blank.warnings;
 }
 QJsonArray numbers(const QVector<double> &values) {
     QJsonArray out;
@@ -401,8 +411,9 @@ ElasticFit Spectroscopy::fitPeak(const QVector<double> &energy, const QVector<do
         result.reason = QCoreApplication::translate("Spectroscopy", "谱线为空、全零或无峰形变化。");
         return result;
     }
-    double origin = (energy.first() + energy.last()) * 500,
-           span = std::abs(energy.last() - energy.first()) * 1000;
+    const auto limits = std::minmax_element(energy.cbegin(), energy.cend());
+    double origin = (*limits.first + *limits.second) * 500,
+           span = (*limits.second - *limits.first) * 1000;
     if (!(span > 0)) {
         result.reason = QCoreApplication::translate("Spectroscopy", "能量范围为零。");
         return result;
@@ -537,8 +548,9 @@ QVector<ElasticFit> Spectroscopy::fitElasticRois(const SpectrumSettings &setting
 
     auto fitSettings = settings;
     // Keep the peak inside the measured interval, independently of the nominal analyzer energy.
-    fitSettings.centerMin = std::min(scan.energyKev.first(), scan.energyKev.last());
-    fitSettings.centerMax = std::max(scan.energyKev.first(), scan.energyKev.last());
+    const auto limits = std::minmax_element(scan.energyKev.cbegin(), scan.energyKev.cend());
+    fitSettings.centerMin = *limits.first;
+    fitSettings.centerMax = *limits.second;
     QVector<ElasticFit> fits;
     fits.reserve(rois.size());
     for (const auto &spectrum : intensity) {
@@ -637,8 +649,12 @@ ElasticCalibration Spectroscopy::prepareMasks(const SpectrumSettings &s, const C
     ElasticCalibration out;
     out.original = rois;
     out.adjusted = rois;
-    out.images = projection.isEmpty() ? loadScan(s.elasticFile, s, ScanRole::Elastic, nullptr, true, cancel, progress).images
-                                      : projection;
+    if (projection.isEmpty()) {
+        out.scan = loadScan(s.elasticFile, s, ScanRole::Elastic, nullptr, true, cancel, progress);
+        out.images = std::move(out.scan.images);
+    } else {
+        out.images = projection;
+    }
     for (const auto &image : out.images)
         out.sizes.append(QSize(image.width, image.height));
     out.pixels.resize(75);
@@ -747,7 +763,16 @@ ElasticCalibration Spectroscopy::fitElastic(const SpectrumSettings &s, ElasticCa
             out.fits[i].reason = QCoreApplication::translate("Spectroscopy", "筛选或剔除重叠后无有效像素。");
             continue;
         }
-        out.fits[i] = fitPeak(out.scan.energyKev, s.useFilter ? out.scan.filtered[i] : out.scan.raw[i], s);
+        const auto &values = out.scan.uncorrected(i, s.useFilter);
+        if (s.omitZeroElasticFirstFrame && out.scan.startsWithZero(i, s.useFilter)) {
+            auto &fit = out.fits[i];
+            fit = fitPeak(out.scan.energyKev.sliced(1), values.sliced(1), s);
+            // Project snapshots keep all scan arrays indexed by acquisition frame.
+            if (!fit.fitted.isEmpty())
+                fit.fitted.prepend(NAN);
+        } else {
+            out.fits[i] = fitPeak(out.scan.energyKev, values, s);
+        }
     }
     return out;
 }
@@ -793,6 +818,59 @@ QVector<SpectrumScan> Spectroscopy::extract(const SpectrumSettings &s, const Ela
     }
     return out;
 }
+QJsonArray Spectroscopy::scanWarnings(const SpectrumScan &elastic, const QVector<SpectrumScan> &scans) {
+    QJsonArray results;
+    auto add = [&](QJsonObject warnings, const QString &role, const QString &file, const QString &path, int count) {
+        if (warnings.isEmpty())
+            return;
+        warnings["file"] = QFileInfo(file).fileName();
+        warnings["role"] = role;
+        warnings["energy_path"] = path;
+        warnings["index_base"] = 0;
+        warnings["frames"] = count;
+        if (role != "elastic" && (!warnings.value("repeat_indices").toArray().isEmpty() ||
+                                  !warnings.value("reverse_indices").toArray().isEmpty()))
+            warnings["interpolation_grid"] = "sort_keV_mean_identical_within_scan";
+        results.append(warnings);
+    };
+    add(elastic.warnings, "elastic", elastic.file, elastic.energyPath, int(elastic.energyKev.size()));
+    for (const auto &scan : scans)
+        add(scan.warnings, "sample", scan.file, scan.energyPath, int(scan.energyKev.size()));
+    if (!scans.isEmpty()) {
+        const auto &blank = scans.first().blankChecks;
+        add(blank["scan_warnings"].toObject(), "blank", scans.first().airSettings.blankFile,
+            blank["energy_path"].toString(), blank["points"].toInt());
+    }
+    return results;
+}
+
+QJsonObject Spectroscopy::firstFrameFilter(const SpectrumSettings &s, const ElasticCalibration &calibration,
+                                          const QVector<SpectrumScan> &scans) {
+    if (!s.omitZeroFirstFrame && !s.omitZeroElasticFirstFrame)
+        return {};
+    QJsonArray records;
+    const auto record = [&](const SpectrumScan &scan, const QString &role) {
+        if (scan.energyKev.isEmpty())
+            return;
+        QJsonArray labels;
+        for (int r = 0; r < calibration.adjusted.items().size(); ++r) {
+            const auto &roi = calibration.adjusted.items().at(r);
+            if (roi.state == RoiState::Valid && scan.startsWithZero(r, s.useFilter))
+                labels.append(roi.label);
+        }
+        records.append(QJsonObject{{"role", role}, {"file", QFileInfo(scan.file).fileName()},
+                                   {"energy_keV", scan.energyKev.first()}, {"omitted_crystals", labels}});
+    };
+    if (s.omitZeroElasticFirstFrame)
+        record(calibration.scan, "elastic");
+    if (s.omitZeroFirstFrame)
+        for (const auto &scan : scans)
+            record(scan, "sample");
+    return {{"sample", s.omitZeroFirstFrame}, {"elastic", s.omitZeroElasticFirstFrame}, {"frame_index", 0},
+            {"criterion", "integrated_counts_equal_zero_before_air_subtraction"},
+            {"integration", s.useFilter ? "filtered" : "roi"}, {"scans", records}};
+}
+
 QMap<QString, double> Spectroscopy::readAngles(const QString &file) {
     return AnalyzerGeometry::readAngles(file);
 }
@@ -820,6 +898,24 @@ SpectrumResult Spectroscopy::combine(const SpectrumSettings &s, const ElasticCal
         fail(QCoreApplication::translate("Spectroscopy", "能量步长或 Q 范围无效。"));
     SpectrumResult out;
     checkAirScans(s, scans);
+    // All crystals in one scan share at most two interpolation grids. Exclude
+    // frame zero before averaging repeated energies, separately for each row.
+    struct Grids {
+        ScanEnergy::Grid all;
+        std::optional<ScanEnergy::Grid> afterFirst;
+    };
+    QVector<Grids> grids;
+    grids.reserve(scans.size());
+    for (const auto &scan : scans)
+        grids.append(Grids{ScanEnergy::Grid(scan.energyKev),
+                           s.omitZeroFirstFrame ? ScanEnergy::Grid::afterFirst(scan.energyKev) : std::nullopt});
+    const auto omitFirst = [&](int j, int r) {
+        return s.omitZeroFirstFrame && scans.at(j).startsWithZero(r, s.useFilter);
+    };
+    const auto gridFor = [&](int j, int r) -> const ScanEnergy::Grid & {
+        const auto &pair = grids.at(j);
+        return omitFirst(j, r) ? pair.afterFirst.value() : pair.all;
+    };
     out.angles =
         s.angleSource == 2 ? s.angles : readAngles(s.angleSource == 0 ? s.elasticFile : scans.first().file);
     out.momentum.resize(75);
@@ -830,6 +926,8 @@ SpectrumResult Spectroscopy::combine(const SpectrumSettings &s, const ElasticCal
     out.crystals.resize(75);
     double lower = -INFINITY, upper = INFINITY;
     int selected = 0;
+    const auto tooShort = QCoreApplication::translate("Spectroscopy", "剔除首帧后不足两个不同能量点");
+    bool shortScan = false;
     for (int r = 0; r < 75; ++r) {
         checkCancel(cancel);
         const auto &roi = calibration.adjusted.items()[r];
@@ -849,8 +947,16 @@ SpectrumResult Spectroscopy::combine(const SpectrumSettings &s, const ElasticCal
         long double sum = 0, dsum = 0;
         int count = 0;
         double min = INFINITY, max = -INFINITY, dmin = INFINITY, dmax = -INFINITY;
-        for (const auto &scan : scans)
-            for (double energy : scan.energyKev) {
+        for (int j = 0; j < scans.size(); ++j) {
+            const bool omit = omitFirst(j, r);
+            if (omit && !grids.at(j).afterFirst) {
+                shortScan = true;
+                reason = tooShort;
+                break;
+            }
+            const auto &axis = scans.at(j).energyKev;
+            for (int i = omit ? 1 : 0; i < axis.size(); ++i) {
+                const double energy = axis.at(i);
                 auto q = momentum(roi.label, out.angles[module], energy, fit.centerKev, s);
                 if (!std::isfinite(q.first) || !std::isfinite(q.second))
                     fail(QCoreApplication::translate("Spectroscopy", "Q/dQ 计算失败：%1，检查角度和几何参数。").arg(roi.label));
@@ -862,6 +968,9 @@ SpectrumResult Spectroscopy::combine(const SpectrumSettings &s, const ElasticCal
                 dmax = std::max(dmax, q.second);
                 ++count;
             }
+        }
+        if (!reason.isEmpty())
+            continue;
         auto &q = out.momentum[r];
         q = {double(sum / count), double(dsum / count), max - min, dmax - dmin};
         out.analyzerEnergyKev[r] = fit.centerKev;
@@ -881,13 +990,14 @@ SpectrumResult Spectroscopy::combine(const SpectrumSettings &s, const ElasticCal
         }
         out.included[r] = true;
         ++selected;
-        for (const auto &scan : scans) {
-            double a = (scan.energyKev.first() - fit.centerKev) * 1000,
-                   b = (scan.energyKev.last() - fit.centerKev) * 1000;
-            lower = std::max(lower, std::min(a, b));
-            upper = std::min(upper, std::max(a, b));
+        for (int j = 0; j < scans.size(); ++j) {
+            const auto &grid = gridFor(j, r);
+            lower = std::max(lower, (grid.energies().first() - fit.centerKev) * 1000);
+            upper = std::min(upper, (grid.energies().last() - fit.centerKev) * 1000);
         }
     }
+    if (!selected && shortScan)
+        fail(tooShort);
     if (!selected)
         fail(QCoreApplication::translate("Spectroscopy", "没有通过 ROI、拟合质量、模组和 Q 筛选的晶体。"));
     double first = std::ceil(lower / s.energyStepEv - 1e-10) * s.energyStepEv,
@@ -927,20 +1037,18 @@ SpectrumResult Spectroscopy::combine(const SpectrumSettings &s, const ElasticCal
                                          .arg(scans.first().air[r].skipped);
                 }
             }
-            for (const auto &scan : scans) {
+            for (int j = 0; j < scans.size(); ++j) {
+                const auto &scan = scans[j];
+                const auto &grid = gridFor(j, r);
                 if (s.air.enabled() && scan.air[r].applied() != corrected)
                     fail(QCoreApplication::translate("AirBackground",
                                                      "同一晶体的扣除状态不一致，请一并提取所有扫描。"));
-                QVector<double> x, y = scan.intensity(r, s.useFilter), background;
+                QVector<double> x, y = grid.mean(scan.intensity(r, s.useFilter)), background;
                 if (corrected)
-                    background = scan.air[r].background;
-                for (double energy : scan.energyKev)
+                    background = grid.mean(scan.air[r].background);
+                x.reserve(grid.energies().size());
+                for (double energy : grid.energies())
                     x.append((energy - calibration.fits[r].centerKev) * 1000);
-                if (x.first() > x.last()) {
-                    std::reverse(x.begin(), x.end());
-                    std::reverse(y.begin(), y.end());
-                    std::reverse(background.begin(), background.end());
-                }
                 for (int i = 0; i < n; ++i) {
                     curve[i] += interpolate(x, y, out.energyTransferEv[i]);
                     if (corrected)
@@ -1038,7 +1146,13 @@ bool Spectroscopy::saveResult(const QString &directory, const SpectrumSettings &
                 }
             }
             write("spectrum_all_data.txt", table(allHeaders, all));
-            auto hdfSpectrum = SpectrumProcessing::fromResult(result, c.adjusted, s.normalizeXrs);
+            auto hdfSpectrum = SpectrumProcessing::fromResult(result, c.adjusted, s.normalizeXrs, scans.size());
+            const auto firstFrame = firstFrameFilter(s, c, scans);
+            if (!firstFrame.isEmpty())
+                hdfSpectrum.processing["first_frame_filter"] = firstFrame;
+            const auto warnings = scanWarnings(c.scan, scans);
+            if (!warnings.isEmpty())
+                hdfSpectrum.processing["scan_warnings"] = warnings;
             for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
                 hdfSpectrum.processing.insert(it.key(), it.value());
             SpectrumAirExport air;
@@ -1166,6 +1280,14 @@ bool Spectroscopy::saveResult(const QString &directory, const SpectrumSettings &
                              {"combination", "linear interpolation on common range; sum over scans and crystals, "
                                              "no averaging or extrapolation"},
                              {"scans", records}};
+            if (!firstFrame.isEmpty())
+                info["first_frame_filter"] = firstFrame;
+            if (!warnings.isEmpty()) {
+                info["scan_warnings"] = warnings;
+                info["combination"] = "use recorded energies, mean at identical energies within each scan for "
+                                      "interpolation, linear interpolation on common range, sum scans and crystals";
+                info["glitch_interpolation"] = "linear_in_incident_energy_or_midpoint_if_not_bracketed";
+            }
             if (!result.airProcessing.isEmpty())
                 info["air_background"] = result.airProcessing;
             for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)

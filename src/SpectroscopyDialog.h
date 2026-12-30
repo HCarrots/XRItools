@@ -4,8 +4,10 @@
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QPointer>
+#include <QVariant>
 
 class QTabWidget;
+class QAbstractItemModel;
 class QDir;
 class QLineEdit;
 class QMenu;
@@ -50,7 +52,9 @@ class SpectroscopyDialog : public AnalysisPage {
     bool saveConfiguration(const QString &path);
     QJsonObject sampleState(bool includeResults = true) const;
     void restoreSampleState(const QString &name, const QJsonObject &state);
-    void useSampleSaving();
+    void useSampleSaving(QAbstractItemModel *samples, QAction *addSample);
+    void setProjectSample(int index, const QString &tooltip);
+    static QString measurementTypeName(const QString &key);
     void showSaveStatus(const QString &text, bool error = false);
     bool saveSpectrumResult(const QString &directory);
     bool loadRois(const QString &path);
@@ -69,6 +73,7 @@ class SpectroscopyDialog : public AnalysisPage {
     void importScansRequested();
     void statusChanged(const QString &text);
     void sampleSaveRequested();
+    void sampleSelected(int index);
     void sampleOpenRequested(const QString &path);
     void compareSpectrumRequested(const QString &path);
 
@@ -154,6 +159,7 @@ class SpectroscopyDialog : public AnalysisPage {
     void editSpectralMask();
     void maskParametersEdited();
     void applySpectralMasks(QMap<int, SpectralSelection> masks);
+    void setPreparedMasks(ElasticCalibration masks);
     void refreshSpectralMaskLabels();
     void refreshImages();
     void refreshElasticCurve();
@@ -199,6 +205,7 @@ class SpectroscopyDialog : public AnalysisPage {
     QWidget *m_measurements = nullptr;
     QComboBox *m_groupChoice = nullptr;
     QLabel *m_groupInfo = nullptr, *m_guidance = nullptr, *m_cursor = nullptr;
+    QLabel *m_scanWarning = nullptr;
     QToolButton *m_linkMonitor = nullptr;
     QToolButton *m_markAll = nullptr, *m_markNone = nullptr, *m_resetPlots = nullptr, *m_lockEnergy = nullptr;
     QListWidget *m_browserScans = nullptr;
@@ -209,12 +216,16 @@ class SpectroscopyDialog : public AnalysisPage {
     bool m_manualCrystalPreview = false;
     QPushButton *m_useReference = nullptr, *m_addImported = nullptr, *m_compareSelected = nullptr;
     QLineEdit *m_elasticFile = nullptr, *m_roiPath = nullptr, *m_sampleName = nullptr;
+    QComboBox *m_sampleChoice = nullptr;
     QLineEdit *m_hfTable = nullptr, *m_hfComposition = nullptr, *m_hfShells = nullptr;
     QCheckBox *m_measureCompton = nullptr;
     QComboBox *m_elasticEnergy = nullptr, *m_xrsEnergy = nullptr, *m_elasticI0 = nullptr, *m_xrsI0 = nullptr,
               *m_model = nullptr;
     QCheckBox *m_normalizeElastic = nullptr, *m_normalizeXrs = nullptr, *m_repair = nullptr,
               *m_filter = nullptr, *m_auto = nullptr, *m_overlap = nullptr;
+    QCheckBox *m_omitZeroElasticFirst = nullptr, *m_omitZeroFirst = nullptr;
+    QLabel *m_firstFrameSummary = nullptr;
+    QVariant m_pendingRawView;
     QDoubleSpinBox *m_fraction = nullptr, *m_centerMin = nullptr, *m_centerMax = nullptr, *m_fwhm = nullptr,
                    *m_r2 = nullptr;
     QSpinBox *m_roiSize = nullptr;

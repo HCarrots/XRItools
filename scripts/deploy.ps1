@@ -124,6 +124,7 @@ New-Item -ItemType Directory -Path $docsDirectory -Force | Out-Null
 Copy-Item -LiteralPath "$projectRoot\docs\workbench.md" -Destination $docsDirectory -Force
 Copy-Item -LiteralPath "$projectRoot\docs\air-image.md" -Destination $docsDirectory -Force
 Copy-Item -LiteralPath "$projectRoot\docs\spectrum-prediction.md" -Destination $docsDirectory -Force
+Copy-Item -LiteralPath "$projectRoot\docs\q-merge.md" -Destination $docsDirectory -Force
 Copy-Item -LiteralPath "$projectRoot\docs\native-spot-roi.md" -Destination $docsDirectory -Force
 $shortcuts = Join-Path $OutputDirectory 'shortcuts'
 New-Item -ItemType Directory -Path $shortcuts -Force | Out-Null
@@ -193,6 +194,9 @@ $demos = @{
     'Demo_FrameSum.cmd' = @('roi\Crystal75.data\Data\9001_scan_20261226000000_1.nxs', '--dataset /entry/data/D_LAMBDA --sum-frames all {0}')
     'Demo_Prediction.cmd' = @('project\CarbonStudy.xri', '--project {0} --prediction')
     'Demo_Spectroscopy.cmd' = @('project\CarbonStudy.xri', '--project {0} --spectroscopy')
+}
+if (Test-Path -LiteralPath "$OutputDirectory\examples\q_merge\Simulated-42deg.h5" -PathType Leaf) {
+    $demos['Demo_QMerge.cmd'] = @('q_merge\Simulated-35deg.h5', '--q-merge --q-source {0} --q-source "%~dp0..\examples\q_merge\Simulated-42deg.h5"')
 }
 foreach ($demo in $demos.GetEnumerator()) {
     $sample, $options = $demo.Value

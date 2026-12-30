@@ -1,6 +1,7 @@
 #pragma once
 #include "CrystalRoi.h"
 #include "HdfFile.h"
+#include "ScanEnergy.h"
 #include <QImage>
 #include <QRectF>
 #include <QSet>
@@ -16,6 +17,7 @@ class ScientificPlot : public QWidget {
     void setPalette(int palette);
     enum class CurveStyle { Auto, Line, Points };
     void setCurveStyle(CurveStyle style);
+    void setEnergyReport(const ScanEnergy::Report &report);
     bool drawsPoints() const;
     void setColorScaleLocked(bool locked);
     QPair<double, double> colorRange() const;
@@ -91,6 +93,7 @@ class ScientificPlot : public QWidget {
     bool m_curveGrid = true, m_imageGrid = false, m_minorTicks = true;
     int m_palette = 0;
     CurveStyle m_curveStyle = CurveStyle::Line;
+    ScanEnergy::Report m_energy;
     std::optional<QPair<double, double>> m_lockedScale;
     QRectF m_view;
     enum class Navigation { Idle, Zoom, Pan };

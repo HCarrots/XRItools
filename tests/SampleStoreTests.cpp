@@ -59,6 +59,11 @@ class SampleStoreTests : public QObject {
         QCOMPARE(manifest.value("schema").toString(), QStringLiteral("xri.project"));
         QCOMPARE(manifest["samples"].toArray().size(), 2);
         QVERIFY(!manifest["samples"].toArray().first().toObject().contains("path"));
+        for (const auto &entry : manifest["samples"].toArray())
+            QVERIFY(!entry.toObject().contains("browser"));
+        const auto browser = manifest["workspace"].toObject()["browser"].toObject();
+        QCOMPARE(browser["files"].toArray().size(), 1);
+        QCOMPARE(browser["activeFile"].toString(), QStringLiteral("scans/14517.nxs"));
         QCOMPARE(manifest["workspace"].toObject()["directory"].toString(), QStringLiteral("实验.data"));
         const auto root = project.root;
         const auto sample = project.samples.at(1).outputFolder();
@@ -90,8 +95,68 @@ class SampleStoreTests : public QObject {
         const auto path = moved.samples.last().state["ixs"].toObject()["last_saved_results"].toObject()["volume"].toString();
         QVERIFY(path.startsWith(moved.samples.last().outputFolder() + "/"));
         QCOMPARE(contents(path), QByteArray("hdf"));
-        QCOMPARE(moved.samples.first().state["browser"].toObject()["activeFile"].toString(), raw);
+        QCOMPARE(moved.workspace["browser"].toObject()["activeFile"].toString(), raw);
         QVERIFY(!QFileInfo::exists(QDir(restored.root).filePath("samples/石墨.sample.json")));
+    }
+
+    void migrateSampleBrowsers() {
+        FileCommit::ScratchDirectory temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath("BN.xri");
+        Book project;
+        project.startProject("BN");
+        project.samples = {Sample::create("粉末"), Sample::create("单晶")};
+        project.active = 1;
+        project.saveProject(path);
+        auto old = json(path);
+        auto samples = old["samples"].toArray();
+        auto powder = samples.at(0).toObject(), crystal = samples.at(1).toObject();
+        const auto scan = [](const QString &name, int frame) {
+            return QJsonObject{{"path", name}, {"view", QJsonObject{{"dataset", "/entry/data/D_LAMBDA"},
+                                                                    {"indices", QJsonArray{frame}}}}};
+        };
+        powder["browser"] = QJsonObject{{"activeFile", "a.nxs"},
+                                       {"files", QJsonArray{scan("a.nxs", 3), scan("shared.nxs", 6)}}};
+        crystal["browser"] = QJsonObject{{"activeFile", "shared.nxs"},
+                                        {"files", QJsonArray{scan("./shared.nxs", 17), scan("b.nxs", 4)}}};
+        old["samples"] = QJsonArray{powder, crystal};
+        old["comparison"] = QJsonObject{{"groups", QJsonValue::Null}};
+        const auto source = QJsonDocument(old).toJson();
+        FileCommit::writeBytes(path, source);
+        auto loaded = Book::open(path);
+        QCOMPARE(contents(path), source);
+        QVERIFY(loaded.comparison.isEmpty());
+        const auto browser = loaded.workspace.value("browser").toObject();
+        const auto files = browser.value("files").toArray();
+        QCOMPARE(files.size(), 3);
+        QCOMPARE(files.at(0).toObject()["path"].toString(), temp.filePath("a.nxs"));
+        QCOMPARE(files.at(1).toObject(), scan(temp.filePath("shared.nxs"), 17));
+        QCOMPARE(files.at(2).toObject()["path"].toString(), temp.filePath("b.nxs"));
+        QCOMPARE(browser.value("activeFile").toString(), temp.filePath("shared.nxs"));
+        for (const auto &sample : std::as_const(loaded.samples))
+            QVERIFY(!sample.state.contains("browser"));
+        loaded.saveProject(path);
+        QCOMPARE(Book::open(path).workspace.value("browser").toObject(), browser);
+        // Older builds could also append new per-sample imports to a project
+        // that already had a project-level list.
+        auto mixed = json(path);
+        crystal["browser"] = QJsonObject{{"activeFile", "extra.nxs"},
+                                        {"files", QJsonArray{scan("shared.nxs", 42), scan("extra.nxs", 8)}}};
+        mixed["samples"] = QJsonArray{mixed["samples"].toArray().first(), crystal};
+        FileCommit::writeBytes(path, QJsonDocument(mixed).toJson());
+        const auto upgraded = Book::open(path);
+        const auto combined = upgraded.workspace.value("browser").toObject();
+        auto expected = files;
+        expected.append(scan(temp.filePath("extra.nxs"), 8));
+        QCOMPARE(combined.value("files").toArray(), expected);
+        QCOMPARE(combined.value("activeFile"), browser.value("activeFile"));
+        QVERIFY(!upgraded.samples.last().state.contains("browser"));
+        auto bad = json(path);
+        auto workspace = bad["workspace"].toObject();
+        workspace["browser"] = QJsonObject{{"files", QJsonArray{QJsonObject{{"path", ""}}}}};
+        bad["workspace"] = workspace;
+        FileCommit::writeBytes(path, QJsonDocument(bad).toJson());
+        QVERIFY_EXCEPTION_THROWN(Book::open(path), std::exception);
     }
 
     void projectConflictsAndFailures() {

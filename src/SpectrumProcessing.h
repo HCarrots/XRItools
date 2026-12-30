@@ -34,6 +34,9 @@ struct SpectrumHdfLayout {
     QString intensity = "/entry/spectrum/intensity";
     QString externalIntensityUnit = "a.u.";
     bool energyInKev = false, energyFirst = false;
+    // For near-edge text, select a family before applying the crystal limit.
+    QString textSuffix;
+    bool companionGeometry = true;
 };
 struct WideScanCalibration {
     SpectrumSettings settings;
@@ -68,7 +71,7 @@ struct SpectrumAirExport {
 };
 
 namespace SpectrumProcessing {
-ProcessedSpectrum fromResult(const SpectrumResult &, const CrystalRois &, bool normalized);
+ProcessedSpectrum fromResult(const SpectrumResult &, const CrystalRois &, bool normalized, qsizetype summedScans = 0);
 ProcessedSpectrum load(const QString &, const SpectrumHdfLayout &);
 ProcessedSpectrum loadWideReference(const QString &, const SpectrumHdfLayout &, const WideScanCalibration *,
                                     const std::atomic_bool &);

@@ -126,6 +126,11 @@ QJsonObject SpectroscopySession::capture(const SpectroscopyDialog &d) {
         page.hasSpectrumInput() || result.reference)
         data = result.encode();
     data["has_raw"] = d.m_haveResult;
+    // Record what produced the saved curves independently of the next run's defaults.
+    if (result.calibrated)
+        data["elastic_omit_zero_first_applied"] = d.m_calibrationSettings.omitZeroElasticFirstFrame;
+    if (d.m_haveResult)
+        data["sample_omit_zero_first_applied"] = d.m_resultSettings.omitZeroFirstFrame;
     data["has_corrected"] = result.subtracted;
     data["step"] = d.m_tabs->currentIndex();
     data["scan"] = d.m_scanChoice->currentIndex();
@@ -133,7 +138,12 @@ QJsonObject SpectroscopySession::capture(const SpectroscopyDialog &d) {
     data["crystal"] = d.m_crystalChoice->currentIndex();
     data["elastic_view"] = d.m_elasticView->currentIndex();
     data["fit_filter"] = d.m_fitFilter->currentIndex();
-    data["raw_view"] = d.m_resultChoice->currentIndex();
+    // Older projects use the index before the total-only entry was inserted at 1.
+    // Retain that index for old readers and use the stable view/module/crystal key here.
+    const int rawIndex = d.m_resultChoice->currentIndex();
+    data["raw_view"] = rawIndex > 0 ? rawIndex - 1 : rawIndex;
+    if (rawIndex >= 0)
+        data["raw_view_key"] = QJsonValue::fromVariant(d.m_resultChoice->currentData());
     data["input_choice"] = page.m_inputCrystal->currentData().toString();
     data["fit_choice"] = page.m_fitCrystal->currentData().toString();
     data["result_choice"] = page.m_resultChoice->currentIndex();
@@ -169,7 +179,13 @@ void SpectroscopySession::restore(SpectroscopyDialog &d, const QJsonObject &snap
     };
 
     d.m_masks = state.calibration;
-    d.m_masks.scan = {};
+    if (state.calibrated) {
+        d.m_masks.scan = {};
+        d.m_masks.scan.file = state.calibration.scan.file;
+        d.m_masks.scan.energyPath = state.calibration.scan.energyPath;
+        d.m_masks.scan.energyKev = state.calibration.scan.energyKev;
+        d.m_masks.scan.warnings = state.calibration.scan.warnings;
+    }
     if (!d.m_masks.images.isEmpty())
         d.m_masks.fits = QVector<ElasticFit>(75);
     d.m_projection = d.m_masks.images;
@@ -177,8 +193,10 @@ void SpectroscopySession::restore(SpectroscopyDialog &d, const QJsonObject &snap
     if (state.calibrated) {
         d.m_calibration = std::move(state.calibration);
         d.m_calibrationSettings = d.settings();
+        d.m_calibrationSettings.omitZeroElasticFirstFrame = snapshot["elastic_omit_zero_first_applied"].toBool(false);
         d.m_extractionSettings = d.m_calibrationSettings;
         d.m_resultSettings = d.m_calibrationSettings;
+        d.m_resultSettings.omitZeroFirstFrame = snapshot["sample_omit_zero_first_applied"].toBool(false);
         d.refreshCalibration();
         setIndex(d.m_fitFilter, "fit_filter");
         d.filterFits();
@@ -206,7 +224,14 @@ void SpectroscopySession::restore(SpectroscopyDialog &d, const QJsonObject &snap
     d.m_haveResult = !d.m_result.energyTransferEv.isEmpty();
     if (d.m_haveResult) {
         d.refreshResult();
-        setIndex(d.m_resultChoice, "raw_view");
+        const auto key = snapshot["raw_view_key"];
+        const int legacy = snapshot["raw_view"].toInt(-1);
+        int rawIndex = key.isString() ? d.m_resultChoice->findData(key.toString())
+                     : key.isDouble() ? d.m_resultChoice->findData(key.toInt()) : -1;
+        if (rawIndex < 0 && legacy >= 0 && legacy < d.m_resultChoice->count() - 1)
+            rawIndex = legacy > 0 ? legacy + 1 : legacy;
+        if (rawIndex >= 0)
+            d.m_resultChoice->setCurrentIndex(rawIndex);
         if (snapshot.contains("selected_rows")) {
             const QSignalBlocker block(d.m_inclusion->selectionModel());
             d.m_inclusion->clearSelection();

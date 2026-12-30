@@ -1,4 +1,5 @@
 #include "SpectrumProcessingPage.h"
+#include "ScanEnergy.h"
 #include "SpectrumPlot.h"
 #include "WorkflowUi.h"
 #include "WorkspacePaths.h"
@@ -829,6 +830,9 @@ void SpectrumProcessingPage::loadWide(const QString &path) {
               result.wideRevision = revision;
               result.wideFile = path;
               result.message = tr("已载入宽谱 %1。").arg(QFileInfo(path).fileName());
+              const auto checks = result.wide->processing["scan_warnings"].toArray();
+              if (!checks.isEmpty())
+                  result.message += tr(" 警告 · %1").arg(ScanEnergy::warningText(checks));
               return result;
           }, false);
 }

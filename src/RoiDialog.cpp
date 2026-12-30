@@ -150,7 +150,7 @@ RoiDialog::RoiDialog(const QString &file, const QString &workflow, QWidget *pare
     referenceBar->addWidget(m_adopt);
     m_find = WorkflowUi::button("crosshair", tr("寻找临近光斑…"));
     m_find->setObjectName("FindNearbyRois");
-    m_find->setToolTip(tr("在当前图像中，以所选 ROI 或参考位置为起点搜索。先预览，再应用。"));
+    m_find->setToolTip(tr("默认搜索全部晶体，也可在预览中切换到「仅所选晶体」。确认后才应用勾选的结果。"));
     referenceBar->addWidget(m_find);
     auto help = new QLabel(tr("Shift+单击放置中心 · Ctrl / Shift 多选表格行"));
     help->setToolTip(help->text());
@@ -637,10 +637,10 @@ void RoiDialog::selectRow() {
         const auto &source = seed(i);
         const bool guide = source.state == RoiState::Valid && m_rois.items()[i].state == RoiState::Pending;
         const int d = int(i >= 60);
+        canFind |= source.state == RoiState::Valid && m_plots[d]->isEnabled();
         if (rows.contains(i)) {
             selected.insert(source.label);
             canAdopt |= guide;
-            canFind |= source.state == RoiState::Valid && m_plots[d]->isEnabled();
         }
         if (guide)
             guides.insert(source.label);
@@ -724,11 +724,15 @@ void RoiDialog::findNearby() {
     input.sizes = m_sizes;
     input.manualReference = &m_reference->positions();
     input.clip = m_clip->isChecked();
-    for (int row : selectedRows()) {
+    const auto selection = selectedRows();
+    for (int row = 0; row < m_rois.items().size(); ++row) {
         const int d = int(row >= 60);
         if (m_rois.items()[row].state != RoiState::Invalid && m_plots[d]->isEnabled()) {
             input.rows.append(row);
-            input.images[d] = m_plots[d]->displayImage();
+            if (selection.contains(row))
+                input.selectedRows.append(row);
+            if (input.images[d].isNull())
+                input.images[d] = m_plots[d]->displayImage();
         }
     }
     for (int d = 0; d < 2; ++d)
@@ -745,7 +749,8 @@ void RoiDialog::findNearby() {
         if (!next.assignGeometry(p.row, p.target, m_sizes[p.row < 60 ? 0 : 1]))
             return;
     commitEdit(next, tr("已应用 %1 个寻斑结果。").arg(results.size()));
-    if (selectedRows().size() == 1 && m_advance->isChecked())
+    if (results.size() == 1 && selection.size() == 1 && selection.first() == results.first().row &&
+        m_advance->isChecked())
         nextPending();
 }
 

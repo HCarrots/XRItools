@@ -15,8 +15,11 @@
 #include <QRadioButton>
 #include <QDir>
 #include <QFileDialog>
+#include <QPainter>
 #include <QPdfDocument>
+#include <QSvgGenerator>
 #include <QSvgRenderer>
+#include <QXmlStreamReader>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
@@ -27,6 +30,7 @@
 #include <QListWidget>
 #include <QLineEdit>
 #include <QProgressBar>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QPushButton>
 #include <QToolButton>
@@ -48,6 +52,11 @@ private slots:
     void calculationAndSmoothing();
     void normalization();
     void edgeJump();
+    void edgeFit();
+    void automaticEdgeFit();
+    void edgeFitFailure();
+    void edgeFitProcessing();
+    void larchSampling();
     void projects();
     void edgeJumpProject();
     void comparisonAndRender();
@@ -55,6 +64,7 @@ private slots:
     void uniqueness();
     void twoWayBinding();
     void normalizationControls();
+    void legacyJumpControls();
     void undo();
     void batch();
     void groupIsolation();
@@ -73,6 +83,9 @@ private slots:
     void externalChannels();
     void referenceCsv();
     void exports();
+    void figureLabelsAndPalette();
+    void figureTitles();
+    void exportSettings();
     void edgeJumpExport();
     void realCarbon();
     void realImportResults();
@@ -260,7 +273,8 @@ void CompareTests::edgeJump() {
     const QVector<double> x{520, 521, 522, 523, 524, 525, 526};
     const QVector<double> y{1, 3, 4, 10, 5, 7, 5};
     Normalization settings;
-    settings.mode = NormalizationMode::EdgeJump;
+    settings.mode = NormalizationMode::MeanJump;
+    QCOMPARE(modeKey(settings.mode), QStringLiteral("edge-jump"));
     settings.percent = true;
     auto result = normalize(x, y, {520, 526}, settings);
     QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
@@ -303,6 +317,208 @@ void CompareTests::edgeJump() {
     QCOMPARE(result.values, (QVector<double>{0, 0, .5, 2, 1, 1, 1}));
 }
 
+void CompareTests::edgeFit() {
+    // The exact E0 lies between samples on an irregular, high-energy grid.
+    const double e0 = 10000.125;
+    const QVector<double> offsets{-20, -13.75, -9, -4.5, -.5, .25, 1, 3, 8, 8.75, 11.5, 15, 23};
+    QVector<double> x;
+    for (double u : offsets)
+        x.append(e0 + u);
+    const Range window{x.first(), x.last()};
+    Normalization n;
+    n.mode = NormalizationMode::EdgeJump;
+    QCOMPARE(modeKey(n.mode), QStringLiteral("edge-fit"));
+    n.percent = true;
+    n.e0 = e0;
+    // The endpoints differ from the actual samples by one rounding step.
+    n.preEdge = Range{std::nextafter(x.first(), e0), std::nextafter(x[2], x.first())};
+    n.postEdge = Range{std::nextafter(x[8], x.last()), std::nextafter(x.last(), e0)};
+    for (int order : {1, 2}) {
+        n.postOrder = order;
+        const double curvature = order == 1 ? 0. : .125;
+        QVector<double> y, expected;
+        for (double u : offsets) {
+            const double excess = u <= -9 ? 0 : u < 0 ? -2 : u < 8 ? 33 : 12 + .25 * u + curvature * u * u;
+            y.append(200 - .75 * u + excess);
+            expected.append(excess / 12);
+        }
+        const auto result = normalize(x, y, window, n);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QVERIFY(result.fit);
+        const auto &fit = *result.fit;
+        QCOMPARE(fit.preCount, 3);
+        QCOMPARE(fit.postCount, 5);
+        QCOMPARE(fit.order, order);
+        QCOMPARE(fit.e0, e0);
+        QCOMPARE(fit.preAtE0, 200.);
+        QCOMPARE(fit.preSlope, -.75);
+        QCOMPARE(fit.post(e0), 212.);
+        QCOMPARE(fit.jump, 12.);
+        QCOMPARE(result.divisor, 12.);
+        QCOMPARE(fit.slope, .25);
+        QCOMPARE(fit.curvature, curvature);
+        QCOMPARE(result.values.size(), x.size());
+        for (qsizetype i = 0; i < x.size(); ++i)
+            QVERIFY(std::abs(result.values[i] - expected[i]) < 1e-11);
+        // An independent baseline from another mode must not be applied again.
+        auto withBaseline = n;
+        withBaseline.baselineEnabled = true;
+        withBaseline.baseline = {0, 1};
+        const auto ignored = normalize(x, y, window, withBaseline);
+        QCOMPARE(ignored.values, result.values);
+        QCOMPARE(ignored.area, result.area);
+    }
+}
+
+void CompareTests::automaticEdgeFit() {
+    QVector<double> x, y;
+    for (int i = 0; i <= 360; ++i) {
+        x.append(i);
+        y.append(i >= 35 ? 112. : 100.);
+    }
+    // The isolated spike must not be selected as the rising edge, nor removed
+    // from the output by the derivative-only processing.
+    y[19] = 1300.;
+    Normalization n;
+    n.mode = NormalizationMode::EdgeJump;
+    n.preEdge = Range{0, 10};
+    for (const auto &[width, degree] : {std::pair{29, 0}, {30, 1}, {299, 1}, {300, 2}}) {
+        n.postEdge = Range{45., 45. + width};
+        const auto result = normalize(x, y, {0, 360}, n);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QVERIFY(result.fit);
+        QVERIFY(std::abs(result.fit->e0 - 35.) <= 1.);
+        QCOMPARE(result.fit->order, degree);
+        QCOMPARE(result.divisor, 12.);
+        QCOMPARE(result.values[19], 100.);
+        QCOMPARE(result.values[34], 0.);
+        QCOMPARE(result.values[35], 1.);
+    }
+}
+
+void CompareTests::edgeFitFailure() {
+    const QVector<double> x{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    const QVector<double> y{10, 10, 10, 10, 15, 20, 18, 15, 14, 14, 14};
+    Normalization n;
+    n.mode = NormalizationMode::EdgeJump;
+    n.e0 = 4.;
+    n.preEdge = Range{0, 2};
+    n.postEdge = Range{8, 10};
+    const auto fails = [](const NormalizedSpectrum &result) {
+        return !result.error.isEmpty() && result.values.isEmpty();
+    };
+    auto invalid = n;
+    for (const auto band : {Range{1, 3}, Range{2, 5}, Range{9.5, 10}, Range{11, 12}}) {
+        invalid.postEdge = band;
+        QVERIFY(fails(normalize(x, y, {0, 10}, invalid)));
+    }
+    invalid = n;
+    invalid.preEdge = Range{.5, 1.5};
+    QVERIFY(fails(normalize(x, y, {0, 10}, invalid)));
+    invalid = n;
+    for (double energy : {2., 8., std::numeric_limits<double>::infinity()}) {
+        invalid.e0 = energy;
+        QVERIFY(fails(normalize(x, y, {0, 10}, invalid)));
+    }
+    invalid = n;
+    invalid.postOrder = 2;
+    QVERIFY(fails(normalize(x, y, {0, 10}, invalid)));
+    invalid.e0.reset();
+    invalid.postOrder.reset();
+    QVERIFY(fails(normalize(x, QVector<double>(x.size(), 10.), {0, 10}, invalid)));
+    auto bad = x;
+    bad[1] = bad[0];
+    QVERIFY(fails(normalize(bad, y, {0, 10}, n)));
+    bad[1] = std::numeric_limits<double>::quiet_NaN();
+    QVERIFY(fails(normalize(x, bad, {0, 10}, n)));
+    // The post-edge levels are all above the baseline but the fitted line
+    // extrapolates below it. A signed diagnostic must survive the rejection.
+    n.postOrder = 1;
+    const auto negative = normalize(x, {10, 10, 10, 10, 15, 20, 18, 15, 11, 12, 13}, {0, 10}, n);
+    QVERIFY(fails(negative));
+    QVERIFY(negative.fit);
+    QCOMPARE(negative.fit->jump, -3.);
+    QVERIFY(fails(normalize(x, QVector<double>(x.size(), 10.), {0, 10}, n)));
+}
+
+void CompareTests::larchSampling() {
+    QVector<double> x, y;
+    for (int i = 0; i <= 11; ++i) {
+        x << i;
+        y << 12. + i * .5 + (i >= 6 ? 8 : 0) + (i == 11 ? 4 : 0);
+    }
+    Normalization n;
+    n.mode = NormalizationMode::EdgeJump;
+    n.e0 = 5.5;
+    n.preEdge = Range{.2, 3};
+    n.postEdge = Range{7.2, 11};
+    auto full = normalize(x, y, {0, 11}, n);
+    QVERIFY2(full.fit, qPrintable(full.error));
+    QCOMPARE(full.divisor, 9.);
+    QCOMPARE(full.fit->preSamples.low, 1.);
+    QCOMPARE(full.fit->postSamples.high, 11.);
+    n.larchSampling = true;
+    const auto ref = normalize(x, y, {0, 11}, n);
+    QVERIFY2(ref.fit, qPrintable(ref.error));
+    QCOMPARE(ref.fit->preSamples.low, 0.);
+    QCOMPARE(ref.fit->preSamples.high, 2.);
+    QCOMPARE(ref.fit->postSamples.low, 7.);
+    QCOMPARE(ref.fit->postSamples.high, 10.);
+    QCOMPARE(ref.divisor, 8.);
+    QCOMPARE(ref.values.last(), 1.5);
+    n.postEdge = Range{5.8, 10};
+    const auto crossed = normalize(x, y, {0, 11}, n);
+    QVERIFY(!crossed.error.isEmpty() && crossed.values.isEmpty());
+    n.postEdge = Range{7.2, 11};
+    for (int i = 0; i < y.size(); ++i)
+        y[i] = .13 * (i - *n.e0);
+    QVERIFY(normalize(x, y, {0, 11}, n).values.isEmpty());
+    auto project = CompareProject::create("Sampling");
+    project.groups[0].normalization = n;
+    CompareProject restored;
+    QString error;
+    QVERIFY2(CompareProject::fromState(project.state(), restored, error), qPrintable(error));
+    QVERIFY(restored.groups[0].normalization.larchSampling);
+}
+
+void CompareTests::edgeFitProcessing() {
+    SpectrumFile source;
+    source.channels = {"Intensity"};
+    QVector<double> raw;
+    for (int i = 0; i <= 30; ++i) {
+        source.energy.append(i);
+        raw.append(100 + 2 * i + (i >= 15 ? 20 : 0));
+    }
+    // SG(5, 2) propagates -3/35 of this perturbation to the first post point.
+    raw[23] += 7;
+    source.values.append(raw);
+    SpectrumSeries series;
+    series.sourcePath = "scan";
+    series.available = true;
+    series.channel = "Intensity";
+    series.energyShiftEv = 300;
+    series.smoothingWindow = 5;
+    series.scale = 1.5;
+    series.offset = 2;
+    EnergyGroup group;
+    group.series.append(series);
+    group.window = {300, 330};
+    group.normalization.mode = NormalizationMode::EdgeJump;
+    group.normalization.e0 = 315;
+    const auto curve = prepare(group, {{series.sourcePath, source}}).first();
+    QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
+    QVERIFY(curve.normalized.fit);
+    QCOMPARE(curve.originalEnergy, source.energy);
+    QCOMPARE(curve.raw, raw);
+    QCOMPARE(curve.energy[25], 325.);
+    QCOMPARE(curve.smoothed[25], 169.4);
+    QCOMPARE(curve.normalized.fit->preAtE0, 130.);
+    QCOMPARE(curve.normalized.divisor, 19.9);
+    QCOMPARE(curve.originalPoints.size(), raw.size());
+    QCOMPARE(curve.originalPoints[25], 2. + 1.5 * 20. / 19.9);
+    QCOMPARE(curve.plotted[25], 2. + 1.5 * 19.4 / 19.9);
+}
+
 void CompareTests::projects() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -335,7 +551,7 @@ void CompareTests::projects() {
     QVERIFY(loaded.groups[1].autoWindow);
     QCOMPARE(loaded.groups[0].window.low, 280.0);
     QCOMPARE(loaded.groups[0].normalization.mode, NormalizationMode::Area);
-    QCOMPARE(loaded.groups[0].widthMm, 86.36);
+    QCOMPARE(loaded.groups[0].widthMm, 177.8);
     QVERIFY(loaded.groups[0].normalization.percent);
     QCOMPARE(loaded.groups[1].window.low, 518.0);
     QCOMPARE(loaded.groups[1].normalization.mode, NormalizationMode::Peak);
@@ -372,6 +588,8 @@ void CompareTests::edgeJumpProject() {
     group.normalization.percent = true;
     group.normalization.preEdge = Range{280.5, 283};
     group.normalization.postEdge = Range{302, 309.5};
+    group.normalization.e0 = 286.125;
+    group.normalization.postOrder = 2;
     SpectrumSeries series;
     series.id = newId();
     series.sourcePath = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n310\t4\n");
@@ -379,6 +597,7 @@ void CompareTests::edgeJumpProject() {
     series.displayName = "Override";
     series.normalizationOverride = SeriesNormalization{{280, 310}, {}};
     series.normalizationOverride->settings.mode = NormalizationMode::EdgeJump;
+    series.normalizationOverride->settings.postOrder = 0;
     group.series.append(series);
 
     QString error;
@@ -396,10 +615,22 @@ void CompareTests::edgeJumpProject() {
     QCOMPARE(settings.preEdge->high, 283.0);
     QCOMPARE(settings.postEdge->low, 302.0);
     QCOMPARE(settings.postEdge->high, 309.5);
+    QVERIFY(settings.e0 && settings.postOrder);
+    QCOMPARE(*settings.e0, 286.125);
+    QCOMPARE(*settings.postOrder, 2);
     const auto &over = loaded.groups[1].series.first().normalizationOverride;
     QVERIFY(over);
     QCOMPARE(over->settings.mode, NormalizationMode::EdgeJump);
     QVERIFY(!over->settings.preEdge && !over->settings.postEdge);
+    QVERIFY(!over->settings.e0 && over->settings.postOrder);
+    QCOMPARE(*over->settings.postOrder, 0);
+    CompareProject copy;
+    QVERIFY2(CompareProject::fromState(loaded.state(), copy, error), qPrintable(error));
+    QCOMPARE(copy.groups.at(1).normalization.e0.value_or(0), 286.125);
+    QCOMPARE(copy.groups.at(1).normalization.postOrder.value_or(-1), 2);
+    const auto &savedOverride = copy.groups.at(1).series.first().normalizationOverride;
+    QVERIFY(savedOverride);
+    QCOMPARE(savedOverride->settings.postOrder.value_or(-1), 0);
 }
 
 void CompareTests::referenceComparisons() {
@@ -700,6 +931,9 @@ void CompareTests::normalizationControls() {
     const auto &curve = canvas->curves().first();
     QCOMPARE(curve.effective.settings.mode, NormalizationMode::EdgeJump);
     QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
+    QVERIFY(curve.normalized.fit);
+    QCOMPARE(curve.normalized.fit->order, 0);
+    QCOMPARE(curve.normalized.divisor, 4.);
     QCOMPARE(curve.normalized.values.at(4), 2.0);
     auto *pre = canvas->findChild<QWidget *>("PreEdgeBand");
     auto *post = canvas->findChild<QWidget *>("PostEdgeBand");
@@ -725,7 +959,33 @@ void CompareTests::normalizationControls() {
     low->setValue(302);
     popup->close();
     QVERIFY(postLabel->text() != oldPost);
-    QCOMPARE(canvas->curves().first().normalized.postMean, 5.6);
+    QCOMPARE(canvas->curves().first().normalized.divisor, 3.6);
+    auto *energy = window.findChild<QLineEdit *>("EdgeEnergy");
+    auto *order = window.findChild<QComboBox *>("PostEdgeOrder");
+    auto *inspect = window.findChild<QPushButton *>("InspectEdgeFits");
+    QVERIFY(energy && energy->isVisible() && energy->text().isEmpty());
+    QVERIFY(order && order->isVisible() && order->currentData().toInt() == -1);
+    QVERIFY(inspect && inspect->isVisible() && inspect->isEnabled());
+    energy->setFocus();
+    QTest::keyClicks(energy, "287.5");
+    QTest::keyClick(energy, Qt::Key_Return);
+    order->setCurrentIndex(order->findData(1));
+    const auto fitted = canvas->curves().first().normalized;
+    QVERIFY2(fitted.fit && fitted.error.isEmpty(), qPrintable(fitted.error));
+    QCOMPARE(fitted.fit->e0, 287.5);
+    QCOMPARE(fitted.fit->order, 1);
+    QCOMPARE(fitted.fit->slope, .15);
+    QCOMPARE(fitted.divisor, 3.6 + .15 * (287.5 - 306));
+    inspect->click();
+    auto *dialog = window.findChild<QDialog *>("EdgeFitDialog");
+    QVERIFY(dialog && dialog->isVisible());
+    auto *preview = dialog->findChild<RootCanvas *>("EdgeFitCanvas");
+    QVERIFY(preview && preview->curves().size() == 3);
+    QCOMPARE(preview->curves()[0].plotted, canvas->curves().first().raw);
+    QCOMPARE(preview->curves()[1].plotted.last(), fitted.fit->preAtE0);
+    QCOMPARE(preview->curves()[2].plotted.first(), fitted.fit->post(fitted.fit->e0));
+    dialog->close();
+    QCOMPARE(canvas->curves().first().normalized.values, fitted.values);
     QTRY_VERIFY(!window.isWindowModified());
     CompareProject saved;
     QString error;
@@ -735,6 +995,16 @@ void CompareTests::normalizationControls() {
     QVERIFY(settings.preEdge && settings.postEdge);
     QCOMPARE(settings.preEdge->low, 280.2);
     QCOMPARE(settings.postEdge->low, 302.0);
+    QCOMPARE(settings.e0.value_or(0), 287.5);
+    QCOMPARE(settings.postOrder.value_or(-1), 1);
+    energy->setFocus();
+    energy->selectAll();
+    QTest::keyClick(energy, Qt::Key_Backspace);
+    QTest::keyClick(energy, Qt::Key_Return);
+    QVERIFY(!canvas->curves().first().effective.settings.e0);
+    order->setCurrentIndex(order->findData(-1));
+    QVERIFY(!canvas->curves().first().effective.settings.postOrder);
+    QCOMPARE(canvas->curves().first().normalized.divisor, 3.6);
 
     auto *reset = window.findChild<QLabel *>("ResetEdgeWindows");
     QVERIFY(reset && reset->isVisible());
@@ -755,8 +1025,65 @@ void CompareTests::normalizationControls() {
     QVERIFY(canvas->curves().first().normalized.values.isEmpty());
     area->click();
     QVERIFY(!pre->isVisible() && !post->isVisible());
+    QVERIFY(!energy->isVisible() && !order->isVisible() && !inspect->isVisible());
     QVERIFY(canvas->curves().first().error.isEmpty());
     QVERIFY(percent->isChecked() && percent->isVisible());
+}
+
+void CompareTests::legacyJumpControls() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    const auto path = makeProject(directory, 1, 1);
+    QVERIFY(!writeFile(directory, "Energy(eV)\tIntensity\n280\t100\n282\t101\n284\t102\n286\t105\n288\t108\n"
+                                  "290\t112\n292\t115\n300\t120\n304\t122\n306\t123\n308\t124\n310\t125\n").isEmpty());
+    QString error;
+    CompareProject project;
+    QVERIFY2(CompareProject::load(path, project, error), qPrintable(error));
+    auto &n = project.groups.first().normalization;
+    n.mode = NormalizationMode::MeanJump;
+    n.baselineEnabled = true;
+    n.baseline = {280, 284};
+    n.preEdge = Range{282, 286};
+    n.postEdge = Range{304, 310};
+    QVERIFY2(project.save(path, error), qPrintable(error));
+
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.show();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *legacy = window.findChild<QRadioButton *>("NormalizeLegacyMeanJump");
+    auto *jump = window.findChild<QRadioButton *>("NormalizeEdgeJump");
+    auto *baseline = canvas->findChild<QWidget *>("BaselineBand");
+    QVERIFY(legacy && jump && baseline);
+    QTRY_VERIFY(canvas->curves().size() == 1 && !canvas->curves().first().normalized.values.isEmpty());
+    QVERIFY(legacy->isChecked() && legacy->isVisible() && baseline->isVisible());
+    const auto old = canvas->curves().first().normalized;
+    QVERIFY(!old.fit);
+    QCOMPARE(old.preMean, 2. / 3.);
+    QCOMPARE(old.postMean, 10.);
+    QCOMPARE(old.divisor, 10. - 2. / 3.);
+    jump->click();
+    const auto upgraded = canvas->curves().first();
+    QVERIFY(upgraded.normalized.fit);
+    QCOMPARE(upgraded.normalized.divisor, 10.);
+    QCOMPARE(upgraded.normalized.fit->preSlope, .5);
+    QCOMPARE(upgraded.effective.settings.preRange(upgraded.effective.window).low, 280.);
+    QCOMPARE(upgraded.effective.settings.preRange(upgraded.effective.window).high, 284.);
+    QCOMPARE(upgraded.effective.settings.postRange(upgraded.effective.window).low, 304.);
+    QVERIFY(!baseline->isVisible() && !legacy->isVisible());
+    window.activateWindow();
+    canvas->setFocus();
+    QTRY_COMPARE(QApplication::activeWindow(), &window);
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    QVERIFY(legacy->isChecked() && baseline->isVisible());
+    QCOMPARE(canvas->curves().first().normalized.values, old.values);
+    QTest::keyClick(canvas, Qt::Key_Y, Qt::ControlModifier);
+    QCOMPARE(canvas->curves().first().normalized.values, upgraded.normalized.values);
+    QTRY_VERIFY(!window.isWindowModified());
+    CompareProject saved;
+    QVERIFY2(CompareProject::load(path, saved, error), qPrintable(error));
+    QCOMPARE(saved.groups.first().normalization.mode, NormalizationMode::EdgeJump);
+    QCOMPARE(saved.groups.first().normalization.preRange({280, 310}).high, 284.);
 }
 
 void CompareTests::undo() {
@@ -938,7 +1265,7 @@ void CompareTests::layout() {
     }
     for (const auto *id : {"SavedStateLabel", "ProjectMenu", "AddGroupButton", "AddSpectra", "ExportMenu",
                            "GroupList", "SeriesBar", "ViewModeSelector", "AutoScale", "ResetView", "Grid", "LogY",
-                           "GroupName", "WindowLabel", "NormalizeNone", "NormalizeArea", "NormalizePeak",
+                           "GroupName", "GroupTitle", "GroupPalette", "WindowLabel", "NormalizeNone", "NormalizeArea", "NormalizePeak",
                            "NormalizeEdgeJump", "PercentDisplay", "PlotCanvas"})
         check(window, id);
     const auto visibleControls = [&window] {
@@ -949,21 +1276,33 @@ void CompareTests::layout() {
                 ++n;
         return n;
     };
-    QVERIFY(visibleControls() <= 15);
+    // One palette picker serves the entire group, regardless of the number of spectra.
+    constexpr int withPalette = 16, foldedWithPalette = 13;
+    QVERIFY(visibleControls() <= withPalette);
     auto *mode = window.findChild<QComboBox *>("ViewModeSelector");
     mode->setCurrentIndex(1);
     check(window, "WaterfallOffset");
     mode->setCurrentIndex(2);
     check(window, "RatioReference");
-    QVERIFY(visibleControls() <= 15);
+    QVERIFY(visibleControls() <= withPalette);
     for (const auto *id : {"AdvancedGroupBoxToggle", "AxesGroupBoxToggle"}) {
         auto *toggle = window.findChild<QLabel *>(id);
         QVERIFY(QMetaObject::invokeMethod(toggle, "linkActivated", Q_ARG(QString, "activate")));
         QCoreApplication::processEvents();
-        QVERIFY(visibleControls() <= 12);
+        QVERIFY(visibleControls() <= foldedWithPalette);
     }
     window.resize(1024, 640);
     QCoreApplication::processEvents();
+    emit window.findChild<QLabel *>("AxesGroupBoxToggle")->linkActivated("activate");
+    window.findChild<QRadioButton *>("NormalizeEdgeJump")->click();
+    QCoreApplication::processEvents();
+    for (const auto *id : {"GroupTitle", "GroupPalette", "NormalizeEdgeJump", "EdgeEnergy", "PostEdgeOrder", "InspectEdgeFits"}) {
+        check(window, id);
+        const auto *control = window.findChild<QWidget *>(id);
+        QVERIFY2(control->width() >= control->minimumSizeHint().width(), id);
+        QCOMPARE(control->visibleRegion().boundingRect().width(), control->width());
+    }
+    window.findChild<QRadioButton *>("NormalizeArea")->click();
     for (const auto *widget : window.findChildren<QWidget *>())
         if (widget->isVisible())
             QVERIFY(widget->width() >= 0 && widget->height() >= 0);
@@ -1588,11 +1927,376 @@ void CompareTests::exports() {
     QVERIFY(QSvgRenderer(overview).isValid());
 }
 
+void CompareTests::figureLabelsAndPalette() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    auto project = CompareProject::create("Figures");
+    auto &group = project.groups.front();
+    group.name = "B_K";
+    group.normalization.mode = NormalizationMode::None;
+    group.window = {160, 230};
+    for (const QString &name : QStringList{"BN单晶 · B_K · 原始谱", "BN粉末", "未命名数据"}) {
+        SpectrumSeries series;
+        series.id = newId();
+        series.displayName = name;
+        series.channel = "Intensity";
+        series.sourcePath = writeFile(directory, "Energy(eV)\tIntensity\n160\t2\n190\t9\n230\t5\n", series.id + ".txt");
+        series.available = true;
+        series.colorKey = RootStyle::seriesColor(group.series.size(), SeriesPalette::Classic).name();
+        group.series.append(series);
+    }
+    QCOMPARE(figureTitle(group), QString("B K-edge"));
+    QCOMPARE(figureLegend(group, 0), QString("BN single crystal"));
+    QCOMPARE(figureLegend(group, 1), QString("BN powder"));
+    QCOMPARE(figureLegend(group, 2), QString("Spectrum 3"));
+    auto legacy = project.state();
+    auto groups = legacy["groups"].toArray();
+    auto record = groups.first().toObject();
+    record.remove("palette");
+    record.remove("figure");
+    record["widthMm"] = 86.36;
+    groups[0] = record;
+    legacy["groups"] = groups;
+    CompareProject loaded;
+    QString error;
+    QVERIFY2(CompareProject::fromState(legacy, loaded, error), qPrintable(error));
+    QCOMPARE(loaded.groups.first().widthMm, 177.8);
+    for (int i = 0; i < 3; ++i)
+        QCOMPARE(loaded.groups.first().series[i].colorKey, RootStyle::seriesColor(i).name());
+    // Even one custom color keeps the old sequence intact.
+    auto series = record["series"].toArray();
+    auto custom = series[1].toObject();
+    custom["color"] = "#326698";
+    series[1] = custom;
+    record["series"] = series;
+    groups[0] = record;
+    legacy["groups"] = groups;
+    CompareProject preserved;
+    QVERIFY2(CompareProject::fromState(legacy, preserved, error), qPrintable(error));
+    QCOMPARE(preserved.groups.first().series[0].colorKey, QString("#000000"));
+    QCOMPARE(preserved.groups.first().series[1].colorKey, QString("#326698"));
+
+    ProjectWindow window;
+    const auto path = directory.filePath("BN.compare.json");
+    QVERIFY2(loaded.save(path, error), qPrintable(error));
+    QVERIFY(window.openProject(path));
+    window.show();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    auto *palette = window.findChild<QComboBox *>("GroupPalette");
+    QVERIFY(canvas && palette);
+    QTRY_VERIFY(!canvas->curves().isEmpty() && !canvas->curves().first().plotted.isEmpty());
+    const auto values = canvas->curves()[1].normalized.values;
+    palette->setCurrentIndex(1);
+    emit palette->activated(1);
+    QCOMPARE(canvas->curves()[1].style.colorKey, RootStyle::seriesColor(1, SeriesPalette::TealViolet).name());
+    QCOMPARE(canvas->curves()[1].normalized.values, values);
+    clickChip(window.findChild<QListWidget *>("SeriesBar"), 2);
+    auto *name = window.findChild<QLineEdit *>("SeriesLegend");
+    QVERIFY(name && name->isVisible());
+    QTest::keyClicks(name, "Reference BN");
+    QTest::keyClick(name, Qt::Key_Return);
+    QCOMPARE(canvas->curves()[2].figureLabel, QString("Reference BN"));
+    QCOMPARE(canvas->curves()[2].style.displayName, QString("未命名数据"));
+    QTRY_VERIFY(!window.isWindowModified());
+    QVERIFY2(CompareProject::load(path, loaded, error), qPrintable(error));
+    QCOMPARE(loaded.groups.first().palette, SeriesPalette::TealViolet);
+    QCOMPARE(loaded.groups.first().series[2].legend, QString("Reference BN"));
+    const auto svg = directory.filePath("labels.svg");
+    QVERIFY2(exportGroup(svg, ExportFormat::Svg, 177.8, loaded.groups.first(), *canvas, error), qPrintable(error));
+    QFile file(svg);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QString xml = QString::fromUtf8(file.readAll());
+    QVERIFY(validFigureText(xml));
+    for (const auto *word : {"BN single crystal", "BN powder", "Reference BN", "Energy transfer (eV)"})
+        QVERIFY2(xml.contains(word), word);
+}
+
+// SVG <title> is document metadata. Only painted <text> elements count here.
+static QString visibleSvgText(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QXmlStreamReader xml(&file);
+    QStringList labels;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == QStringLiteral("text"))
+            labels.append(xml.readElementText(QXmlStreamReader::IncludeChildElements).simplified());
+    }
+    return xml.hasError() ? QString{} : labels.join('\n');
+}
+
+void CompareTests::figureTitles() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    auto project = CompareProject::create("BN");
+    auto &group = project.groups.first();
+    group.name = "B_K";
+    group.window = {160, 230};
+    SpectrumSeries series;
+    series.id = newId();
+    series.sourcePath = writeFile(directory, "Energy(eV)\tIntensity\n160\t2\n190\t9\n230\t5\n");
+    series.available = true;
+    series.channel = "Intensity";
+    series.displayName = "BN粉末";
+    series.legend = "Powder reference";
+    group.series.append(series);
+    const QHash<QString, SpectrumFile> sources{{series.sourcePath, SpectrumFile::read(series.sourcePath)}};
+    const auto svg = directory.filePath("title.svg");
+    const auto path = directory.filePath("titles.compare.json");
+    QString error;
+    RootCanvas plot;
+    plot.setData(group, prepare(group, sources));
+    QVERIFY(!group.figure.caption && group.figure.title.isEmpty());
+    QVERIFY2(exportGroup(svg, ExportFormat::Svg, group.widthMm, group, plot, error), qPrintable(error));
+    const auto automatic = visibleSvgText(svg);
+    QCOMPARE(automatic.count("B K-edge"), 1);
+    QCOMPARE(automatic.count("Powder reference"), 1);
+    QVERIFY(!automatic.contains("Area normalized"));
+    RootCanvas fit;
+    fit.setEdgePreview(plot.curves().first(), figureTitle(group));
+    QCOMPARE(fit.accessibleName(), QStringLiteral("B K-edge · Powder reference"));
+    {
+        auto narrow = group;
+        narrow.figure.title = "Boron K-edge of boron nitride single crystal and powder";
+        narrow.figure.legend = LegendPosition::Hidden;
+        narrow.figure.fontPt = 8;
+        RootCanvas single;
+        single.setData(narrow, prepare(narrow, sources));
+        QVERIFY2(exportGroup(svg, ExportFormat::Svg, 86.36, narrow, single, error), qPrintable(error));
+        const auto wrapped = visibleSvgText(svg);
+        QVERIFY(wrapped.simplified().contains(narrow.figure.title));
+        QVERIFY(!wrapped.contains("Powder reference"));
+        narrow.figure.title = QString(300, 'W');
+        single.setData(narrow, prepare(narrow, sources));
+        QVERIFY(!exportGroup(svg, ExportFormat::Svg, 86.36, narrow, single, error));
+        QCOMPARE(visibleSvgText(svg), wrapped);
+    }
+
+    group.figure.title = "Boron & nitrogen";
+    group.figure.caption = true;
+    plot.setData(group, prepare(group, sources));
+    QVERIFY2(exportGroup(svg, ExportFormat::Svg, group.widthMm, group, plot, error), qPrintable(error));
+    const auto annotated = visibleSvgText(svg);
+    QCOMPARE(annotated.count(group.figure.title), 1);
+    QVERIFY(annotated.contains("Area normalized"));
+    QVERIFY(!annotated.contains("B K-edge"));
+    QCOMPARE(annotated.count("Powder reference"), 1);
+    auto other = group;
+    other.figure.title.clear();
+    other.name = "N_K";
+    QVERIFY2(exportOverview(svg, ExportFormat::Svg, {group, other}, sources, error), qPrintable(error));
+    const auto overview = visibleSvgText(svg);
+    QCOMPARE(overview.count(group.figure.title), 1);
+    QCOMPARE(overview.count("N K-edge"), 1);
+
+    // Check the screen renderer independently of the export renderer.
+    {
+        QSvgGenerator display;
+        display.setFileName(svg);
+        display.setSize(QSize(760, 480));
+        display.setViewBox(QRect(0, 0, 760, 480));
+        QPainter painter(&display);
+        plot.resize(760, 480);
+        plot.render(&painter);
+        QVERIFY(painter.end());
+    }
+    QCOMPARE(visibleSvgText(svg).count(group.figure.title), 1);
+    QVERIFY2(project.save(path, error), qPrintable(error));
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.show();
+    auto *name = window.findChild<QLineEdit *>("GroupName");
+    auto *title = window.findChild<QLineEdit *>("GroupTitle");
+    QVERIFY(name && title);
+    QTRY_VERIFY(!window.isBusy() && title->isVisible());
+    QCOMPARE(name->text(), group.name);
+    QCOMPARE(title->text(), group.figure.title);
+    const auto enter = [](QLineEdit *field, const QString &text) {
+        field->setFocus();
+        field->selectAll();
+        if (text.isEmpty())
+            QTest::keyClick(field, Qt::Key_Backspace);
+        else
+            field->insert(text);
+        QTest::keyClick(field, Qt::Key_Return);
+    };
+    enter(name, "N_K");
+    QCOMPARE(title->text(), group.figure.title);
+    enter(title, "Nitrogen K edge");
+    QCOMPARE(name->text(), QStringLiteral("N_K"));
+    enter(title, "中文标题");
+    QCOMPARE(title->text(), QStringLiteral("Nitrogen K edge"));
+    const auto record = window.comparisonState()["groups"].toArray().first().toObject();
+    QCOMPARE(record["figure"].toObject()["title_en"].toString(), QStringLiteral("Nitrogen K edge"));
+    QTRY_VERIFY(!window.isWindowModified());
+    CompareProject restored;
+    QVERIFY2(CompareProject::load(path, restored, error), qPrintable(error));
+    QCOMPARE(figureTitle(restored.groups.first()), QStringLiteral("Nitrogen K edge"));
+    QCOMPARE(figureLegend(restored.groups.first(), 0), series.legend);
+    QCOMPARE(restored.groups.first().series.first().displayName, series.displayName);
+    enter(title, {});
+    QVERIFY(title->text().isEmpty());
+    QCOMPARE(title->placeholderText(), QStringLiteral("N K-edge"));
+    QTRY_VERIFY(!window.isWindowModified());
+    QVERIFY2(CompareProject::load(path, restored, error), qPrintable(error));
+    QVERIFY(restored.groups.first().figure.title.isEmpty());
+    QCOMPARE(figureTitle(restored.groups.first()), QStringLiteral("N K-edge"));
+}
+
+void CompareTests::exportSettings() {
+    QTemporaryDir directory;
+    useSettings(directory);
+    const auto path = makeProject(directory, 2, 2);
+    ProjectWindow window;
+    QVERIFY(window.openProject(path));
+    window.show();
+    auto *canvas = window.findChild<RootCanvas *>("PlotCanvas");
+    QTRY_VERIFY(!canvas->curves().isEmpty() && !canvas->curves().first().plotted.isEmpty());
+    auto *action = window.findChild<QAction *>("ExportImageAction");
+    auto *groupTitle = window.findChild<QLineEdit *>("GroupTitle");
+    QVERIFY(action && groupTitle);
+    groupTitle->insert("Initial title");
+    QTest::keyClick(groupTitle, Qt::Key_Return);
+    bool configured = false, fileChosen = false;
+    const auto chooseOutput = [&](const QString &filename) {
+        QTimer::singleShot(0, &window, [&, filename] {
+            auto *chooser = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            QVERIFY(chooser);
+            auto closeFile = qScopeGuard([chooser] { if (chooser->isVisible()) chooser->reject(); });
+            chooser->setDirectory(directory.path());
+            if (filename.endsWith(".svg"))
+                chooser->selectNameFilter("SVG (*.svg)");
+            auto *edit = chooser->findChild<QLineEdit *>("fileNameEdit");
+            QVERIFY(edit);
+            edit->setFocus();
+            edit->selectAll();
+            QTest::keyClicks(edit, filename);
+            fileChosen = true;
+            static_cast<QDialog *>(chooser)->accept();
+        });
+    };
+    QTimer::singleShot(0, &window, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
+        QCOMPARE(dialog->objectName(), QString("ExportFigureDialog"));
+        auto *width = dialog->findChild<QDoubleSpinBox *>("ExportWidth");
+        auto *height = dialog->findChild<QDoubleSpinBox *>("ExportHeight");
+        auto *dpi = dialog->findChild<QSpinBox *>("ExportDpi");
+        auto *ok = dialog->findChild<QPushButton *>("ExportSaveAs");
+        auto *title = dialog->findChild<QLineEdit *>("ExportTitle");
+        QVERIFY(width && height && dpi && ok && ok->isEnabled() && title);
+        QCOMPARE(title->text(), QStringLiteral("Initial title"));
+        title->selectAll();
+        title->insert("中文标题");
+        QVERIFY(!ok->isEnabled());
+        title->setText(QString(300, 'W'));
+        QVERIFY(!ok->isEnabled());
+        title->clear();
+        QVERIFY(ok->isEnabled() && !title->placeholderText().isEmpty());
+        title->selectAll();
+        title->insert("Carbon K-edge");
+        QVERIFY(ok->isEnabled());
+        width->setValue(30);
+        QVERIFY(!ok->isEnabled());
+        width->setValue(200);
+        height->setValue(125);
+        dpi->setValue(360);
+        dialog->findChild<QDoubleSpinBox *>("ExportFont")->setValue(11.5);
+        dialog->findChild<QDoubleSpinBox *>("ExportLineScale")->setValue(.85);
+        dialog->findChild<QComboBox *>("ExportLegend")->setCurrentIndex(int(LegendPosition::Right));
+        dialog->findChild<QCheckBox *>("ExportCaption")->setChecked(true);
+        QVERIFY(ok->isEnabled());
+        QVERIFY(dialog->findChild<QLabel *>("ExportPixels")->text().contains("2835 × 1772"));
+        chooseOutput("custom.png");
+        configured = true;
+        ok->click();
+    });
+    action->trigger();
+    QVERIFY(configured && fileChosen);
+    const auto output = directory.filePath("custom.png");
+    QTRY_VERIFY(QFileInfo::exists(output) && !window.isBusy());
+    const QImage png(output);
+    QCOMPARE(png.size(), QSize(2835, 1772));
+    QCOMPARE(png.dotsPerMeterX(), qRound(360 / .0254));
+    QTRY_VERIFY(!window.isWindowModified());
+    CompareProject restored;
+    QString error;
+    QVERIFY2(CompareProject::load(path, restored, error), qPrintable(error));
+    const auto &style = restored.groups[0].figure;
+    QCOMPARE(restored.groups[0].widthMm, 200.);
+    QCOMPARE(style.heightMm, 125.);
+    QCOMPARE(style.dpi, 360);
+    QCOMPARE(style.fontPt, 11.5);
+    QCOMPARE(style.lineScale, .85);
+    QCOMPARE(style.legend, LegendPosition::Right);
+    QVERIFY(style.caption);
+    QCOMPARE(style.title, QStringLiteral("Carbon K-edge"));
+    QCOMPARE(groupTitle->text(), style.title);
+    QVERIFY(restored.groups[1].figure == FigureOptions{});
+    const auto savedState = window.comparisonState();
+    QTimer::singleShot(0, &window, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
+        auto *title = dialog->findChild<QLineEdit *>("ExportTitle");
+        QVERIFY(title);
+        QCOMPARE(title->text(), style.title);
+        QCOMPARE(dialog->findChild<QDoubleSpinBox *>("ExportWidth")->value(), 200.);
+        QCOMPARE(dialog->findChild<QDoubleSpinBox *>("ExportHeight")->value(), style.heightMm);
+        QCOMPARE(dialog->findChild<QSpinBox *>("ExportDpi")->value(), style.dpi);
+        QCOMPARE(dialog->findChild<QDoubleSpinBox *>("ExportFont")->value(), style.fontPt);
+        QCOMPARE(dialog->findChild<QDoubleSpinBox *>("ExportLineScale")->value(), style.lineScale);
+        QCOMPARE(dialog->findChild<QComboBox *>("ExportLegend")->currentIndex(), int(style.legend));
+        QCOMPARE(dialog->findChild<QCheckBox *>("ExportCaption")->isChecked(), style.caption);
+        title->clear();
+        dialog->findChild<QDoubleSpinBox *>("ExportWidth")->setValue(110);
+    });
+    action->trigger();
+    QVERIFY(!window.isWindowModified());
+    QCOMPARE(window.comparisonState(), savedState);
+    QCOMPARE(window.findChild<QDoubleSpinBox *>("CustomFigureWidth")->value(), 200.);
+
+    // Even when every dimension stays the same, a title-only change must be
+    // committed after export and appear on the actual SVG, not just in its metadata.
+    fileChosen = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
+        auto *title = dialog->findChild<QLineEdit *>("ExportTitle");
+        QVERIFY(title);
+        title->selectAll();
+        title->insert("Graphite and diamond");
+        auto *ok = dialog->findChild<QPushButton *>("ExportSaveAs");
+        QVERIFY(ok && ok->isEnabled());
+        chooseOutput("retitled.svg");
+        ok->click();
+    });
+    action->trigger();
+    QVERIFY(fileChosen);
+    const auto svg = directory.filePath("retitled.svg");
+    QTRY_VERIFY(QFileInfo::exists(svg) && !window.isBusy());
+    const auto rendered = visibleSvgText(svg);
+    QCOMPARE(rendered.count("Graphite and diamond"), 1);
+    QVERIFY(rendered.contains("Area normalized"));
+    QVERIFY(!rendered.contains("Carbon K-edge"));
+    QCOMPARE(groupTitle->text(), QStringLiteral("Graphite and diamond"));
+    QTRY_VERIFY(!window.isWindowModified());
+    CompareProject finalProject;
+    QVERIFY2(CompareProject::load(path, finalProject, error), qPrintable(error));
+    auto expected = style;
+    expected.title = "Graphite and diamond";
+    QVERIFY(finalProject.groups[0].figure == expected);
+    QVERIFY(finalProject.groups[1].figure == FigureOptions{});
+}
+
 void CompareTests::edgeJumpExport() {
     QTemporaryDir directory;
     const auto path = writeFile(directory, "Energy(eV)\tIntensity\n280\t2\n290\t8\n310\t5\n");
     EnergyGroup group;
-    group.normalization.mode = NormalizationMode::EdgeJump;
+    group.normalization.mode = NormalizationMode::MeanJump;
     SpectrumSeries series;
     series.id = newId();
     series.sourcePath = path;
@@ -1612,6 +2316,37 @@ void CompareTests::edgeJumpExport() {
     QVERIFY(bytes.contains("# normalization\tedge-jump\n"));
     QVERIFY(bytes.contains("# edge-jump\t1\tpre_eV\t280\t285\tpost_eV\t305\t310\tpre_mean\t2\tpost_mean\t5\tjump\t3\n"));
     QVERIFY(bytes.contains("energy\t1_carbon_raw\t1_carbon_normalized\n280\t2\t0\n290\t8\t2\n310\t5\t1\n"));
+    file.close();
+
+    group.normalization.mode = NormalizationMode::EdgeJump;
+    group.normalization.e0 = 290;
+    group.normalization.postOrder = 1;
+    auto &source = sources[path];
+    source.energy = {280, 282, 284, 288, 290, 306, 308, 310};
+    source.values.first() = {4, 5, 6, 7, 17, 25, 26.5, 28};
+    canvas.setData(group, prepare(group, sources));
+    QVERIFY2(exportGroup(tsv, ExportFormat::Tsv, 86.36, group, canvas, error), qPrintable(error));
+    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const auto fitted = file.readAll();
+    file.close();
+    QVERIFY(fitted.contains("# normalization\tedge-fit\n"));
+    QVERIFY(fitted.contains("# edge-fit\t1\tpre_eV\t280\t285\tpost_eV\t305\t310\t"));
+    QVERIFY(fitted.contains("\te0_mode\tfixed\tpost_order_mode\t1\tnpre\t1\tnvict\t0\te0_eV\t290\tnnorm\t1\t"));
+    QVERIFY(fitted.contains("\tpre_points\t3\tpost_points\t3\tpre_at_e0\t9\tpost_at_e0\t13\t"));
+    QVERIFY(fitted.contains("\tpre_slope\t0.5\tresidual_slope\t0.25\tresidual_quadratic\t0\t"));
+    QVERIFY(fitted.contains("\tfitted_step\t4\tjump\t4\n"));
+    QVERIFY(!fitted.contains("post_mean"));
+    QVERIFY(fitted.contains("288\t7\t-0.25\n290\t17\t2\n"));
+    QVERIFY(fitted.contains("310\t28\t2.25\n"));
+
+    source.values.first() = {4, 5, 6, 7, 17, 20, 22, 24};
+    canvas.setData(group, prepare(group, sources));
+    QVERIFY(!canvas.curves().first().error.isEmpty());
+    QVERIFY2(exportGroup(tsv, ExportFormat::Tsv, 86.36, group, canvas, error), qPrintable(error));
+    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const auto rejected = file.readAll();
+    QVERIFY(rejected.contains("\tfitted_step\t-5\tjump\t\n"));
+    QVERIFY(rejected.contains("290\t17\t\n"));
 }
 
 void CompareTests::realCarbon() {
@@ -1669,20 +2404,36 @@ void CompareTests::realCarbon() {
     for (const auto &curve : canvas->curves()) {
         QVERIFY2(curve.error.isEmpty(), qPrintable(curve.error));
         QCOMPARE(curve.effective.settings.mode, NormalizationMode::EdgeJump);
-        const auto meanIn = [&curve](Range range) {
-            double sum = 0;
-            qsizetype count = 0;
-            for (qsizetype i = 0; i < curve.energy.size(); ++i) {
-                if (curve.energy[i] >= range.low && curve.energy[i] <= range.high) {
-                    sum += curve.normalized.values[i];
-                    ++count;
-                }
-            }
-            return count ? sum / double(count) : std::numeric_limits<double>::quiet_NaN();
-        };
+        QVERIFY(curve.normalized.fit);
+        const auto &fit = *curve.normalized.fit;
         const auto &effective = curve.effective;
-        QVERIFY(std::abs(meanIn(effective.settings.preRange(effective.window))) < 1e-12);
-        QVERIFY(std::abs(meanIn(effective.settings.postRange(effective.window)) - 1) < 1e-12);
+        const auto pre = effective.settings.preRange(effective.window);
+        const auto post = effective.settings.postRange(effective.window);
+        QVERIFY(pre.high < fit.e0 && fit.e0 < post.low);
+        const double step = fit.post(fit.e0) - fit.pre(fit.e0);
+        QVERIFY(step > 0);
+        QCOMPARE(curve.normalized.divisor, step);
+        QCOMPARE(curve.normalized.values.size(), curve.energy.size());
+        double preSum = 0., postResidual = 0.;
+        qsizetype before = 0, after = 0;
+        for (qsizetype i = 0; i < curve.energy.size(); ++i) {
+            const double x = curve.energy[i];
+            const double y = curve.normalized.values[i];
+            QVERIFY(std::abs(y - (curve.raw[i] - fit.pre(x)) / step) < 1e-10);
+            if (x >= pre.low - 1e-10 && x <= pre.high + 1e-10) {
+                preSum += y;
+                ++before;
+            }
+            if (x >= post.low - 1e-10 && x <= post.high + 1e-10) {
+                // A sloping post-edge has unit height at E0, not unit window mean.
+                postResidual += y - (fit.post(x) - fit.pre(x)) / step;
+                ++after;
+            }
+        }
+        QCOMPARE(before, fit.preCount);
+        QCOMPARE(after, fit.postCount);
+        QVERIFY(std::abs(preSum / before) < 1e-12);
+        QVERIFY(std::abs(postResidual / after) < 1e-12);
     }
     if (!acceptance.isEmpty()) {
         group.normalization.mode = NormalizationMode::EdgeJump;

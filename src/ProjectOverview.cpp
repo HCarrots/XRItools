@@ -93,13 +93,13 @@ void MainWindow::projectContents(bool logs) {
     layout->addWidget(tabs, 1);
     auto *tree = new QTreeWidget;
     tree->setObjectName("ProjectTree");
-    tree->setHeaderLabels({tr("项目内容"), tr("数据与进度")});
+    tree->setHeaderLabels({tr("模块、样品与测量"), tr("数据与进度")});
     tree->setAlternatingRowColors(true);
     tree->setUniformRowHeights(true);
     tree->setColumnWidth(0, 320);
     tree->setExpandsOnDoubleClick(false);
     tree->setIndentation(20);
-    tabs->addTab(tree, tr("工作区 · %1 个样品").arg(m_book.samples.size()));
+    tabs->addTab(tree, tr("项目内容"));
     auto *history = new QPlainTextEdit;
     history->setObjectName("ProjectHistory");
     history->setReadOnly(true);
@@ -108,6 +108,7 @@ void MainWindow::projectContents(bool logs) {
     tabs->addTab(history, tr("项目日志 · %1 条").arg(m_book.log.size()));
     tabs->setCurrentIndex(logs ? 1 : 0);
 
+    enum { SampleRole = Qt::UserRole, PageRole, MeasurementRole, ModuleSampleRole, TypeMeasurementRole };
     const auto add = [tree](QTreeWidgetItem *parent, const QString &name, const QString &info,
                             const QString &page, int index, const QString &edge = QString{}) {
         auto *item = new QTreeWidgetItem(QStringList{name, info});
@@ -115,9 +116,9 @@ void MainWindow::projectContents(bool logs) {
             parent->addChild(item);
         else
             tree->addTopLevelItem(item);
-        item->setData(0, Qt::UserRole, index);
-        item->setData(0, Qt::UserRole + 1, page);
-        item->setData(0, Qt::UserRole + 2, edge);
+        item->setData(0, SampleRole, index);
+        item->setData(0, PageRole, page);
+        item->setData(0, MeasurementRole, edge);
         item->setToolTip(0, name);
         item->setToolTip(1, info);
         return item;
@@ -136,24 +137,56 @@ void MainWindow::projectContents(bool logs) {
             return step + tr("已记录参数与结果");
         return step + (view["analysis"].toObject().isEmpty() ? tr("已记录参数") : tr("已记录输入校验"));
     };
+    auto current = m_roiOrigin.isEmpty() ? currentModule() : m_roiOrigin;
+    if (current == "air_background" || (current == "browser" && m_file.isEmpty()) || current == "roi" ||
+        current == "automatic_roi")
+        current = "spectroscopy";
+    const auto section = [&](const QString &name, const QString &page, const QIcon &icon) {
+        auto *item = add(nullptr, name, tr("%1 个样品").arg(m_book.samples.size()), page, -1);
+        item->setIcon(0, icon);
+        item->setExpanded(page == current || page == "spectroscopy");
+        item->setData(0, ModuleSampleRole, moduleSample(page));
+        return item;
+    };
+    auto *spectroscopy = section(tr("谱学"), "spectroscopy", WorkflowUi::icon("chart-line"));
+    auto *imaging = section(tr("成像"), "imaging", WorkflowUi::icon("image"));
+    auto *contrast = section(tr("IXS 衬度分析"), "ixs", WorkflowUi::icon("layers"));
+    const auto fileCount = m_book.workspace.value("browser").toObject().value("files").toArray().size();
+    auto *browser = add(nullptr, tr("数据浏览"), tr("本项目已导入 %1 个扫描文件").arg(fileCount), "browser", -1);
+    browser->setIcon(0, WorkflowUi::icon("folder-open"));
+    if (current == "browser")
+        tree->setCurrentItem(browser);
+    auto *fields = section(tr("去空气散射"), "air_image", QIcon(":/assets/air-scattering.svg"));
+    auto *merging = section(tr("多角度 q 合并"), "q_merge", QIcon(":/assets/q-merge.svg"));
+    const auto sampleRow = [&](QTreeWidgetItem *parent, int index, const QString &info) {
+        const auto page = parent->data(0, PageRole).toString();
+        auto *item = add(parent, m_book.samples.at(index).name, info, page, index);
+        if (index == parent->data(0, ModuleSampleRole).toInt()) {
+            auto active = item->font(0);
+            active.setBold(true);
+            item->setFont(0, active);
+            if (page == current)
+                tree->setCurrentItem(item);
+        }
+        return item;
+    };
     for (int i = 0; i < m_book.samples.size(); ++i) {
         const auto &sample = m_book.samples.at(i);
         const auto spec = sample.state["spectroscopy"].toObject();
         const auto measurements = spec["measurements"].toArray();
-        const auto scans = sample.state["browser"].toObject()["files"].toArray().size();
-        auto *row = add(nullptr, sample.name, tr("%1 个扫描文件 · %2 项测量").arg(scans).arg(measurements.size()),
-                        "browser", i);
-        row->setIcon(0, WorkflowUi::icon("folder-open"));
-        if (i == m_book.active) {
-            auto active = row->font(0);
-            active.setBold(true);
-            row->setFont(0, active);
-            tree->setCurrentItem(row);
-        }
-        auto *spectra = add(row, tr("谱学"), measurements.isEmpty() ? tr("未添加测量") :
-                            tr("%1 项测量").arg(measurements.size()), "spectroscopy", i);
+        auto *spectra = sampleRow(spectroscopy, i, measurements.isEmpty() ? tr("未添加测量")
+                                                                        : tr("%1 项测量").arg(measurements.size()));
+        spectra->setExpanded(i == spectroscopy->data(0, ModuleSampleRole).toInt() || m_book.samples.size() <= 3);
+        QHash<QString, QTreeWidgetItem *> types;
         for (const auto &value : measurements) {
             const auto measurement = value.toObject();
+            const auto key = measurement["scan_type"].toString("xrs");
+            auto *type = types.value(key);
+            if (!type) {
+                type = add(spectra, SpectroscopyDialog::measurementTypeName(key), {}, "spectroscopy", i);
+                type->setExpanded(true);
+                types.insert(key, type);
+            }
             const auto saved = measurement["last_saved_results"].toObject();
             QStringList detail{tr("%1 个扫描").arg(measurement["scans"].toArray().size())};
             const auto target = measurement["target_edge"].toObject();
@@ -163,9 +196,19 @@ void MainWindow::projectContents(bool logs) {
                 detail.append(tr("原始谱"));
             if (measurement["has_corrected"].toBool() || saved.contains("near_edge_text") || saved.contains("near_edge_hdf5"))
                 detail.append(tr("扣背景谱"));
-            add(spectra, measurement["name"].toString(), detail.join(" · "), "spectroscopy", i,
-                measurement["id"].toString());
+            const auto id = measurement["id"].toString();
+            auto *entry = add(type, measurement["name"].toString(), detail.join(" · "), "spectroscopy", i, id);
+            // Double-clicking a type resumes its active measurement, or its first one.
+            if (type->childCount() == 1 || id == spec["active_measurement_id"].toString())
+                type->setData(0, TypeMeasurementRole, id);
+            if (id == spec["active_measurement_id"].toString()) {
+                auto active = entry->font(0);
+                active.setBold(true);
+                entry->setFont(0, active);
+            }
         }
+        for (auto it = types.cbegin(); it != types.cend(); ++it)
+            it.value()->setText(1, tr("%1 项测量").arg(it.value()->childCount()));
         const auto airCount = std::count_if(measurements.cbegin(), measurements.cend(), [](const auto &entry) {
             return entry.toObject()["parameters"].toObject()["air_mode"].toInt() > 0;
         });
@@ -173,17 +216,14 @@ void MainWindow::projectContents(bool logs) {
             add(spectra, tr("逐晶体谱本底"), tr("%1 项测量已启用扣除").arg(airCount), "air_background", i);
         const auto field = sample.state["air_image"].toObject();
         const auto file = QFileInfo(field["source_path"].toString()).fileName();
-        auto *air = add(row, tr("去空气散射"),
-                        file.isEmpty() ? tr("选择探测器图像") : field["detector"].toString() + " · " + file,
-                        "air_image", i);
-        air->setIcon(0, QIcon(":/assets/air-scattering.svg"));
-        add(row, tr("成像"), analysisStatus(sample.state["imaging"].toObject(), "reconstruction"), "imaging", i);
-        add(row, tr("IXS 衬度分析"), analysisStatus(sample.state["ixs"].toObject(), "volume"), "ixs", i);
-        row->setExpanded(i == m_book.active || m_book.samples.size() <= 3);
-        spectra->setExpanded(true);
+        sampleRow(fields, i, file.isEmpty() ? tr("选择探测器图像") : field["detector"].toString() + " · " + file);
+        const auto inputs = sample.state["q_merge"].toObject()["sources"].toArray();
+        sampleRow(merging, i, tr("%1 个谱仪状态").arg(inputs.size()));
+        sampleRow(imaging, i, analysisStatus(sample.state["imaging"].toObject(), "reconstruction"));
+        sampleRow(contrast, i, analysisStatus(sample.state["ixs"].toObject(), "volume"));
     }
     int traces = 0;
-    for (const auto &group : m_book.comparison["groups"].toArray())
+    for (const auto &group : m_book.comparison.value("groups").toArray())
         traces += int(group.toObject()["series"].toArray().size());
     auto *comparison = add(nullptr, tr("数据比较"), tr("%1 条谱线").arg(traces), "comparison", -1);
     comparison->setIcon(0, WorkflowUi::icon("layers"));
@@ -193,6 +233,9 @@ void MainWindow::projectContents(bool logs) {
         : prediction.value("composition").toString();
     auto *predict = add(nullptr, tr("谱预测"), source, "prediction", -1);
     predict->setIcon(0, QIcon(":/assets/predict-spectrum.svg"));
+
+    if (current == "comparison" || current == "prediction")
+        tree->setCurrentItem(current == "comparison" ? comparison : predict);
 
     auto *buttons = new QDialogButtonBox;
     auto *open = buttons->addButton(tr("打开所选"), QDialogButtonBox::AcceptRole);
@@ -207,26 +250,10 @@ void MainWindow::projectContents(bool logs) {
     if (dialog.exec() != QDialog::Accepted || !tree->currentItem() || sessionBusy())
         return;
     auto *row = tree->currentItem();
-    const auto index = row->data(0, Qt::UserRole).toInt();
-    const auto page = row->data(0, Qt::UserRole + 1).toString();
-    if (index >= 0 && !selectSample(index)) {
-        QMessageBox::warning(this, tr("切换样品"), m_sessionError);
-        return;
-    }
-    if (page == "spectroscopy")
-        openSpectroscopy()->selectMeasurement(row->data(0, Qt::UserRole + 2).toString());
-    else if (page == "imaging")
-        openImaging();
-    else if (page == "ixs")
-        openBondImaging();
-    else if (page == "comparison")
-        openDataComparison();
-    else if (page == "prediction")
-        openPrediction();
-    else if (page == "air_image")
-        openAirBackground(false);
-    else if (page == "air_background")
-        openSpectralAir();
-    else
-        showWorkspace(m_browser);
+    const auto index = row->data(0, SampleRole).toInt();
+    const auto page = row->data(0, PageRole).toString();
+    auto measurement = row->data(0, MeasurementRole).toString();
+    if (measurement.isEmpty())
+        measurement = row->data(0, TypeMeasurementRole).toString();
+    enterModule(page, index, measurement);
 }

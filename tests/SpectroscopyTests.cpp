@@ -1,6 +1,7 @@
 #include "AirFixture.h"
 #include "ComptonProcessing.h"
 #include "ImagingIO.h"
+#include "ScanEnergy.h"
 #include "Spectroscopy.h"
 #include "SpectrumFixture.h"
 #include "SpectrumProcessing.h"
@@ -31,6 +32,147 @@ template <class F> bool throws(F f) {
     } catch (const std::exception &) {
         return true;
     }
+}
+
+void energyRegression(const QString &root) {
+    using namespace ScanEnergy;
+    const auto dir = QDir(root).filePath("energy");
+    QDir().mkpath(dir);
+    const auto a = inspect({10., 10., 10.0002, 10.0003, 10.0004, 10.0005});
+    expect(a.repeats == 1 && a.jumps == 1 && a.marks[1] == Mark::Repeat && a.marks[2] == Mark::Jump &&
+               close(a.typicalStepEv, .1) && inspect({10.0002, 10.0001, 10.}).empty(),
+           "energy diagnostics mark the second frame, and accept regular descending scans");
+    const Grid mixed({3., 1., 1., 2., 3.});
+    expect(mixed.energies() == QVector<double>{1., 2., 3.} &&
+               mixed.mean({10., 4., 6., 3., 14.}) == QVector<double>{5., 3., 12.} &&
+               Grid({3., 2., 2., 1.}).mean({3., 4., 8., 5.}) == QVector<double>{5., 6., 3.} &&
+               throws([&] { mixed.mean({1.}); }) && throws([] { Grid({1., NAN}); }) &&
+               throws([] { Grid({0., 1.}); }) && throws([] { Grid({2., 2.}); }),
+           "aligned interpolation averages exact duplicates and rejects unusable axes");
+    const auto tail = Grid::afterFirst({2., 3., 2., 2., 1.});
+    expect(tail && tail->energies() == QVector<double>{1., 2., 3.} &&
+               tail->mean({0., 8., 4., 6., 0.}) == QVector<double>{0., 5., 8.} &&
+               throws([&] { tail->mean({8., 4., 6., 0.}); }) && !Grid::afterFirst({1., 2., 2.}),
+           "first-frame omission precedes sorting, retains later zeros and checks original array lengths");
+    const auto elastic = SpectrumFixture::create(dir, true, false, true, false, {{1}, true});
+    const auto sample = SpectrumFixture::create(dir, false, false, true, false, {{1, 9, 30, 31}, true});
+    const auto blank = SpectrumFixture::create(dir, false, true, true, false, {{11}, false});
+    SpectrumSettings settings;
+    settings.elasticFile = elastic;
+    settings.energyStepEv = .125;
+    std::atomic_bool stop{false};
+    auto c = Spectroscopy::calibrate(settings, SpectrumFixture::rois(), stop);
+    const auto refit = Spectroscopy::fitPeak(c.scan.energyKev.sliced(1), c.scan.filtered[0].sliced(1), settings);
+    expect(settings.omitZeroElasticFirstFrame && settings.omitZeroFirstFrame &&
+               c.fits[0].accepted && c.scan.energyKev.size() == 81 && c.scan.warnings["repeat_indices"].toArray() == QJsonArray{1} &&
+               c.fits[0].fitted.size() == 81 && std::isnan(c.fits[0].fitted.first()) &&
+               c.fits[0].fitted.sliced(1) == refit.fitted && c.fits[0].centerKev == refit.centerKev,
+           "elastic fits omit an initial zero by default and keep original acquisition indices");
+    auto keepElastic = settings;
+    keepElastic.omitZeroElasticFirstFrame = false;
+    const auto kept = Spectroscopy::calibrate(keepElastic, SpectrumFixture::rois(), stop);
+    expect(kept.fits[0].fitted == Spectroscopy::fitPeak(c.scan.energyKev, c.scan.filtered[0], settings).fitted,
+           "elastic first-frame filtering is independent and reversible");
+    const auto scans = Spectroscopy::extract(settings, c, {sample}, stop);
+    const auto &s = scans.first();
+    const auto &v = s.filtered[0];
+    expect(s.energyKev.size() == 81 && v.size() == 81 && s.i0After.size() == 81 &&
+               s.energyKev[0] == s.energyKev[1] && v[0] == 0. && v[1] > 0. && v[8] != v[9] &&
+               s.warnings["repeat_indices"] == QJsonArray{1, 9, 30, 31} &&
+               s.warnings["possible_gap_indices"] == QJsonArray{2, 10, 32} &&
+               s.warnings["empty_detector_indices"] == QJsonArray{0},
+           "repeated energies, step gaps and simultaneous blank frames warn without dropping detector or I0 rows");
+    expect(s.glitches == QVector<int>{30} && s.warnings["i0_midpoint_indices"] == QJsonArray{30} &&
+               close(s.i0After[30], 2.) && close(v[30], .5 * (v[29] + v[31])),
+           "a glitch inside a three-frame plateau uses the temporal midpoint without division by zero");
+    for (auto &fit : c.fits)
+        if (fit.accepted)
+            fit.centerKev = 9.685;
+    const auto combined = Spectroscopy::combine(settings, c, scans, stop);
+    const auto &spectrum = combined.crystals[0];
+    expect(spectrum.size() == 81 && close(spectrum[0], v[1]) &&
+               close(spectrum[8], .5 * (v[8] + v[9])) &&
+               close(spectrum[9], .5 * (spectrum[8] + v[10])) &&
+               close(spectrum[29], (v[29] + v[30] + v[31]) / 3.) &&
+               std::all_of(combined.total.cbegin(), combined.total.cend(), [](double x) { return std::isfinite(x); }),
+           "coadd skips only the first zero and averages remaining repeats before interpolation");
+    auto keep = settings;
+    keep.omitZeroFirstFrame = false;
+    const auto legacy = Spectroscopy::combine(keep, c, scans, stop);
+    expect(close(legacy.crystals[0][0], .5 * v[1]) && legacy.energyTransferEv == combined.energyTransferEv &&
+               s.filtered[0].size() == 81 && s.filtered[0].first() == 0.,
+           "turning the option off reproduces the old duplicate mean without reloading or editing the scan");
+    auto mixedScan = s;
+    mixedScan.filtered[1][0] = 12.;
+    mixedScan.filtered[0][2] = 0.;
+    mixedScan.raw[0][0] = 17.;
+    const auto mixedResult = Spectroscopy::combine(settings, c, {mixedScan, s}, stop);
+    expect(close(mixedResult.crystals[0][0], 2 * v[1]) &&
+               close(mixedResult.crystals[1][0], 6. + 1.5 * s.filtered[1][1]) &&
+               close(mixedResult.crystals[0][2], v[2]) && mixedResult.included[0] && mixedResult.included[1],
+           "crystals and scans decide independently, preserving nonzero first counts and later zeros");
+    auto raw = settings;
+    raw.useFilter = false;
+    const auto roiResult = Spectroscopy::combine(raw, c, {mixedScan}, stop);
+    expect(close(roiResult.crystals[0][0], (17. + s.raw[0][1]) * .5),
+           "the active ROI or mask determines zero counts");
+    auto descending = s;
+    descending.energyKev = {9.688, 9.687, 9.686, 9.685};
+    for (int r : {0, 1, 60})
+        descending.filtered[r] = {r == 0 ? 0. : 15., 12., 0., 7.};
+    auto coarse = settings;
+    coarse.energyStepEv = 1.;
+    const auto reverse = Spectroscopy::combine(coarse, c, {descending}, stop);
+    expect(reverse.energyTransferEv == QVector<double>{0., 1., 2.} && close(reverse.crystals[0].first(), 7.) &&
+               close(reverse.crystals[0][1], 0.) && close(reverse.crystals[0].last(), 12.) &&
+               reverse.momentum[0].range < reverse.momentum[1].range,
+           "descending scans omit acquisition frame zero, update Q and trim the common range without extrapolation");
+    descending.energyKev.resize(2);
+    for (int r : {0, 1, 60})
+        descending.filtered[r].resize(2);
+    const auto limited = Spectroscopy::combine(coarse, c, {descending}, stop);
+    expect(!limited.included[0] && !limited.reasons[0].isEmpty() && limited.included[1] && limited.included[60],
+           "insufficient remaining energy support excludes only the affected crystal");
+    descending.filtered[1][0] = descending.filtered[60][0] = 0.;
+    expect(throws([&] { Spectroscopy::combine(coarse, c, {descending}, stop); }),
+           "a scan with no usable energy interval stops instead of fabricating a point");
+    const WideScanCalibration inputs{settings, c, {}, {}};
+    const auto wide = SpectrumProcessing::loadWideReference(sample, {}, &inputs, stop);
+    const auto &axis = wide.energyForCrystal("VB-A1");
+    expect(axis.size() == 77 && std::adjacent_find(axis.begin(), axis.end(), std::greater_equal<double>()) == axis.end() &&
+               close(wide.crystals.value("VB-A1")[7], spectrum[8]) && close(wide.crystals.value("VB-A1").first(), v[1]) &&
+               wide.processing.contains("scan_warnings") && wide.processing.contains("first_frame_filter"),
+           "raw wide scans share the ordered grid and keep their acquisition warnings");
+    QString error;
+    const auto output = dir + "/warnings";
+    expect(Spectroscopy::saveResult(output, settings, c, scans, combined, &error), "save an irregular scan");
+    QFile file(output + "/spectrum_info.json");
+    expect(file.open(QIODevice::ReadOnly), "read scan warning record");
+    const auto info = QJsonDocument::fromJson(file.readAll()).object();
+    const auto reloaded = SpectrumProcessing::load(output + "/spectra.h5", {});
+    const auto filter = info["first_frame_filter"].toObject();
+    expect(filter["sample"].toBool() && filter["elastic"].toBool() &&
+               filter["scans"].toArray().last().toObject()["omitted_crystals"].toArray().size() == 3 &&
+               filter == reloaded.processing["first_frame_filter"].toObject(),
+           "JSON and HDF5 agree on which crystals dropped an initial zero");
+    expect(info["scan_warnings"].toArray().size() == 2 && info["scan_warnings"] == reloaded.processing["scan_warnings"] &&
+               info["scans"].toArray().at(0).toObject()["energy_keV"].toArray().size() == 81,
+           "JSON and HDF5 retain frame indices and processing policy, JSON retains every readback");
+    settings.air.mode = AirMode::Blank;
+    settings.air.blankFile = blank;
+    const auto corrected = Spectroscopy::extract(settings, c, {sample}, stop);
+    const auto net = Spectroscopy::combine(settings, c, corrected, stop);
+    expect(Spectroscopy::scanWarnings(c.scan, corrected).size() == 3 && net.airTotal.size() == 81 &&
+               close(net.total.first() + net.airTotal.first(), combined.total.first()) &&
+               close(net.airBackground[0].first(), corrected.first().air[0].background[1]) &&
+               close(net.airTotal[70], 7.5 * (10 + .5 * 69.5 * .125)) &&
+               close(net.total[8] + net.airTotal[8], combined.total[8]),
+           "measured air uses the same mean at repeated blank energies and aligns with sample subtraction");
+    auto cancelled = corrected.first();
+    cancelled.filtered[0][0] = cancelled.air[0].background[0];
+    const auto withNetZero = Spectroscopy::combine(settings, c, {cancelled}, stop);
+    expect(cancelled.filtered[0][0] > 0. && close(withNetZero.crystals[0][0], .5 * net.crystals[0][0]),
+           "a zero after air subtraction is a valid measurement when detector counts are nonzero");
 }
 
 void transmissionRegression(const QString &dir) {
@@ -624,6 +766,7 @@ int main(int argc, char **argv) {
         }
         if (!temp.isValid())
             throw std::runtime_error(temp.errorString().toStdString());
+        energyRegression(temp.path());
         airRegression(temp.path());
         QVector<double> x, l, g;
         for (int i = 0; i < 201; ++i) {

@@ -215,7 +215,10 @@ inline void manual() {
     QVERIFY(!picker->loadFile(scan));
     QCOMPARE(picker->positions().items()[0].rect, ref.items()[0].rect);
     QVERIFY(picker->loadFile(file.fileName()));
-    table->selectAll();
+    table->clearSelection();
+    QVERIFY(find->isEnabled());
+    table->setCurrentCell(60, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCOMPARE(table->selectionModel()->selectedRows().size(), 1);
     capture(editor, "manual");
     for (bool apply : {false, true}) {
         QTimer::singleShot(0, &editor, [&] {
@@ -225,7 +228,17 @@ inline void manual() {
                 if (preview->isVisible())
                     preview->reject();
             });
+            auto *scope = preview->findChild<QComboBox *>("RoiReferenceScope");
+            auto *matches = preview->findChild<QTableWidget *>("RoiMatchProposals");
+            QVERIFY(scope && matches);
+            QCOMPARE(scope->currentText(), QStringLiteral("全部晶体"));
             QCOMPARE(preview->checked().size(), 75);
+            matches->item(0, 0)->setCheckState(Qt::Unchecked);
+            scope->setCurrentText(QStringLiteral("仅所选晶体"));
+            QCOMPARE(preview->checked().size(), 1);
+            QCOMPARE(preview->checked().first().row, 60);
+            scope->setCurrentIndex(0);
+            QCOMPARE(preview->checked().size(), 74);
             auto *check = preview->findChild<QPushButton *>("ApplyRoiMatches");
             preview->findChild<QPushButton *>("UncheckRoiMatches")->click();
             QVERIFY(!check->isEnabled());
@@ -237,6 +250,8 @@ inline void manual() {
         });
         find->click();
         QCOMPARE(editor.rois().count(RoiState::Valid), apply ? 75 : 0);
+        QCOMPARE(table->selectionModel()->selectedRows().size(), 1);
+        QCOMPARE(table->selectionModel()->selectedRows().first().row(), 60);
     }
     for (int i = 0; i < 75; ++i)
         QCOMPARE(editor.rois().items()[i].rect.center(), SpotPairFixture::center(i));

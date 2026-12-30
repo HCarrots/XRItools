@@ -13,6 +13,7 @@
 #include "WorkspacePaths.h"
 #include "compare/ProjectWindow.h"
 #include "prediction/PredictionPage.h"
+#include "qmerge/QMergePage.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QtWidgets>
@@ -28,6 +29,14 @@ bool sameName(const QString &left, const QString &right) {
 QWidget *ownerFor(QWidget *main) {
     QWidget *active = QApplication::activeWindow();
     return active && main->isAncestorOf(active) ? active : main;
+}
+
+QString sampleModule(const QString &page) {
+    if (page == "air_background")
+        return QStringLiteral("spectroscopy");
+    if (page == "spectroscopy" || page == "imaging" || page == "ixs" || page == "air_image" || page == "q_merge")
+        return page;
+    return {};
 }
 } // namespace
 
@@ -68,8 +77,14 @@ void MainWindow::buildSampleSelector() {
     m_projectTitle->setAccessibleName(tr("项目概览"));
     connect(m_projectTitle, &QToolButton::clicked, this, [this] { projectContents(); });
     layout->addWidget(m_projectTitle);
+    m_sampleControls = new QWidget;
+    m_sampleControls->setObjectName("ModuleSampleControls");
+    auto *controls = new QHBoxLayout(m_sampleControls);
+    controls->setContentsMargins(0, 0, 0, 0);
+    controls->setSpacing(4);
+    layout->addWidget(m_sampleControls);
     auto *label = new QLabel(tr("样品"));
-    layout->addWidget(label);
+    controls->addWidget(label);
     m_samples = new QComboBox;
     m_samples->setObjectName("ActiveSample");
     m_samples->setAccessibleName(tr("当前样品"));
@@ -77,12 +92,12 @@ void MainWindow::buildSampleSelector() {
     m_samples->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_samples->setFixedWidth(132);
     label->setBuddy(m_samples);
-    layout->addWidget(m_samples);
+    controls->addWidget(m_samples);
     auto *create = new QToolButton;
     create->setObjectName("CreateSample");
     create->setAutoRaise(true);
     create->setDefaultAction(m_newSample);
-    layout->addWidget(create);
+    controls->addWidget(create);
     auto *save = new QToolButton;
     save->setDefaultAction(m_saveSession);
     save->setObjectName("SaveActiveSample");
@@ -95,6 +110,18 @@ void MainWindow::buildSampleSelector() {
             QMessageBox::warning(this, tr("切换样品"), m_sessionError);
         }
     });
+}
+
+void MainWindow::updateSampleControls() {
+    // The browser belongs to the project. Spectroscopy has its own selector.
+    const auto module = currentModule();
+    m_sampleControls->setVisible(module != "spectroscopy" && module != "comparison" && module != "prediction" &&
+                                 module != "browser");
+    // QMenuBar caches the corner geometry when only its children change.
+    // Refresh the same widget so the sample selector fits without a window resize.
+    auto *menu = menuBar();
+    if (auto *bar = menu->cornerWidget(); bar && bar->size() != bar->sizeHint())
+        menu->setCornerWidget(bar);
 }
 
 QString MainWindow::currentSessionPath() const {
@@ -123,12 +150,11 @@ void MainWindow::refreshSampleContext() {
     title->setText(draft ? tr("XRI 项目") : title->fontMetrics().elidedText(m_book.projectName, Qt::ElideMiddle, 390));
     title->setToolTip(destination);
     m_welcome->findChild<QLabel *>("ProjectWelcomeHint")->setText(
-        draft ? tr("新建或打开项目，也可以直接拖入扫描文件。保存项目时会保留各样品的分析进度。") :
-                tr("当前样品 · %1   /   共 %2 个样品").arg(active.name).arg(m_book.samples.size()));
+        draft ? tr("新建或打开项目，也可以直接进入谱学，选择样品和测量。") :
+                tr("先选择分析模块，再在模块中选择样品。"));
     for (const auto *name : {"WelcomeNewProject", "WelcomeRestoreWorkspace"})
         m_welcome->findChild<QPushButton *>(name)->setVisible(draft);
-    for (const auto *name : {"WelcomeProjectContents", "WelcomeNewSample"})
-        m_welcome->findChild<QPushButton *>(name)->setVisible(!draft);
+    m_welcome->findChild<QPushButton *>("WelcomeProjectContents")->setVisible(!draft);
     auto tip = tr("保存项目中的全部样品、工作区、分析结果、数据比较和日志");
     if (!destination.isEmpty())
         tip += "\n" + QDir::toNativeSeparators(destination);
@@ -138,6 +164,7 @@ void MainWindow::refreshSampleContext() {
                                ? action->text()
                                : tr("当前工作区 %1").arg(QDir::toNativeSeparators(m_book.root)));
     if (m_spectroscopy) {
+        m_spectroscopy->setProjectSample(m_book.active, m_samples->toolTip());
         auto *edit = m_spectroscopy->findChild<QLineEdit *>("SpectroscopySampleName");
         if (edit->text() != active.name)
             edit->setText(active.name);
@@ -150,6 +177,7 @@ void MainWindow::refreshSampleContext() {
     if (m_comparison)
         m_comparison->setHostContext(tr("项目 · %1").arg(m_book.projectName), m_book.root);
     m_projectTitle->setText(m_projectTitle->fontMetrics().elidedText(m_book.projectName, Qt::ElideMiddle, 142));
+    updateSampleControls();
     m_projectTitle->setToolTip(tr("项目概览 · %1 个样品").arg(m_book.samples.size()) +
                                (destination.isEmpty() ? QString{} : "\n" + QDir::toNativeSeparators(destination)));
     updateBrowserTitle();
@@ -157,7 +185,7 @@ void MainWindow::refreshSampleContext() {
 void MainWindow::promptSampleName(bool create) {
     const auto title = create ? tr("添加样品") : tr("重命名当前样品");
     auto name = currentSampleName();
-    if (create) {
+    if (create && !hasNewSpectroscopySample()) {
         int n = int(m_book.samples.size()) + 1;
         do {
             name = tr("样品 %1").arg(n++);
@@ -192,6 +220,8 @@ bool MainWindow::renameSample(const QString &name) {
 }
 
 bool MainWindow::addSample(const QString &name) {
+    if (hasNewSpectroscopySample())
+        return renameSample(name);
     return appendSample(SampleStore::Sample::create(name));
 }
 
@@ -207,7 +237,7 @@ void MainWindow::importSample() {
         // Copy the sample without acquiring write access to the source.
         source.samples.first().path.clear();
         source.samples.first().revision.clear();
-        if (hasEmptySample() && m_book.path.isEmpty()) {
+        if (hasEmptySample() && m_book.path.isEmpty() && openedFiles().isEmpty() && m_unavailableFiles.isEmpty()) {
             if (restoreWorkspace(std::move(source))) {
                 m_dirty = true;
                 return;
@@ -234,7 +264,7 @@ void MainWindow::importSample() {
 }
 
 bool MainWindow::sessionBusy() const {
-    return isExporting() || (m_comparison && m_comparison->isBusy()) ||
+    return isExporting() || (m_comparison && m_comparison->isBusy()) || (m_qMerge && m_qMerge->isBusy()) ||
            (m_prediction && m_prediction->isBusy()) || (m_airImage && m_airImage->isBusy()) ||
            (m_spectroscopy && m_spectroscopy->isBusy()) || (m_imaging && m_imaging->isBusy()) ||
            (m_bond && m_bond->isBusy()) || (m_automaticRoi && m_automaticRoi->isBusy()) ||
@@ -263,9 +293,9 @@ void MainWindow::captureSample() {
                 result.append(entry.toObject().value("path").toString());
             return result;
         };
-        m_dirty |= files(state.value("browser").toObject()) != files(browser);
+        m_dirty |= files(m_book.workspace.value("browser").toObject()) != files(browser);
     }
-    state["browser"] = browser;
+    m_book.workspace["browser"] = browser;
     const auto capture = [&](const QString &field, const QJsonValue &value) {
         m_dirty |= state.value(field) != value;
         state[field] = value;
@@ -276,6 +306,8 @@ void MainWindow::captureSample() {
         capture("imaging", m_imaging->projectState());
     if (m_airImage && (!m_airImage->source().isEmpty() || state.contains("air_image")))
         capture("air_image", m_airImage->state());
+    if (m_qMerge && (m_qMerge->hasSources() || state.contains("q_merge")))
+        capture("q_merge", m_qMerge->state());
     if (m_bond)
         capture("ixs", m_bond->projectState());
     if (m_automaticRoi) {
@@ -330,11 +362,23 @@ void MainWindow::captureSample() {
 }
 
 bool MainWindow::hasEmptySample() const {
-    return m_book.samples.size() == 1 && !m_dirty &&
-           openedFiles().isEmpty() && !m_bond && !m_imaging && !m_spectroscopy && m_roiEditors.isEmpty() &&
-           !m_automaticRoi && (!m_airImage || m_airImage->source().isEmpty()) &&
+    if (m_book.samples.size() != 1)
+        return false;
+    return m_book.samples.first().state.isEmpty() && !m_dirty &&
+           !m_bond && !m_imaging && !m_spectroscopy && m_roiEditors.isEmpty() &&
+           !m_automaticRoi && (!m_airImage || m_airImage->source().isEmpty()) && (!m_qMerge || !m_qMerge->hasSources()) &&
            !m_book.legacy && (!m_comparison || !m_comparison->hasComparison()) &&
-           m_book.samples.first().name == tr("样品 1") && m_book.samples.first().state.size() <= 1;
+           currentSampleName() == tr("样品 1");
+}
+
+bool MainWindow::hasNewSpectroscopySample() const {
+    // Only name an untouched placeholder created in this window. A restored
+    // sample can have a saved ROI and elastic reference but no measurements.
+    return m_spectroscopy && m_spectroscopyStartedEmpty && m_spectroscopy->isVisible() &&
+           m_book.samples.size() == 1 && !m_dirty && !sessionBusy() && !m_spectroscopy->currentDetail() &&
+           currentSampleName() == tr("样品 1") && !m_imaging && !m_bond &&
+           !m_airImage && !m_qMerge && m_roiEditors.isEmpty() && !m_automaticRoi &&
+           m_book.samples.first().state.value("spectroscopy") == m_spectroscopy->sampleState();
 }
 
 bool MainWindow::appendSample(SampleStore::Sample entry) {
@@ -348,14 +392,18 @@ bool MainWindow::appendSample(SampleStore::Sample entry) {
         m_sessionError = tr("该样品已存在或名称无效。请使用不同的样品名称。");
         return false;
     }
+    const auto importedBrowser = entry.state.take("browser").toObject();
     if (placeholder) {
         const bool showing = m_comparison && m_workspaces->currentWidget() == m_comparison;
         const bool predicting = m_prediction && m_workspaces->currentWidget() == m_prediction;
         const bool field = m_airImage && m_workspaces->currentWidget() == m_airImage;
-        if (field)
+        const bool merging = m_qMerge && m_workspaces->currentWidget() == m_qMerge;
+        if (field || merging)
             showWorkspace(m_browser);
         delete m_airImage;
         m_airImage = nullptr;
+        delete m_qMerge;
+        m_qMerge = nullptr;
         m_book.samples[0] = std::move(entry);
         resumeSample();
         if (showing)
@@ -364,6 +412,8 @@ bool MainWindow::appendSample(SampleStore::Sample entry) {
             openPrediction();
         else if (field)
             openAirBackground(false);
+        else if (merging)
+            openQMerge();
     } else {
         m_book.samples.append(std::move(entry));
         if (!selectSample(int(m_book.samples.size()) - 1)) {
@@ -371,6 +421,8 @@ bool MainWindow::appendSample(SampleStore::Sample entry) {
             return false;
         }
     }
+    if (!importedBrowser.isEmpty())
+        restoreBrowser(importedBrowser);
     projectEvent(tr("添加样品 %1").arg(currentSampleName()));
     m_dirty = true;
     return true;
@@ -381,24 +433,27 @@ void MainWindow::parkSample() {
         showWorkspace(m_browser);
     m_parked.insert(
         m_book.samples.at(m_book.active).id,
-        SampleWindows{m_spectroscopy, m_imaging, m_bond, m_automaticRoi, m_airImage, std::move(m_roiEditors)});
+        SampleWindows{m_spectroscopy, m_imaging, m_bond, m_automaticRoi, m_airImage, m_qMerge, std::move(m_roiEditors)});
     m_spectroscopy = nullptr;
     m_imaging = nullptr;
     m_bond = nullptr;
     m_automaticRoi = nullptr;
     m_airImage = nullptr;
+    m_qMerge = nullptr;
     m_roiEditors.clear();
-    closeAllFiles();
 }
 
 void MainWindow::discardSessionWindows() {
     parkSample();
+    closeAllFiles();
+    m_unavailableFiles.clear();
     for (const auto &windows : std::as_const(m_parked)) {
         delete windows.spectroscopy;
         delete windows.imaging;
         delete windows.bond;
         delete windows.automaticRoi;
         delete windows.airImage;
+        delete windows.qMerge;
         qDeleteAll(windows.roiEditors);
     }
     m_parked.clear();
@@ -417,13 +472,68 @@ void MainWindow::resumeSample() {
     m_bond = windows.bond;
     m_automaticRoi = windows.automaticRoi;
     m_airImage = windows.airImage;
+    m_qMerge = windows.qMerge;
     m_roiEditors = std::move(windows.roiEditors);
     refreshSampleContext();
-    restoreBrowser(sample.state.value("browser").toObject());
     syncFiles();
 }
 
+int MainWindow::moduleSample(const QString &module) const {
+    const auto id = m_book.workspace.value("module_samples").toObject().value(sampleModule(module)).toString();
+    for (int i = 0; i < m_book.samples.size(); ++i)
+        if (m_book.samples.at(i).id == id)
+            return i;
+    // An older project has only one active sample. It is also the starting
+    // point when a module is opened for the first time.
+    return m_book.active;
+}
+
+void MainWindow::rememberModuleSample() {
+    const auto module = sampleModule(currentModule());
+    if (module.isEmpty())
+        return;
+    auto choices = m_book.workspace.value("module_samples").toObject();
+    choices[module] = m_book.samples.at(m_book.active).id;
+    m_book.workspace["module_samples"] = choices;
+}
+
+void MainWindow::enterModule(const QString &module, int sample, const QString &measurement, bool followBrowser) {
+    if (module == "browser") {
+        showWorkspace(m_browser);
+        return;
+    }
+    const int target = sample < 0 ? moduleSample(module) : sample;
+    const bool sameSample = target == m_book.active;
+    if (!switchSample(target)) {
+        QMessageBox::warning(this, tr("切换样品"), m_sessionError);
+        return;
+    }
+    if (module == "comparison")
+        openDataComparison();
+    else if (module == "air_image")
+        openAirBackground(followBrowser && sameSample);
+    else if (module == "spectroscopy" && !measurement.isEmpty())
+        openSpectroscopy()->selectMeasurement(measurement);
+    else
+        openAnalysisModule(module);
+}
+
 bool MainWindow::selectSample(int index) {
+    if (index == m_book.active) {
+        m_sessionError.clear();
+        return true;
+    }
+    const auto module = m_roiOrigin.isEmpty() ? currentModule() : m_roiOrigin;
+    if (!switchSample(index))
+        return false;
+    if (module == "comparison")
+        openDataComparison();
+    else
+        openAnalysisModule(module);
+    return true;
+}
+
+bool MainWindow::switchSample(int index) {
     m_sessionError.clear();
     if (index < 0 || index >= m_book.samples.size()) {
         m_sessionError = tr("请选择有效的样品。");
@@ -431,21 +541,15 @@ bool MainWindow::selectSample(int index) {
     }
     if (index == m_book.active)
         return true;
-    const auto module = m_roiOrigin.isEmpty() ? currentModule() : m_roiOrigin;
     try {
         captureSample();
     } catch (const std::exception &error) {
         m_sessionError = QString::fromUtf8(error.what());
         return false;
     }
-    const bool comparing = m_book.comparing;
     parkSample();
     m_book.active = index;
     resumeSample();
-    if (comparing)
-        openDataComparison();
-    else
-        openAnalysisModule(module);
     projectEvent(tr("切换到样品 %1").arg(currentSampleName()));
     m_dirty = true;
     return true;
@@ -521,6 +625,7 @@ bool MainWindow::restoreWorkspace(SampleStore::Book next, bool confirmed) {
     discardSessionWindows();
     m_book = std::move(next);
     resumeSample();
+    restoreBrowser(m_book.workspace.value("browser").toObject());
     if (!m_book.comparison.isEmpty()) {
         // Restoring a cached plot does not need to enumerate the whole workspace.
         ensureComparisonPage();
@@ -584,6 +689,7 @@ bool MainWindow::saveProjectAs(const QString &path) {
             item.viewer->acceptProjectVolume(item.path);
         if (m_comparison)
             m_comparison->markStored();
+        m_spectroscopyStartedEmpty = false;
         m_dirty = false;
         refreshSampleContext();
         if (m_sampleBrowser && m_sampleBrowser->isVisible())
@@ -654,7 +760,14 @@ bool MainWindow::confirmSessionChange() {
 void MainWindow::configureSpectroscopy() {
     auto *dialog = m_spectroscopy;
     auto &sample = m_book.samples[m_book.active];
-    dialog->useSampleSaving();
+    dialog->useSampleSaving(m_samples->model(), m_newSample);
+    dialog->setProjectSample(m_book.active, m_samples->toolTip());
+    connect(dialog, &SpectroscopyDialog::sampleSelected, this, [this, dialog](int index) {
+        if (dialog == m_spectroscopy && !selectSample(index)) {
+            dialog->setProjectSample(m_book.active, m_samples->toolTip());
+            dialog->showSaveStatus(m_sessionError, true);
+        }
+    });
     connect(dialog, &SpectroscopyDialog::statusChanged, this, [this, dialog](const QString &text) {
         if (dialog == m_spectroscopy)
             projectEvent(tr("谱学 · %1").arg(text));
@@ -697,7 +810,7 @@ void MainWindow::configureSpectroscopy() {
         dialog, &SpectroscopyDialog::sampleOpenRequested, this,
         [this](const QString &path) {
             if (openSession(path))
-                openSpectroscopy();
+                enterModule("spectroscopy");
             else if (!m_sessionError.isEmpty())
                 QMessageBox::warning(ownerFor(this), tr("打开项目"), m_sessionError);
         },

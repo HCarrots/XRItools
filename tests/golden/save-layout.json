@@ -2077,6 +2077,213 @@
             "normalized_bytes": 318
         }
     },
+    "q_merge": {
+        "parameters.json": {
+            "bytes": 2149,
+            "keys": [
+                "/auto_range",
+                "/cell_status",
+                "/divide_by_scan_count",
+                "/energy_grid",
+                "/energy_interpolation",
+                "/energy_step_ev",
+                "/equal_settings",
+                "/intensity_unit",
+                "/max_empty_bins",
+                "/pointwise_q",
+                "/q_assignment",
+                "/q_interpolation",
+                "/q_max",
+                "/q_min",
+                "/q_width",
+                "/shift_edges",
+                "/signal",
+                "/sources",
+                "/sources/[]/edge",
+                "/sources/[]/enabled",
+                "/sources/[]/excluded_crystals",
+                "/sources/[]/geometry_file",
+                "/sources/[]/geometry_table",
+                "/sources/[]/has_corrected",
+                "/sources/[]/measurement",
+                "/sources/[]/module_angles_degrees",
+                "/sources/[]/module_angles_degrees/HB",
+                "/sources/[]/module_angles_degrees/HL",
+                "/sources/[]/module_angles_degrees/VB",
+                "/sources/[]/module_angles_degrees/VD",
+                "/sources/[]/module_angles_degrees/VU",
+                "/sources/[]/path",
+                "/sources/[]/sample_name",
+                "/sources/[]/scale",
+                "/sources/[]/setting",
+                "/sources/[]/source_scans",
+                "/sources/[]/summed_scans",
+                "/sources/[]/unit",
+                "/spread",
+                "/warnings"
+            ],
+            "normalized_bytes": 1833,
+            "schemas": [
+            ]
+        },
+        "q_bins.tsv": {
+            "bytes": 308,
+            "normalized_bytes": 308
+        },
+        "q_estimated.tsv": {
+            "bytes": 1005,
+            "normalized_bytes": 1005
+        },
+        "q_gaps.tsv": {
+            "bytes": 155,
+            "normalized_bytes": 155
+        },
+        "q_measured.tsv": {
+            "bytes": 1123,
+            "normalized_bytes": 1123
+        },
+        "q_merge.h5": {
+            "bytes": 39316,
+            "hdf5": {
+                "/": {
+                    "attributes": [
+                        "schema",
+                        "version"
+                    ],
+                    "dtype": "Group",
+                    "schema": "xri.q_merge",
+                    "shape": [
+                    ],
+                    "version": "1"
+                },
+                "/entry/q_merge": {
+                    "attributes": [
+                        "axes",
+                        "cell_status",
+                        "intensity_unit"
+                    ],
+                    "dtype": "Group",
+                    "shape": [
+                    ]
+                },
+                "/entry/q_merge/crystal_count": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        1,
+                        51
+                    ]
+                },
+                "/entry/q_merge/effective_q_inv_angstrom": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1,
+                        51
+                    ]
+                },
+                "/entry/q_merge/energy_transfer_ev": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        51
+                    ]
+                },
+                "/entry/q_merge/estimated": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1,
+                        51
+                    ]
+                },
+                "/entry/q_merge/measured": {
+                    "attributes": [
+                        "DIMENSION_LABELS",
+                        "DIMENSION_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1,
+                        51
+                    ]
+                },
+                "/entry/q_merge/occupied": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        1,
+                        51
+                    ]
+                },
+                "/entry/q_merge/processing_json": {
+                    "attributes": [
+                    ],
+                    "dtype": "UTF-8 / variable string",
+                    "shape": [
+                    ]
+                },
+                "/entry/q_merge/q_center_inv_angstrom": {
+                    "attributes": [
+                        "CLASS",
+                        "NAME",
+                        "REFERENCE_LIST"
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1
+                    ]
+                },
+                "/entry/q_merge/q_edges_inv_angstrom": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        2
+                    ]
+                },
+                "/entry/q_merge/sample_stddev": {
+                    "attributes": [
+                    ],
+                    "dtype": "float64",
+                    "shape": [
+                        1,
+                        51
+                    ]
+                },
+                "/entry/q_merge/setting_count": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        1,
+                        51
+                    ]
+                },
+                "/entry/q_merge/status": {
+                    "attributes": [
+                    ],
+                    "dtype": "uint64",
+                    "shape": [
+                        1,
+                        51
+                    ]
+                }
+            }
+        },
+        "q_sources.tsv": {
+            "bytes": 719,
+            "normalized_bytes": 482
+        }
+    },
     "spectroscopy": {
         "VB-A1_data.txt": {
             "bytes": 1113,

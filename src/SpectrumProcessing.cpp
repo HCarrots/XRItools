@@ -1,4 +1,5 @@
 #include "SpectrumProcessing.h"
+#include "ScanEnergy.h"
 #include "PolynomialBasis.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -50,6 +51,33 @@ void inheritTransmission(QJsonObject &output, const QJsonObject &input) {
     }
 }
 
+void inheritScanMetadata(QJsonObject &output, const QJsonObject &input) {
+    const auto filter = input.value("first_frame_filter").toObject();
+    if (!filter.isEmpty()) {
+        const auto existing = output.value("first_frame_filter").toObject();
+        if (existing.isEmpty())
+            output["first_frame_filter"] = filter;
+        else if (filter != existing) {
+            const auto records = [](const QJsonObject &value) {
+                return value.contains("records") ? value["records"].toArray() : QJsonArray{value};
+            };
+            auto merged = records(existing);
+            for (const auto &item : records(filter))
+                if (!merged.contains(item))
+                    merged.append(item);
+            output["first_frame_filter"] = QJsonObject{{"records", merged}};
+        }
+    }
+    const auto incoming = input.value("scan_warnings").toArray();
+    if (incoming.isEmpty())
+        return;
+    auto warnings = output.value("scan_warnings").toArray();
+    for (const auto &item : incoming)
+        if (item.isObject() && !warnings.contains(item))
+            warnings.append(item);
+    output["scan_warnings"] = warnings;
+}
+
 ProcessedSpectrum readSpectrum(const QString &file, const SpectrumHdfLayout &layout) {
     auto axis = HdfFile::inspect(file, layout.energy);
     if (!axis.numeric || axis.dims.size() != 1 || axis.dims[0] < 2 || axis.dims[0] > maxPoints)
@@ -72,10 +100,15 @@ ProcessedSpectrum readSpectrum(const QString &file, const SpectrumHdfLayout &lay
         if (!doc.isObject())
             fail(QCoreApplication::translate("SpectrumProcessing", "无法解析 processing_json，无法确认透过率校正状态。"));
         const auto metadata = doc.object();
-        for (const auto &key : {"sample_name", "edge_group"})
+        if (metadata["scan_warnings"].isArray())
+            out.processing["scan_warnings"] = metadata["scan_warnings"];
+        for (const auto &key : {"sample_name", "edge_group", "target_element", "target_shell"})
             if (metadata.value(key).isString())
                 out.processing.insert(key, metadata.value(key));
-        for (const auto &key : {"air_background", "wide_air_background"})
+        if (metadata["summed_scan_count"].toInt() > 0)
+            out.processing["summed_scan_count"] = metadata["summed_scan_count"];
+        for (const auto &key : {"air_background", "wide_air_background", "module_angles_degrees",
+                                "crystal_dq_inv_angstrom", "first_frame_filter"})
             if (metadata.value(key).isObject())
                 out.processing.insert(key, metadata.value(key));
         for (const auto &key : {"transmission", "wide_transmission"}) {
@@ -200,6 +233,11 @@ ProcessedSpectrum readReducedTable(const QString &file, const SpectrumHdfLayout 
         auto label = headers[i].trimmed();
         if (i == axis || label.isEmpty() || label.startsWith("Unnamed:"))
             continue;
+        if (!layout.textSuffix.isEmpty()) {
+            if (!label.endsWith(layout.textSuffix))
+                continue;
+            label.chop(layout.textSuffix.size());
+        }
         if (out.crystals.contains(label))
             fail(QCoreApplication::translate("SpectrumProcessing", "强度表含重复晶体标签：%1").arg(label));
         out.crystals.insert(label, {});
@@ -229,7 +267,7 @@ ProcessedSpectrum readReducedTable(const QString &file, const SpectrumHdfLayout 
     }
     if (out.energyEv.size() < 2)
         fail(QCoreApplication::translate("SpectrumProcessing", "能量点不足。"));
-    if (file.endsWith("_all_data.txt", Qt::CaseInsensitive)) {
+    if (layout.companionGeometry && file.endsWith("_all_data.txt", Qt::CaseInsensitive)) {
         const auto path = file.chopped(13) + "_rois.txt";
         if (QFileInfo::exists(path))
             out.geometry = SpectrumProcessing::loadGeometry(path, out);
@@ -254,19 +292,32 @@ double pearsonValue(double x, const Parameters &p, Parameters *jacobian = nullpt
 } // namespace
 
 ProcessedSpectrum SpectrumProcessing::fromResult(const SpectrumResult &result, const CrystalRois &rois,
-                                                 bool normalized) {
+                                                 bool normalized, qsizetype summedScans) {
     ProcessedSpectrum out;
     out.energyEv = result.energyTransferEv;
     if (!result.airProcessing.isEmpty())
         out.processing["air_background"] = result.airProcessing;
+    if (summedScans > 0)
+        out.processing["summed_scan_count"] = qint64(summedScans);
+    QJsonObject angles, widths;
+    for (auto it = result.angles.cbegin(); it != result.angles.cend(); ++it)
+        if (std::isfinite(it.value()))
+            angles[it.key()] = it.value();
+    if (!angles.isEmpty())
+        out.processing["module_angles_degrees"] = angles;
     out.intensityUnit = normalized ? "Intensity / |I0|" : "Counts";
     for (qsizetype i = 0; i < result.included.size(); ++i)
         if (result.included[i]) {
             const auto &label = rois.items()[i].label;
             out.crystals.insert(label, result.crystals[i]);
+            const double dq = result.momentum.value(i).dMean;
+            if (std::isfinite(dq))
+                widths[label] = dq;
             out.geometry.insert(label, {result.momentum.value(i).mean, result.analyzerEnergyKev.value(i, NAN),
                                         result.scatteringAngleDeg.value(i, NAN)});
         }
+    if (!widths.isEmpty())
+        out.processing["crystal_dq_inv_angstrom"] = widths;
     return out;
 }
 
@@ -315,7 +366,7 @@ ProcessedSpectrum SpectrumProcessing::load(const QString &path, const SpectrumHd
         return readReducedTable(path, layout);
     auto result = readSpectrum(path, layout);
     const auto companion = QFileInfo(path).dir().filePath("spectrum_rois.txt");
-    if (QFileInfo(path).fileName() == "spectra.h5" && QFileInfo::exists(companion) &&
+    if (layout.companionGeometry && QFileInfo(path).fileName() == "spectra.h5" && QFileInfo::exists(companion) &&
         std::none_of(result.geometry.cbegin(), result.geometry.cend(),
                      [](const SpectrumGeometry &g) { return std::isfinite(g.qMean); }))
         result.geometry = loadGeometry(companion, result);
@@ -452,7 +503,8 @@ ProcessedSpectrum SpectrumProcessing::loadWideReference(const QString &path, con
     const auto scans = Spectroscopy::extract(settings, calibration, {path}, stop);
     const auto &scan = scans.first();
     const auto &incident = scan.energyKev;
-    const bool descending = incident.first() > incident.last();
+    const ScanEnergy::Grid fullGrid(incident);
+    const auto afterFirst = settings.omitZeroFirstFrame ? ScanEnergy::Grid::afterFirst(incident) : std::nullopt;
     auto angles = inputs->angles;
     if (angles.isEmpty())
         angles = settings.angleSource == 2 ? settings.angles
@@ -460,6 +512,12 @@ ProcessedSpectrum SpectrumProcessing::loadWideReference(const QString &path, con
 
     ProcessedSpectrum out;
     out.sources = {path};
+    const auto warnings = Spectroscopy::scanWarnings({}, scans);
+    if (!warnings.isEmpty())
+        out.processing["scan_warnings"] = warnings;
+    const auto firstFrame = Spectroscopy::firstFrameFilter(settings, calibration, scans);
+    if (!firstFrame.isEmpty())
+        out.processing["first_frame_filter"] = firstFrame;
     out.intensityUnit = settings.normalizeXrs ? "Intensity / |I0|" : "Counts";
     QJsonArray applied, skipped;
     for (qsizetype i = 0; i < calibration.fits.size(); ++i) {
@@ -470,25 +528,26 @@ ProcessedSpectrum SpectrumProcessing::loadWideReference(const QString &path, con
         if (!fit.accepted || settings.excludedCrystals.contains(int(i)) || !settings.modules.contains(module) ||
             (!inputs->labels.isEmpty() && !inputs->labels.contains(roi.label)))
             continue;
-        auto values = scan.intensity(int(i), settings.useFilter);
+        const bool omit = settings.omitZeroFirstFrame && scan.startsWithZero(int(i), settings.useFilter);
+        if (omit && !afterFirst)
+            continue;
+        const auto &grid = omit ? *afterFirst : fullGrid;
+        auto values = grid.mean(scan.intensity(int(i), settings.useFilter));
         if (settings.air.enabled())
             (scan.air[i].applied() ? applied : skipped).append(roi.label);
         auto &energy = out.crystalEnergyEv[roi.label];
-        energy.reserve(incident.size());
-        for (double sample : incident)
+        energy.reserve(grid.energies().size());
+        for (double sample : grid.energies())
             energy.append(1000. * (sample - fit.centerKev));
-        if (descending) {
-            std::reverse(energy.begin(), energy.end());
-            std::reverse(values.begin(), values.end());
-        }
         out.crystals.insert(roi.label, std::move(values));
         const double angle = angles.value(module, NAN);
         double q = 0.;
-        for (double sample : incident)
-            q += Spectroscopy::momentum(roi.label, angle, sample, fit.centerKev, settings).first;
+        const int first = omit ? 1 : 0;
+        for (qsizetype frame = first; frame < incident.size(); ++frame)
+            q += Spectroscopy::momentum(roi.label, angle, incident.at(frame), fit.centerKev, settings).first;
         const double scattering = Spectroscopy::analyzerAngle(roi.label, angle, settings.modulePitchDegrees);
         constexpr double radToDeg = 180. / 3.14159265358979323846;
-        out.geometry.insert(roi.label, {q / incident.size(), fit.centerKev, scattering * radToDeg});
+        out.geometry.insert(roi.label, {q / (incident.size() - first), fit.centerKev, scattering * radToDeg});
     }
     if (settings.air.enabled()) {
         if (applied.isEmpty())
@@ -650,6 +709,8 @@ ProcessedSpectrum SpectrumProcessing::spliceCompton(const ProcessedSpectrum &wid
     if (wide.processing.contains("air_background"))
         out.processing["wide_air_background"] = wide.processing["air_background"];
     inheritTransmission(out.processing, near.processing);
+    inheritScanMetadata(out.processing, near.processing);
+    inheritScanMetadata(out.processing, wide.processing);
     inheritTransmission(out.processing, {{"wide_transmission", wide.processing.value("transmission")}});
     inheritTransmission(out.processing, {{"wide_transmission", wide.processing.value("wide_transmission")}});
     return out;
@@ -661,6 +722,9 @@ ProcessedSpectrum SpectrumProcessing::replaceEdges(const ProcessedSpectrum &wide
     if (wide.crystals.isEmpty())
         fail(QCoreApplication::translate("SpectrumProcessing", "请先载入康普顿宽谱。"));
     auto result = wide;
+    // Spliced regions can have different scan counts or prior normalization.
+    if (!edges.isEmpty())
+        result.processing.remove("summed_scan_count");
     result.pointSources.clear();
     result.wideCrystals = edges.isEmpty() ? QMap<QString, QVector<double>>{} : wide.crystals;
     result.sources = {wide.sources.isEmpty() ? QCoreApplication::translate("SpectrumProcessing", "当前原始谱") : wide.sources.join(" | ")};
@@ -705,6 +769,7 @@ ProcessedSpectrum SpectrumProcessing::replaceEdges(const ProcessedSpectrum &wide
         if (!replaced)
             fail(QCoreApplication::translate("SpectrumProcessing", "近边文件没有可替换的同名晶体强度。"));
         inheritTransmission(result.processing, edge.processing);
+        inheritScanMetadata(result.processing, edge.processing);
         result.sources.append(edge.sources.join(" | "));
     }
     return result;
@@ -740,6 +805,7 @@ ProcessedSpectrum SpectrumProcessing::stitch(const QStringList &files, const Spe
         out.energyEv += input.energyEv;
         out.sources += input.sources;
         inheritTransmission(out.processing, input.processing);
+        inheritScanMetadata(out.processing, input.processing);
         for (const auto &label : input.crystals.keys())
             labels.insert(label);
         inputs.append(std::move(input));

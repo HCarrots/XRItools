@@ -3422,8 +3422,8 @@ Settings (outer to inner): %4</translation>
             <translation>Import scans…</translation>
         </message>
         <message>
-            <source>当前样品 · %1   /   共 %2 个样品</source>
-            <translation>Current sample · %1   /   %2 samples</translation>
+            <source>先选择分析模块，再在模块中选择样品。</source>
+            <translation>Open an analysis module, then select a sample in that module.</translation>
         </message>
         <message>
             <source>第 %1 步 · </source>
@@ -3458,6 +3458,10 @@ Settings (outer to inner): %4</translation>
             <translation>Unsaved · Ctrl+S saves the entire project</translation>
         </message>
         <message>
+            <source>模块、样品与测量</source>
+            <translation>Modules, samples and measurements</translation>
+        </message>
+        <message>
             <source>项目内容</source>
             <translation>Project contents</translation>
         </message>
@@ -3482,8 +3486,8 @@ Settings (outer to inner): %4</translation>
             <translation>Settings and results saved</translation>
         </message>
         <message>
-            <source>%1 个扫描文件 · %2 项测量</source>
-            <translation>%1 scan files · %2 measurements</translation>
+            <source>本项目已导入 %1 个扫描文件</source>
+            <translation>Scan files imported into this project: %1</translation>
         </message>
         <message>
             <source>未添加测量</source>
@@ -3562,8 +3566,8 @@ Settings (outer to inner): %4</translation>
             <translation>Workspace</translation>
         </message>
         <message>
-            <source>新建或打开项目，也可以直接拖入扫描文件。保存项目时会保留各样品的分析进度。</source>
-            <translation>Create or open a project, or drop scan files here. Saving the project preserves the analysis progress of every sample.</translation>
+            <source>新建或打开项目，也可以直接进入谱学，选择样品和测量。</source>
+            <translation>Create or open a project, or go straight to Spectroscopy to choose a sample and measurement.</translation>
         </message>
         <message>
             <source>更新数据比较</source>
@@ -3694,8 +3698,8 @@ Settings (outer to inner): %4</translation>
             <translation>Save the current sample and comparison</translation>
         </message>
         <message>
-            <source>工作区 · %1 个样品</source>
-            <translation>Workspace · %1 samples</translation>
+            <source>%1 个样品</source>
+            <translation>Samples: %1</translation>
         </message>
         <message>
             <source>新建样品</source>
@@ -3896,7 +3900,7 @@ Settings (outer to inner): %4</translation>
         <message><source>打开</source><translation>Open</translation></message>
         <message><source>关于</source><translation>About</translation></message>
         <message><source>清单</source><translation>File List</translation></message>
-        <message><source>文件（%1）</source><translation>Files (%1)</translation></message>
+        <message><source>已导入文件（%1）</source><translation>Imported files (%1)</translation></message>
         <message><source>筛选</source><translation>Filter</translation></message>
         <message><source>筛选已展开节点</source><translation>Filter expanded nodes</translation></message>
         <message><source>对数</source><translation>Log</translation></message>
@@ -4475,10 +4479,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Points</translation>
         </message>
         <message>
-            <source>自动模式在每像素超过两个样点时显示散点，放大后恢复连线。</source>
-            <translation>Auto shows points above two samples per pixel and lines when zoomed in.</translation>
-        </message>
-        <message>
             <source>双击数值返回图形并标出该采样点。</source>
             <translation>Double-click a value to mark it on the plot.</translation>
         </message>
@@ -4721,6 +4721,82 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>选择探测器图像</source>
             <translation>Select a detector image</translation>
+        </message>
+        <message>
+            <source>多角度 q 合并</source>
+            <translation>Multi-angle q Merge</translation>
+        </message>
+        <message>
+            <source>q 合并</source>
+            <translation>q Merge</translation>
+        </message>
+        <message>
+            <source>按 q 合并同一样品不同角度的逐晶体谱，检查重叠和缺测区</source>
+            <translation>Merge spectra from the same sample at different angles and inspect q overlaps and gaps</translation>
+        </message>
+        <message>
+            <source>导出 q 合并结果 · %1</source>
+            <translation>Exported q merge results · %1</translation>
+        </message>
+        <message>
+            <source>合并谱加入数据比较 · %1</source>
+            <translation>Added merged spectrum to Data Comparison · %1</translation>
+        </message>
+        <message>
+            <source>%1 个谱仪状态</source>
+            <translation>%1 spectrometer settings</translation>
+        </message>
+        <message>
+            <source>能量检查</source>
+            <translation>Energy check</translation>
+        </message>
+        <message>
+            <source>上一处</source>
+            <translation>Previous</translation>
+        </message>
+        <message>
+            <source>下一处</source>
+            <translation>Next</translation>
+        </message>
+        <message>
+            <source>查看表格</source>
+            <translation>View table</translation>
+        </message>
+        <message>
+            <source>查看能量</source>
+            <translation>Show energy</translation>
+        </message>
+        <message>
+            <source>自动模式对密集数据和异常能量轴显示散点。连线模式也会在异常步长处断开。</source>
+            <translation>Auto shows points for dense data or irregular energies. Lines break at flagged steps.</translation>
+        </message>
+        <message>
+            <source>能量 · %1</source>
+            <translation>Energy · %1</translation>
+        </message>
+        <message>
+            <source>    索引 %1 · %2</source>
+            <translation>    Index %1 · %2</translation>
+        </message>
+        <message>
+            <source>红色 ▼ 表示重复，橙色 ▲ 表示疑似跳步，紫色方块表示反向或无效。索引从 0 开始，标记落在变化后的帧。非零步长中位数为 %1 eV，大于其 1.5 倍的步长仅作提示。</source>
+            <translation>Red ▼ marks repeats, orange ▲ marks possible gaps, and purple squares mark reversed or invalid steps. Indices start at 0 and refer to the later frame. Steps over 1.5 times the median nonzero step of %1 eV are flagged for review.</translation>
+        </message>
+        <message>
+            <source>帧索引（从 0 开始）</source>
+            <translation>Frame index (from 0)</translation>
+        </message>
+        <message>
+            <source>能量 / keV</source>
+            <translation>Energy / keV</translation>
+        </message>
+        <message>
+            <source>返回图形</source>
+            <translation>Back to plot</translation>
+        </message>
+        <message>
+            <source>    索引 %1</source>
+            <translation>    Index %1</translation>
         </message>
     </context>
     <context>
@@ -5584,8 +5660,8 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
             <translation>Find Nearby Spots…</translation>
         </message>
         <message>
-            <source>在当前图像中，以所选 ROI 或参考位置为起点搜索。先预览，再应用。</source>
-            <translation>Search the current image around selected ROIs or reference positions. Review before applying.</translation>
+            <source>默认搜索全部晶体，也可在预览中切换到「仅所选晶体」。确认后才应用勾选的结果。</source>
+            <translation>Search all crystals by default. Switch to Selected crystals only in the preview if needed. Confirm to apply the checked results.</translation>
         </message>
         <message>
             <source>Shift+单击放置中心 · Ctrl / Shift 多选表格行</source>
@@ -5736,6 +5812,7 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
     </context>
     <context>
         <name>Spectroscopy</name>
+        <message><source>剔除首帧后不足两个不同能量点</source><translation>Fewer than two distinct energies remain after skipping the first frame</translation></message>
         <message><source>不能重复叠加同一扫描文件。</source><translation>The same scan file cannot be combined twice.</translation></message>
         <message><source>扫描的探测器尺寸与弹性标定不一致。</source><translation>Detector dimensions in the scan differ from the elastic calibration.</translation></message>
         <message><source>请先提取扫描谱。</source><translation>Extract the scan spectra first.</translation></message>
@@ -5790,10 +5867,6 @@ LAMBDA %4×%5, MINIPIX %6×%7</translation>
         <message>
             <source>能量轴包含非有限值或非正能量。</source>
             <translation>The energy axis contains nonfinite or nonpositive values.</translation>
-        </message>
-        <message>
-            <source>能量必须严格单调；重复或多维网格数据不能直接作为一维谱处理。</source>
-            <translation>Energy must be strictly monotonic. Repeated energies or multidimensional grids cannot be processed as a 1D spectrum.</translation>
         </message>
         <message>
             <source>I0 存在零值或非有限值且无法修复，请检查扫描或关闭归一化。</source>
@@ -5960,6 +6033,19 @@ Incomplete output directory: </translation>
     </context>
     <context>
         <name>SpectroscopyDialog</name>
+        <message><source>剔除首帧</source><translation>Skip first frame</translation></message>
+        <message><source>弹性峰拟合前，逐个晶体判断是否剔除首帧。</source><translation>Check each crystal separately before deciding whether to skip the first frame in the elastic fit.</translation></message>
+        <message><source>每次扫描逐个晶体判断是否剔除首帧。第 4、5 步共用此设置。</source><translation>Check each crystal in each scan to decide whether to skip the first frame. Steps 4 and 5 share this setting.</translation></message>
+        <message><source> · 已剔除首帧</source><translation> · First frame skipped</translation></message>
+        <message><source>已存弹性标定未剔除首帧。重新拟合后生效。</source><translation>The saved calibration kept the first frame. Refit to apply this setting.</translation></message>
+        <message><source>旧结果未剔除首帧。请重新计算 Q 并叠加。</source><translation>The saved sum kept the first frame. Recalculate Q and sum to apply this setting.</translation></message>
+        <message><source>叠加时已剔除 %1 个首帧数据点</source><translation>First-frame points excluded from the sum: %1</translation></message>
+        <message><source>修复 I0 孤立低点</source><translation>Repair I0 dips</translation></message>
+        <message><source>样品</source><translation>Sample</translation></message>
+        <message>
+            <source>先选择样品，再点「添加测量」选择类型和吸收边。</source>
+            <translation>Choose a sample, then use Add measurement to select the type and edge.</translation>
+        </message>
         <message>
             <source>在右侧确认修改，或按 Ctrl+W 取消。</source>
             <translation>Confirm on the right or press Ctrl+W to cancel.</translation>
@@ -5990,7 +6076,7 @@ Incomplete output directory: </translation>
         </message>
         <message>
             <source>当前测量</source>
-            <translation>Current measurement</translation>
+            <translation>Measurement</translation>
         </message>
         <message>
             <source>选择测量</source>
@@ -7029,6 +7115,7 @@ Incomplete output directory: </translation>
             <source>总谱与各模组</source>
             <translation>Total and module spectra</translation>
         </message>
+        <message><source>总谱</source><translation>Total spectrum</translation></message>
         <message><source>各模组谱</source><translation>All module spectra</translation></message>
         <message><source>%1 模组谱</source><translation>%1 module spectrum</translation></message>
         <message><source>上一条谱</source><translation>Previous spectrum</translation></message>
@@ -7052,10 +7139,6 @@ Incomplete output directory: </translation>
         <message>
             <source>已保存谱学结果：%1</source>
             <translation>Saved spectroscopy results: %1</translation>
-        </message>
-        <message>
-            <source>能量轴须严格单调。</source>
-            <translation>The energy axis must be strictly monotonic.</translation>
         </message>
         <message>
             <source>Compton 设置已修改。请重新提取参考，或应用 Full Scan / 拼接宽谱。</source>
@@ -7342,6 +7425,18 @@ Elastic reference %2</translation>
         <message>
             <source>这是单台探测器的光斑报告。请在“自动识别 ROI”中载入两台的报告，确认全部晶体后保存通用 ROI。</source>
             <translation>This spot report covers one detector. In Automatic ROI, load both reports, confirm all crystals and save a shared ROI file.</translation>
+        </message>
+        <message>
+            <source>重复、跳步或反向只报警。保留逐帧数据，插值前按能量排序并平均同一扫描的同能量强度。</source>
+            <translation>Repeats, possible gaps and reversals trigger warnings. Frames are preserved. Interpolation sorts by energy and averages signals at identical energies within each scan.</translation>
+        </message>
+        <message>
+            <source>没有晶体通过标定，请核对弹性参考与样品扫描是否选反，并检查 ROI 和拟合范围。</source>
+            <translation>No crystal passed calibration. Check whether the elastic reference and sample scans are swapped. Verify the ROIs and fit range.</translation>
+        </message>
+        <message>
+            <source>原始帧索引不变</source>
+            <translation>Original frame indices retained</translation>
         </message>
     </context>
     <context>
@@ -9072,6 +9167,10 @@ Hover to highlight. Click to isolate or restore.</translation>
             <source> · 已应用逐晶体谱本底扣除</source>
             <translation> · Per-crystal spectrum background subtracted</translation>
         </message>
+        <message>
+            <source> 警告 · %1</source>
+            <translation> Warning · %1</translation>
+        </message>
     </context>
     <context>
         <name>SpectralMaskDialog</name>
@@ -9289,6 +9388,8 @@ Hover to highlight. Click to isolate or restore.</translation>
     </context>
     <context>
         <name>WorkflowUi</name>
+        <message><source>剔除首帧</source><translation>Skip first frame</translation></message>
+        <message><source>默认开启，逐个晶体判断是否剔除首帧。第 3 步控制弹性拟合，第 4、5 步控制样品谱。调整样品谱开关后重新计算 Q 并叠加。</source><translation>Enabled by default. Each crystal is checked separately. Step 3 controls the elastic fit. Steps 4 and 5 control sample spectra. Recalculate Q and sum after changing the sample setting.</translation></message>
         <message>
             <source>逐帧 · 机器学习</source>
             <translation>Per frame · Machine learning</translation>
@@ -9442,8 +9543,8 @@ Hover to highlight. Click to isolate or restore.</translation>
             <translation>Add scans</translation>
         </message>
         <message>
-            <source>直接添加扫描即可开始。不同吸收边可以作为同一样品的多项测量。</source>
-            <translation>Add scans to get started. Keep different absorption edges as separate measurements of the same sample.</translation>
+            <source>先选样品，再添加测量并选择类型和吸收边。直接添加扫描会自动建立第一项测量。</source>
+            <translation>Select a sample, then add a measurement and choose the type and edge. Adding scans directly creates the first measurement.</translation>
         </message>
         <message>
             <source>保存并比较</source>
@@ -9510,8 +9611,8 @@ Hover to highlight. Click to isolate or restore.</translation>
             <translation>Data browser</translation>
         </message>
         <message>
-            <source>从磁盘导入 / 批量导入</source>
-            <translation>Import from disk / batch import</translation>
+            <source>从磁盘导入或批量导入。导入列表随当前项目保存。切换样品时列表保持不变，每项测量单独选择扫描。</source>
+            <translation>Import files individually or in batches. The file list is saved with this project and stays the same when you switch samples. Select scans separately for each measurement.</translation>
         </message>
         <message>
             <source>保存工作区</source>
@@ -9586,8 +9687,8 @@ Hover to highlight. Click to isolate or restore.</translation>
             <translation>Crystals</translation>
         </message>
         <message>
-            <source>第 5 步用 Ctrl 或 Shift 多选后点击叠看。只有纳入、排除等操作会改变求和。</source>
-            <translation>In step 5, use Ctrl or Shift to select rows and overlay them. Use Include or Exclude to change the sum.</translation>
+            <source>第 5 步选「总谱」可单看求和曲线。用 Ctrl 或 Shift 多选晶体后点击叠看，纳入或排除晶体才会改变求和。</source>
+            <translation>In step 5, choose Total spectrum to see the sum alone. Select rows with Ctrl or Shift to overlay crystals. Use Include or Exclude to change the sum.</translation>
         </message>
         <message>
             <source>左键拖动 / 滚轮</source>
@@ -9646,8 +9747,8 @@ Hover to highlight. Click to isolate or restore.</translation>
             <translation>Reference positions</translation>
         </message>
         <message>
-            <source>载入参考后，选中本组并采用参考位置可整组平移。也可直接寻找临近光斑，或用 Shift 单击放置中心。</source>
-            <translation>Select a module and apply its reference positions to shift it as a group. You can also find nearby spots or Shift-click a centre.</translation>
+            <source>寻找临近光斑默认搜索全部晶体。可在预览中改为仅所选晶体。应用勾选后，用 Shift 单击修正中心。</source>
+            <translation>Find Nearby Spots searches all crystals by default. Choose Selected crystals only in the preview to narrow the search. After applying, Shift-click to adjust a centre.</translation>
         </message>
         <message>
             <source>在手动 ROI 表格中多选或连选，按 Delete 清除所选，按 Ctrl+Z 撤销编辑。</source>
@@ -9724,6 +9825,42 @@ Hover to highlight. Click to isolate or restore.</translation>
         <message>
             <source>HDF5 内的 net_counts 等于原始求和减去估计本底。增强图只作预览。项目保存输入和参数，重开时重新计算。</source>
             <translation>HDF5 net_counts equals the raw sum minus the fitted background. Enhancement is for preview only. Projects store inputs and settings and recalculate on reopen.</translation>
+        </message>
+        <message>
+            <source>多角度 q 合并</source>
+            <translation>Multi-angle q Merge</translation>
+        </message>
+        <message>
+            <source>添加同一样品、同一吸收边的逐晶体谱。也可拖入多个第 5 步结果目录。</source>
+            <translation>Add per-crystal spectra from the same sample and edge. You can also drop multiple step 5 result folders.</translation>
+        </message>
+        <message>
+            <source>分箱</source>
+            <translation>Binning</translation>
+        </message>
+        <message>
+            <source>按平均 q 或逐点 q(E) 分箱。单击柱形查看实测谱，星号表示只覆盖部分能区。</source>
+            <translation>Group by mean q or pointwise q(E). Click a bar to inspect spectra. An asterisk marks partial energy coverage.</translation>
+        </message>
+        <message>
+            <source>重叠区</source>
+            <translation>Overlap</translation>
+        </message>
+        <message>
+            <source>默认先在各状态内平均，再对状态等权合并。核对各状态的倍率和扫描次数。</source>
+            <translation>By default, average within settings and then give settings equal weight. Check the scales and scan counts.</translation>
+        </message>
+        <message>
+            <source>缺测区</source>
+            <translation>Gaps</translation>
+        </message>
+        <message>
+            <source>默认留空。短缺口只在两端有实测值时线性估算，估算结果单独保存。</source>
+            <translation>Leave empty by default. Short gaps can be interpolated between measurements. Estimates are saved separately.</translation>
+        </message>
+        <message>
+            <source>随样品保存文件路径和参数。重开项目时从源谱重算，导出结果可独立读取。</source>
+            <translation>Save file paths and parameters with the sample. Reopening recomputes from source spectra. Exported results are self-contained.</translation>
         </message>
     </context>
     <context>
@@ -9840,6 +9977,14 @@ Hover to highlight. Click to isolate or restore.</translation>
     <context>
         <name>CompareExport</name>
         <message>
+            <source>导出图参数无效。</source>
+            <translation>The export settings are invalid.</translation>
+        </message>
+        <message>
+            <source>图幅太小，请增大图宽、图高或减小字号。</source>
+            <translation>Increase the figure width or height, or reduce the font size.</translation>
+        </message>
+        <message>
             <source>无法生成导出文件。</source>
             <translation>Could not create the export file.</translation>
         </message>
@@ -9858,6 +10003,38 @@ Hover to highlight. Click to isolate or restore.</translation>
     </context>
     <context>
         <name>CompareNormalization</name>
+        <message>
+            <source>实际拟合点须分别位于 E₀ 两侧，请调整区间或 E₀。</source>
+            <translation>Fit points must be on opposite sides of E₀. Adjust the ranges or E₀.</translation>
+        </message>
+        <message>
+            <source>边前、边后拟合区各需要至少两个能量点。</source>
+            <translation>Each fit range needs at least two energy points.</translation>
+        </message>
+        <message>
+            <source>两区之间未找到上升沿，请调整区间或手动输入 E₀。</source>
+            <translation>No rising edge was found between the fit ranges. Adjust the ranges or enter E₀ manually.</translation>
+        </message>
+        <message>
+            <source>E₀ 必须位于边前区和边后区之间。</source>
+            <translation>E₀ must lie between the pre-edge and post-edge ranges.</translation>
+        </message>
+        <message>
+            <source>边后二次拟合至少需要五个能量点，请扩大区间或降低阶数。</source>
+            <translation>A quadratic post-edge fit needs at least five energy points. Widen the range or choose a lower order.</translation>
+        </message>
+        <message>
+            <source>E₀ 处的拟合跳高过小或为负，请检查拟合区间和阶数。</source>
+            <translation>The fitted edge jump at E₀ is too small or negative. Check the fit ranges and order.</translation>
+        </message>
+        <message>
+            <source>拟合不稳定，请检查数据或扩大拟合区间。</source>
+            <translation>The fit is unstable. Check the data or widen the fit ranges.</translation>
+        </message>
+        <message>
+            <source>拟合需要有限的强度和严格递增的能量。</source>
+            <translation>The fit requires finite intensities and strictly increasing energies.</translation>
+        </message>
         <message>
             <source>归一化窗口或数据无效。</source>
             <translation>The normalization window or data is invalid.</translation>
@@ -9897,6 +10074,10 @@ Hover to highlight. Click to isolate or restore.</translation>
     </context>
     <context>
         <name>CompareProject</name>
+        <message>
+            <source>数据比较</source>
+            <translation>Data Comparison</translation>
+        </message>
         <message>
             <source>项目字段无效：%1</source>
             <translation>Invalid project field: %1</translation>
@@ -9979,6 +10160,258 @@ Hover to highlight. Click to isolate or restore.</translation>
     </context>
     <context>
         <name>compare::ProjectWindow</name>
+        <message>
+            <source>英文标题</source>
+            <translation>English title</translation>
+        </message>
+        <message>
+            <source>用于屏幕和导出的英文标题。清空可恢复自动标题，能区名称不变。</source>
+            <translation>English title for on-screen and exported plots. Clear to restore the automatic title. The energy region keeps its original name.</translation>
+        </message>
+        <message>
+            <source>标题请用英文，或清空以自动命名。</source>
+            <translation>Enter an English title or clear the field for an automatic title.</translation>
+        </message>
+        <message>
+            <source>标题过长。请缩短英文标题、增大图宽或减小字号。</source>
+            <translation>The title is too long. Shorten it, widen the figure, or reduce the font size.</translation>
+        </message>
+        <message>
+            <source>边前直线 · 边后阶数因谱而异</source>
+            <translation>Linear pre-edge · Post-edge order varies</translation>
+        </message>
+        <message>
+            <source>按 Larch 取点</source>
+            <translation>Use Larch sampling</translation>
+        </message>
+        <message>
+            <source>下限取不高于它的最近采样点，上限取最近采样点并排除该点。清除勾选时两端均包含。</source>
+            <translation>Start at the last sample at or below the lower limit. Stop just before the sample nearest the upper limit. Clear to include both endpoints of the specified range.</translation>
+        </message>
+        <message>
+            <source>常数</source>
+            <translation>Constant</translation>
+        </message>
+        <message>
+            <source>一次</source>
+            <translation>Linear</translation>
+        </message>
+        <message>
+            <source>二次</source>
+            <translation>Quadratic</translation>
+        </message>
+        <message>
+            <source>原谱与跳高拟合</source>
+            <translation>Spectrum and edge jump fit</translation>
+        </message>
+        <message>
+            <source>E₀ = %1 eV    边前 = %2    边后 = %3    跳高 = %4</source>
+            <translation>E₀ = %1 eV    Pre-edge = %2    Post-edge = %3    Jump = %4</translation>
+        </message>
+        <message>
+            <source>边前直线（%1 点） · 扣除边前后做%2拟合（%3 点） · 虚线为外推，橙色线段为跳高。</source>
+            <translation>Linear pre-edge fit (%1 points) · %2 fit after pre-edge subtraction (%3 points). Dashed lines show extrapolations. The orange segment marks the edge jump.</translation>
+        </message>
+        <message>
+            <source>按直线估计，边后区内扣除边前后的强度变化相当于跳高的 %1%。</source>
+            <translation>After pre-edge subtraction, the linear trend across the post-edge range amounts to %1% of the edge jump.</translation>
+        </message>
+        <message>
+            <source>保留旧算法。选“0–1（跳高）”改用吸收谱拟合。</source>
+            <translation>This group uses the legacy method. Select “0–1 (edge jump)” to use the XAS fit.</translation>
+        </message>
+        <message>
+            <source>边前直线 · 边后%1</source>
+            <translation>Linear pre-edge · %1 post-edge</translation>
+        </message>
+        <message>
+            <source>%1   E₀ %2 eV   跳高 %3</source>
+            <translation>%1   E₀ %2 eV   Jump %3</translation>
+        </message>
+        <message>
+            <source>E₀ = %1 eV
+边前直线 · 边后%2
+跳高 = %3</source>
+            <translation>E₀ = %1 eV
+Linear pre-edge · %2 post-edge
+Jump = %3</translation>
+        </message>
+        <message>
+            <source>导出当前能区图像</source>
+            <translation>Export current energy region</translation>
+        </message>
+        <message>
+            <source>图幅与分辨率</source>
+            <translation>Size and resolution</translation>
+        </message>
+        <message>
+            <source>单栏</source>
+            <translation>Single column</translation>
+        </message>
+        <message>
+            <source>双栏</source>
+            <translation>Double column</translation>
+        </message>
+        <message>
+            <source>宽屏演示</source>
+            <translation>Widescreen</translation>
+        </message>
+        <message>
+            <source>预设</source>
+            <translation>Preset</translation>
+        </message>
+        <message>
+            <source>图高</source>
+            <translation>Height</translation>
+        </message>
+        <message>
+            <source>分辨率</source>
+            <translation>Resolution</translation>
+        </message>
+        <message>
+            <source>图中文字与线条</source>
+            <translation>Text and lines</translation>
+        </message>
+        <message>
+            <source>图外下方</source>
+            <translation>Below plot</translation>
+        </message>
+        <message>
+            <source>图外右侧</source>
+            <translation>Right of plot</translation>
+        </message>
+        <message>
+            <source>图内左上</source>
+            <translation>Inside, top left</translation>
+        </message>
+        <message>
+            <source>图内右上</source>
+            <translation>Inside, top right</translation>
+        </message>
+        <message>
+            <source>隐藏</source>
+            <translation>Hidden</translation>
+        </message>
+        <message>
+            <source>显示归一化说明</source>
+            <translation>Show normalization details</translation>
+        </message>
+        <message>
+            <source>刻度字号</source>
+            <translation>Tick font size</translation>
+        </message>
+        <message>
+            <source>线宽倍数</source>
+            <translation>Line scale</translation>
+        </message>
+        <message>
+            <source>图例</source>
+            <translation>Legend</translation>
+        </message>
+        <message>
+            <source>保存为…</source>
+            <translation>Save as…</translation>
+        </message>
+        <message>
+            <source>图幅太小，请增大图宽、图高或减小字号。</source>
+            <translation>Increase the figure width or height, or reduce the font size.</translation>
+        </message>
+        <message>
+            <source>图例未完整显示。可增大图幅、调整图例位置或缩短英文图例。</source>
+            <translation>The legend is cut off. Enlarge the figure, move the legend, or shorten the English labels.</translation>
+        </message>
+        <message>
+            <source>图中标注使用英文。导出成功后，此能区会记住这些设置。</source>
+            <translation>Figure labels are in English. This region will keep these settings after a successful export.</translation>
+        </message>
+        <message>
+            <source>将配色应用到当前能区的所有谱。可用 Ctrl+Z 撤销。</source>
+            <translation>Apply these colors to all spectra in this energy region. Press Ctrl+Z to undo.</translation>
+        </message>
+        <message>
+            <source>蓝红</source>
+            <translation>Blue / red</translation>
+        </message>
+        <message>
+            <source>青紫</source>
+            <translation>Teal / violet</translation>
+        </message>
+        <message>
+            <source>蓝橙</source>
+            <translation>Blue / orange</translation>
+        </message>
+        <message>
+            <source>经典</source>
+            <translation>Classic</translation>
+        </message>
+        <message>
+            <source>配色</source>
+            <translation>Palette</translation>
+        </message>
+        <message>
+            <source>均值差（旧版）</source>
+            <translation>Difference of means (legacy)</translation>
+        </message>
+        <message>
+            <source>自动 · 逐条谱</source>
+            <translation>Auto per spectrum</translation>
+        </message>
+        <message>
+            <source>留空时在两区之间逐条寻找最大上升斜率。输入数值可为整组固定 E₀，使用平移后的能量。</source>
+            <translation>Leave blank to find the maximum rising slope between the two ranges for each spectrum. Enter an energy on the shifted axis to fix E₀ for the group.</translation>
+        </message>
+        <message>
+            <source>E₀ (eV)</source>
+            <translation>E₀ (eV)</translation>
+        </message>
+        <message>
+            <source>自动</source>
+            <translation>Auto</translation>
+        </message>
+        <message>
+            <source>拟合扣除边前直线后的强度。自动按边后区宽度选阶，低于 30 eV 用常数，低于 300 eV 用一次，其余用二次。</source>
+            <translation>Fit the intensity after subtracting the pre-edge line. Auto uses a constant below 30 eV, a line from 30 to under 300 eV, and a quadratic for wider post-edge ranges.</translation>
+        </message>
+        <message>
+            <source>边后拟合</source>
+            <translation>Post-edge fit</translation>
+        </message>
+        <message>
+            <source>查看原谱与拟合…</source>
+            <translation>Inspect spectrum and fits…</translation>
+        </message>
+        <message>
+            <source>请输入边前区和边后区之间的 E₀，或清空以自动确定。</source>
+            <translation>Enter E₀ between the two fit ranges, or clear the field for automatic detection.</translation>
+        </message>
+        <message>
+            <source>用于屏幕和导出的英文图例。清空可恢复自动名称，原始数据名称不变。</source>
+            <translation>English legend label for on-screen and exported plots. Clear to restore the automatic label. The original name stays unchanged.</translation>
+        </message>
+        <message>
+            <source>紫</source>
+            <translation>Violet</translation>
+        </message>
+        <message>
+            <source>金</source>
+            <translation>Gold</translation>
+        </message>
+        <message>
+            <source>深灰</source>
+            <translation>Dark gray</translation>
+        </message>
+        <message>
+            <source>自定义…</source>
+            <translation>Custom…</translation>
+        </message>
+        <message>
+            <source>英文图例</source>
+            <translation>English label</translation>
+        </message>
+        <message>
+            <source>图例请用英文，或清空以自动命名。</source>
+            <translation>Use an English legend label, or clear the field for automatic naming.</translation>
+        </message>
         <message>
             <source>已聚焦原能区。双击谱图可查看完整范围。</source>
             <translation>Showing the previous energy range. Double-click the plot for the full range.</translation>
@@ -10644,8 +11077,8 @@ Hover to highlight. Click to isolate or restore.</translation>
             <translation>Divide by pre-edge mean (legacy)</translation>
         </message>
         <message>
-            <source>将边前均值设为 0，边后均值设为 1。峰值可以超过 1。</source>
-            <translation>Set the pre-edge mean to 0 and the post-edge mean to 1. Peaks can exceed 1.</translation>
+            <source>扣除边前直线，再除以边后与边前拟合曲线在 E₀ 处的高度差。峰值可以超过 1。</source>
+            <translation>Subtract the pre-edge line, then divide by the difference between the two fitted curves at E₀. Peaks can exceed 1.</translation>
         </message>
         <message>
             <source>恢复默认边前、边后区间</source>
@@ -10725,7 +11158,7 @@ Edge jump = %3</translation>
         </message>
         <message>
             <source>图宽</source>
-            <translation>Figure Width</translation>
+            <translation>Width</translation>
         </message>
         <message>
             <source>黑</source>
@@ -11718,8 +12151,8 @@ Edge jump = %3</translation>
             <translation>Invalid ROI list for this sample.</translation>
         </message>
         <message>
-            <source>样品的扫描清单无效。</source>
-            <translation>Invalid scan list for this sample.</translation>
+            <source>数据浏览器的扫描清单无效。</source>
+            <translation>The scan list in the data browser is invalid.</translation>
         </message>
         <message>
             <source>样品的谱学测量清单无效。</source>
@@ -13075,8 +13508,12 @@ Choose another folder or save a total or near-edge text spectrum in Spectroscopy
             <translation>All detections</translation>
         </message>
         <message>
-            <source>所选晶体</source>
-            <translation>Selected crystals</translation>
+            <source>全部晶体</source>
+            <translation>All crystals</translation>
+        </message>
+        <message>
+            <source>仅所选晶体</source>
+            <translation>Selected crystals only</translation>
         </message>
         <message>
             <source>匹配半径</source>
@@ -13192,6 +13629,868 @@ Choose another folder or save a total or near-edge text spectrum in Spectroscopy
         <message>
             <source>XRI ROI (*.roi.json *.json)</source>
             <translation>XRI ROI (*.roi.json *.json)</translation>
+        </message>
+    </context>
+    <context>
+        <name>QMerge</name>
+        <message>
+            <source>%1 · %2 缺少有效的分析器能量或散射角，请改用平均 q 或载入带几何的谱。</source>
+            <translation>%1 · %2 lacks a valid analyzer energy or scattering angle. Use mean q or load spectra with geometry.</translation>
+        </message>
+        <message>
+            <source>请检查 q 范围、箱宽、能量步长和补点上限。</source>
+            <translation>Check the q range, bin width, energy step and gap limit.</translation>
+        </message>
+        <message>
+            <source>同一份结果只能使用一次。请移除重复的文件或目录。</source>
+            <translation>Remove repeated files or folders. Each result can be included only once.</translation>
+        </message>
+        <message>
+            <source>%1 的能量轴或倍率无效。</source>
+            <translation>Invalid energy axis or scale for %1.</translation>
+        </message>
+        <message>
+            <source>%1 的能量轴必须严格递增。</source>
+            <translation>The energy axis for %1 must be strictly increasing.</translation>
+        </message>
+        <message>
+            <source>%1 · %2 的 q 无效。</source>
+            <translation>Invalid q for %1 · %2.</translation>
+        </message>
+        <message>
+            <source>样品名称不同（%1、%2），请只勾选同一样品的谱。</source>
+            <translation>Different samples (%1, %2). Select spectra from the same sample.</translation>
+        </message>
+        <message>
+            <source>部分文件无样品名，请核对样品和吸收边。</source>
+            <translation>Some files lack a sample name. Check the sample and absorption edge.</translation>
+        </message>
+        <message>
+            <source>吸收边不同（%1、%2），请分开处理。</source>
+            <translation>Different edges (%1, %2). Process them separately.</translation>
+        </message>
+        <message>
+            <source>强度单位或 I₀ 归一化不一致（%1、%2），请分开处理。</source>
+            <translation>Intensity units or I₀ normalization differ (%1, %2). Process them separately.</translation>
+        </message>
+        <message>
+            <source>部分文件未注明强度单位，请核对 I₀ 和强度标度。</source>
+            <translation>Some files lack intensity units. Check I₀ normalization and the intensity scale.</translation>
+        </message>
+        <message>
+            <source>%1 未记录可靠的累加扫描数。请关闭按扫描数折算，核对后手动调整倍率。</source>
+            <translation>%1 lacks a reliable count of summed scans. Disable division by scan count and check the scale manually.</translation>
+        </message>
+        <message>
+            <source>所选范围内没有可用晶体。请检查 q 表、勾选项和分箱范围。</source>
+            <translation>No usable crystals in range. Check the q table, selection and bin limits.</translation>
+        </message>
+        <message>
+            <source>同时选中了原始谱和扣背景谱。请统一选择输入强度，或只勾选一种结果。</source>
+            <translation>Raw and background-subtracted results are both selected. Choose input intensity for all or select just one result type.</translation>
+        </message>
+        <message>
+            <source>部分文件没有扣背景列，请选择输入强度或取消勾选这些文件。</source>
+            <translation>Some files lack background-subtracted data. Choose input intensity or deselect those files.</translation>
+        </message>
+        <message>
+            <source>各状态的累加扫描数不同或未知，请核对倍率。</source>
+            <translation>Scan counts differ or are unknown. Check the scale factors.</translation>
+        </message>
+        <message>
+            <source>已跳过 %1 条未勾选或缺少有效几何的谱。</source>
+            <translation>Skipped %1 spectra that were deselected or lacked valid geometry.</translation>
+        </message>
+        <message>
+            <source>所选状态没有共同能损范围，请核对能量零点和吸收边。</source>
+            <translation>No shared energy range. Check the energy zero and absorption edge.</translation>
+        </message>
+        <message>
+            <source>能量网格过密，请增大步长。</source>
+            <translation>Energy grid too dense. Increase the step.</translation>
+        </message>
+        <message>
+            <source>共同能区内不足两个能量点，请检查能区或减小能量步长。</source>
+            <translation>Fewer than two points in the common energy range. Check the range or reduce the step.</translation>
+        </message>
+        <message>
+            <source>分箱过多。请减少 q 范围或增大步长（最多 4096 箱、500 万个网格点）。</source>
+            <translation>Reduce the q range or increase the step. The limit is 4096 bins and 5 million grid points.</translation>
+        </message>
+        <message>
+            <source>强度或离散度超出数值范围，请检查倍率。</source>
+            <translation>Intensity or standard deviation overflow. Check the scales.</translation>
+        </message>
+        <message>
+            <source>%1 · %2 缺少所选强度列或数据长度错误。</source>
+            <translation>%1 · %2 lacks the selected signal or has an incorrect data length.</translation>
+        </message>
+        <message>
+            <source>分状态预览过大，请增大分箱宽度或能量步长。</source>
+            <translation>The per-setting preview is too large. Increase the bin width or energy step.</translation>
+        </message>
+        <message>
+            <source>强度超出数值范围，请检查倍率。</source>
+            <translation>Intensity overflow. Check the scales.</translation>
+        </message>
+        <message>
+            <source>当前能区和 q 范围内没有有效强度。</source>
+            <translation>No valid intensity in the current energy and q range.</translation>
+        </message>
+        <message>
+            <source>q 表须有 crystal 和 q_ave_A^-1（或 q_ave）列，使用制表符分隔。</source>
+            <translation>The tab-delimited q table requires crystal and q_ave_A^-1 (or q_ave) columns.</translation>
+        </message>
+        <message>
+            <source>q 表重复</source>
+            <translation>Duplicate in q table</translation>
+        </message>
+        <message>
+            <source>q 表未启用</source>
+            <translation>Disabled in q table</translation>
+        </message>
+        <message>
+            <source>无有效 q</source>
+            <translation>Invalid q</translation>
+        </message>
+        <message>
+            <source>无法解析同目录的 spectrum_info.json。</source>
+            <translation>Cannot parse spectrum_info.json in this folder.</translation>
+        </message>
+        <message>
+            <source>谱文件与同目录的 I₀ 归一化记录不一致。</source>
+            <translation>I₀ normalization differs between the spectrum and its metadata.</translation>
+        </message>
+        <message>
+            <source>%1 在谱文件和 q 表中的 q 不一致，请检查角度设置。</source>
+            <translation>q for %1 differs between the file and q table. Check the angle settings.</translation>
+        </message>
+        <message>
+            <source>q 表缺少此晶体</source>
+            <translation>Missing from q table</translation>
+        </message>
+        <message>
+            <source>找不到逐晶体谱，请选择含 spectra.h5 或 spectrum_all_data.txt 的结果目录。</source>
+            <translation>Select a result folder containing spectra.h5 or spectrum_all_data.txt.</translation>
+        </message>
+        <message>
+            <source>近边表缺少逐晶体 _input 列，请使用第 8 步的完整导出。</source>
+            <translation>Missing per-crystal _input columns. Use a full step 8 export.</translation>
+        </message>
+        <message>
+            <source>请选择 XRI 的逐晶体 HDF5 或制表符文本。</source>
+            <translation>Select an XRI per-crystal HDF5 or tab-delimited file.</translation>
+        </message>
+        <message>
+            <source>缺少逐晶体谱矩阵，请先在谱学第 5 或第 8 步导出。</source>
+            <translation>Missing per-crystal spectra. Export them in spectroscopy step 5 or 8.</translation>
+        </message>
+        <message>
+            <source>输入强度和扣背景谱的晶体或能量轴不一致。</source>
+            <translation>Input and background-subtracted signals have different crystal labels or energy axes.</translation>
+        </message>
+        <message>
+            <source>请确认关联的 q 表来自该谱的同一角度设置。</source>
+            <translation>Check that the linked q table comes from the same angle setting.</translation>
+        </message>
+        <message>
+            <source>没有可用的逐晶体 q。请关联同状态的 spectrum_rois.txt，或导入带 q 的逐晶体 HDF5。</source>
+            <translation>No usable per-crystal q. Link spectrum_rois.txt for this setting or load a per-crystal HDF5 file with q.</translation>
+        </message>
+        <message>
+            <source>没有可导出的合并结果。</source>
+            <translation>No merged results to export.</translation>
+        </message>
+        <message>
+            <source>关联的 q 表与谱文件记录的样品或吸收边不符。</source>
+            <translation>The linked q table and spectrum refer to different samples or absorption edges.</translation>
+        </message>
+        <message>
+            <source>S%1 和 S%2 引用了同一扫描，请检查是否重复计入。</source>
+            <translation>S%1 and S%2 refer to the same scan. Check for double counting.</translation>
+        </message>
+    </context>
+    <context>
+        <name>QMergeView</name>
+        <message>
+            <source>各谱仪状态的 q 覆盖</source>
+            <translation>q coverage by setting</translation>
+        </message>
+        <message>
+            <source>q 与能量转移矩阵</source>
+            <translation>q and energy loss</translation>
+        </message>
+        <message>
+            <source>单晶体</source>
+            <translation>Single</translation>
+        </message>
+        <message>
+            <source>同状态重叠</source>
+            <translation>Within setting</translation>
+        </message>
+        <message>
+            <source>跨状态重叠</source>
+            <translation>Across settings</translation>
+        </message>
+        <message>
+            <source>仅估算</source>
+            <translation>Estimated</translation>
+        </message>
+        <message>
+            <source>缺测</source>
+            <translation>Missing</translation>
+        </message>
+        <message>
+            <source>能损 (eV)</source>
+            <translation>Energy loss (eV)</translation>
+        </message>
+        <message>
+            <source>q %1–%2 Å⁻¹ · %3 条晶体谱 · %4 个状态</source>
+            <translation>q %1–%2 Å⁻¹ · %3 spectra · %4 settings</translation>
+        </message>
+        <message>
+            <source>实测 %1 · 有效 q %2 · %3 条谱</source>
+            <translation>Measured %1 · effective q %2 · %3 spectra</translation>
+        </message>
+        <message>
+            <source>估算 %1</source>
+            <translation>Estimated %1</translation>
+        </message>
+        <message>
+            <source>
+S%1 · %2 条谱</source>
+            <translation>
+S%1 · %2 spectra</translation>
+        </message>
+        <message>
+            <source>色带</source>
+            <translation>Strip</translation>
+        </message>
+        <message>
+            <source>柱形</source>
+            <translation>Bars</translation>
+        </message>
+        <message>
+            <source>晶体谱数</source>
+            <translation>Spectra</translation>
+        </message>
+    </context>
+    <context>
+        <name>QMergePage</name>
+        <message>
+            <source>多角度 q 合并</source>
+            <translation>Multi-angle q Merge</translation>
+        </message>
+        <message>
+            <source>添加谱文件…</source>
+            <translation>Add spectra…</translation>
+        </message>
+        <message>
+            <source>多选逐晶体 HDF5 或文本，也可拖入多个结果目录。</source>
+            <translation>Select per-crystal HDF5 or text files, or drop multiple result folders.</translation>
+        </message>
+        <message>
+            <source>添加目录…</source>
+            <translation>Add folder…</translation>
+        </message>
+        <message>
+            <source>项目结果</source>
+            <translation>Project results</translation>
+        </message>
+        <message>
+            <source>从当前样品已导出的谱学结果中选择。</source>
+            <translation>Choose from spectroscopy results exported for this sample.</translation>
+        </message>
+        <message>
+            <source>重新载入</source>
+            <translation>Reload</translation>
+        </message>
+        <message>
+            <source>加入数据比较</source>
+            <translation>Add to comparison</translation>
+        </message>
+        <message>
+            <source>导出结果</source>
+            <translation>Export results</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>选择谱学结果目录</source>
+            <translation>Choose a spectroscopy result folder</translation>
+        </message>
+        <message>
+            <source>无法打开目录 %1</source>
+            <translation>Cannot open folder %1</translation>
+        </message>
+        <message>
+            <source>谱仪状态</source>
+            <translation>Spectrometer settings</translation>
+        </message>
+        <message>
+            <source>状态 / 文件</source>
+            <translation>Setting / file</translation>
+        </message>
+        <message>
+            <source>晶体</source>
+            <translation>Crystals</translation>
+        </message>
+        <message>
+            <source>倍率</source>
+            <translation>Scale</translation>
+        </message>
+        <message>
+            <source>合并前对该状态的每条谱乘以此倍率。</source>
+            <translation>Multiply every spectrum in this setting by this factor before merging.</translation>
+        </message>
+        <message>
+            <source>关联 q 表…</source>
+            <translation>Link q table…</translation>
+        </message>
+        <message>
+            <source>为所选谱关联同角度的 spectrum_rois.txt。</source>
+            <translation>Link spectrum_rois.txt from the same angle as the selected spectra.</translation>
+        </message>
+        <message>
+            <source>移除</source>
+            <translation>Remove</translation>
+        </message>
+        <message>
+            <source>q 分箱 (Å⁻¹)</source>
+            <translation>q bins (Å⁻¹)</translation>
+        </message>
+        <message>
+            <source>晶体平均 q</source>
+            <translation>Mean q per crystal</translation>
+        </message>
+        <message>
+            <source>逐能量点 q(E)</source>
+            <translation>q(E) at each energy</translation>
+        </message>
+        <message>
+            <source>逐点模式按各晶体的分析器能量和散射角计算，适合宽能区。</source>
+            <translation>Use analyzer energy and scattering angle for each crystal. Useful for wide energy ranges.</translation>
+        </message>
+        <message>
+            <source>分配依据</source>
+            <translation>Assign by</translation>
+        </message>
+        <message>
+            <source>箱宽</source>
+            <translation>Bin width</translation>
+        </message>
+        <message>
+            <source>自动覆盖所选晶体</source>
+            <translation>Cover selected crystals</translation>
+        </message>
+        <message>
+            <source>q 下限</source>
+            <translation>q min</translation>
+        </message>
+        <message>
+            <source>q 上限</source>
+            <translation>q max</translation>
+        </message>
+        <message>
+            <source>范围</source>
+            <translation>Range</translation>
+        </message>
+        <message>
+            <source>线性估算短缺口</source>
+            <translation>Fill short gaps</translation>
+        </message>
+        <message>
+            <source>只在两侧有实测值且中间没有晶体的能量点插值。估算谱单列保存。</source>
+            <translation>Interpolate only across empty bins with measurements on both sides. Estimates are saved separately.</translation>
+        </message>
+        <message>
+            <source>最多 </source>
+            <translation>Up to </translation>
+        </message>
+        <message>
+            <source> 箱</source>
+            <translation> bin(s)</translation>
+        </message>
+        <message>
+            <source>强度与能损</source>
+            <translation>Intensity and energy loss</translation>
+        </message>
+        <message>
+            <source>自动 · 优先扣背景</source>
+            <translation>Auto · prefer corrected</translation>
+        </message>
+        <message>
+            <source>输入强度</source>
+            <translation>Input intensity</translation>
+        </message>
+        <message>
+            <source>扣背景强度</source>
+            <translation>Background-subtracted</translation>
+        </message>
+        <message>
+            <source>信号</source>
+            <translation>Signal</translation>
+        </message>
+        <message>
+            <source>各状态等权</source>
+            <translation>Equal settings</translation>
+        </message>
+        <message>
+            <source>各晶体等权</source>
+            <translation>Equal crystals</translation>
+        </message>
+        <message>
+            <source>各状态等权时，先对同一状态内的晶体取平均，再对状态取平均。</source>
+            <translation>Average crystals within each setting first, then average the setting means.</translation>
+        </message>
+        <message>
+            <source>重叠区</source>
+            <translation>Overlap</translation>
+        </message>
+        <message>
+            <source>除以各状态的累加扫描数</source>
+            <translation>Divide by summed scan count</translation>
+        </message>
+        <message>
+            <source>仅适用于有明确扫描累加记录的结果，额外倍率仍然生效。</source>
+            <translation>Applies only to documented sums. Scale factors still apply.</translation>
+        </message>
+        <message>
+            <source>自动 · 较粗的原网格</source>
+            <translation>Auto · coarsest axis</translation>
+        </message>
+        <message>
+            <source>只使用共同能损范围。设为 0 保留采样较粗的原网格。</source>
+            <translation>Use the shared energy range. Set to 0 to keep the coarsest input grid.</translation>
+        </message>
+        <message>
+            <source>能损步长</source>
+            <translation>Step (eV)</translation>
+        </message>
+        <message>
+            <source>把同一样品、同一吸收边的多个谱学结果拖到这里，或点「添加谱文件」。</source>
+            <translation>Drop results from the same sample and edge here, or choose Add spectra.</translation>
+        </message>
+        <message>
+            <source>第 5 步　选择各角度的结果目录、spectra.h5 或 spectrum_all_data.txt。</source>
+            <translation>Step 5   Select each result folder, spectra.h5 or spectrum_all_data.txt.</translation>
+        </message>
+        <message>
+            <source>第 8 步　选择逐晶体 HDF5。使用文本时，请为每组关联对应的 spectrum_rois.txt。</source>
+            <translation>Step 8   Select per-crystal HDF5 files. For text files, link each setting to its own spectrum_rois.txt.</translation>
+        </message>
+        <message>
+            <source>可先用一组数据检查覆盖。不同状态下的同名晶体分别计入，缺测区默认留空。</source>
+            <translation>Start with one file to inspect coverage. Matching crystal names in different settings count separately. Empty bins stay empty by default.</translation>
+        </message>
+        <message>
+            <source>箱心 q</source>
+            <translation>Bin q</translation>
+        </message>
+        <message>
+            <source>有效 q</source>
+            <translation>Eff. q</translation>
+        </message>
+        <message>
+            <source>状态</source>
+            <translation>Sets</translation>
+        </message>
+        <message>
+            <source>覆盖</source>
+            <translation>Status</translation>
+        </message>
+        <message>
+            <source>该箱各实测能量点的有效 q 均值 (Å⁻¹)。</source>
+            <translation>Mean effective q across measured energy points (Å⁻¹).</translation>
+        </message>
+        <message>
+            <source>至少贡献过一个有效点的晶体谱条数。</source>
+            <translation>Number of spectra with at least one valid point.</translation>
+        </message>
+        <message>
+            <source>各状态均值</source>
+            <translation>Setting means</translation>
+        </message>
+        <message>
+            <source>分箱谱</source>
+            <translation>Spectra</translation>
+        </message>
+        <message>
+            <source>实测强度</source>
+            <translation>Measured intensity</translation>
+        </message>
+        <message>
+            <source>逐点覆盖</source>
+            <translation>Coverage</translation>
+        </message>
+        <message>
+            <source>悬停查看逐点读数，单击回到对应分箱。实测强度图不含估算值。</source>
+            <translation>Hover for values and click to select a bin. The intensity map excludes estimates.</translation>
+        </message>
+        <message>
+            <source>q–能损图</source>
+            <translation>q–energy map</translation>
+        </message>
+        <message>
+            <source>勾选参与合并的晶体。Δq 为几何宽度，不用作误差权重。</source>
+            <translation>Select crystals to include. Δq is a geometric width and does not weight intensities.</translation>
+        </message>
+        <message>
+            <source>启用所选</source>
+            <translation>Include selected</translation>
+        </message>
+        <message>
+            <source>排除所选</source>
+            <translation>Exclude selected</translation>
+        </message>
+        <message>
+            <source>平均 q (Å⁻¹)</source>
+            <translation>Mean q (Å⁻¹)</translation>
+        </message>
+        <message>
+            <source>分析器 (keV)</source>
+            <translation>Analyzer (keV)</translation>
+        </message>
+        <message>
+            <source>备注</source>
+            <translation>Notes</translation>
+        </message>
+        <message>
+            <source>逐晶体</source>
+            <translation>Crystals</translation>
+        </message>
+        <message>
+            <source>选择一个或多个谱仪状态的逐晶体谱</source>
+            <translation>Choose per-crystal spectra for one or more settings</translation>
+        </message>
+        <message>
+            <source>逐晶体谱 (*.h5 *.hdf5 *.nxs *.txt *.tsv)</source>
+            <translation>Per-crystal spectra (*.h5 *.hdf5 *.nxs *.txt *.tsv)</translation>
+        </message>
+        <message>
+            <source>关联所选状态的逐晶体 q 表</source>
+            <translation>Link a per-crystal q table for the selected setting</translation>
+        </message>
+        <message>
+            <source>逐晶体 q 表 (*.txt *.tsv)</source>
+            <translation>Per-crystal q table (*.txt *.tsv)</translation>
+        </message>
+        <message>
+            <source>选择 q 合并结果的上级目录</source>
+            <translation>Choose the parent folder for q merge results</translation>
+        </message>
+        <message>
+            <source>原始谱</source>
+            <translation>Raw spectra</translation>
+        </message>
+        <message>
+            <source>近边 HDF5</source>
+            <translation>Near-edge HDF5</translation>
+        </message>
+        <message>
+            <source>近边文本</source>
+            <translation>Near-edge text</translation>
+        </message>
+        <message>
+            <source>跳过 %1 份重复结果。</source>
+            <translation>Skipped %1 duplicate results.</translation>
+        </message>
+        <message>
+            <source>正在读取逐晶体谱并计算 q 分布…</source>
+            <translation>Reading per-crystal spectra and computing q coverage…</translation>
+        </message>
+        <message>
+            <source>总谱点数过多。请移除部分文件，或先裁剪到目标能区。</source>
+            <translation>Too many spectral points. Remove files or crop the energy range first.</translation>
+        </message>
+        <message>
+            <source>正在导出 q 合并结果…</source>
+            <translation>Exporting merged spectra…</translation>
+        </message>
+        <message>
+            <source>已导出至 %1</source>
+            <translation>Exported to %1</translation>
+        </message>
+        <message>
+            <source>已取消。可点「重新载入」再次计算。</source>
+            <translation>Canceled. Click Reload to compute again.</translation>
+        </message>
+        <message>
+            <source>%1 的强度倍率</source>
+            <translation>Intensity scale for %1</translation>
+        </message>
+        <message>
+            <source>按角度添加谱。勾选参与合并的状态。</source>
+            <translation>Add spectra by angle. Check the settings to include.</translation>
+        </message>
+        <message>
+            <source>%1–%2 eV</source>
+            <translation>%1–%2 eV</translation>
+        </message>
+        <message>
+            <source>累加 %1 扫</source>
+            <translation>Scans summed %1</translation>
+        </message>
+        <message>
+            <source>累加数未知</source>
+            <translation>Unknown scan count</translation>
+        </message>
+        <message>
+            <source>单位未知</source>
+            <translation>Unknown units</translation>
+        </message>
+        <message>
+            <source>状态未启用</source>
+            <translation>Setting disabled</translation>
+        </message>
+        <message>
+            <source>请检查输入文件和分箱设置</source>
+            <translation>Check input files and bin settings</translation>
+        </message>
+        <message>
+            <source>可拖入多个谱文件或结果目录  ·  Ctrl+I 添加谱文件  ·  F1 查看说明</source>
+            <translation>Drop files or result folders  ·  Ctrl+I to add spectra  ·  F1 for help</translation>
+        </message>
+        <message>
+            <source>柱高为该箱贡献过数据的晶体谱条数，颜色对应左侧状态。下方色带按逐点覆盖标识。</source>
+            <translation>Bar height counts contributing crystal spectra. Colors match the settings on the left. The strip below shows coverage.</translation>
+        </message>
+        <message>
+            <source>q %1–%2 Å⁻¹
+实测 %3 / %4 点 · 跨状态重叠 %5 点 · 估算 %6 点</source>
+            <translation>q %1–%2 Å⁻¹
+Measured %3 / %4 · Overlap across settings %5 · Estimated %6</translation>
+        </message>
+        <message>
+            <source>跨状态</source>
+            <translation>Across</translation>
+        </message>
+        <message>
+            <source>重叠</source>
+            <translation>Overlap</translation>
+        </message>
+        <message>
+            <source>实测</source>
+            <translation>Measured</translation>
+        </message>
+        <message>
+            <source>估算</source>
+            <translation>Estimate</translation>
+        </message>
+        <message>
+            <source>缺测</source>
+            <translation>Missing</translation>
+        </message>
+        <message>
+            <source>%1  ·  能损 %2–%3 eV，共 %4 点</source>
+            <translation>%1  ·  Energy loss %2–%3 eV, %4 points</translation>
+        </message>
+        <message>
+            <source>%1 条晶体谱在范围外。</source>
+            <translation>%1 crystal spectra outside the q range.</translation>
+        </message>
+        <message>
+            <source>  ·  点击柱形或表格可查看对应谱线。</source>
+            <translation>  ·  Click a bar or table row to view the spectrum.</translation>
+        </message>
+        <message>
+            <source>没有可显示的分箱谱。请检查下方提示或切到「逐晶体」核对选择。</source>
+            <translation>No spectra to display. Check the message below or review the crystal selection.</translation>
+        </message>
+        <message>
+            <source>实测 %1/%2 点 · 估算 %3 点</source>
+            <translation>Measured %1/%2 · Estimated %3</translation>
+        </message>
+        <message>
+            <source>此箱没有有效测量。
+可调整箱宽或补测该 q 区间。</source>
+            <translation>No valid measurements in this bin.
+Adjust the bin width or measure this q interval.</translation>
+        </message>
+        <message>
+            <source>合并谱</source>
+            <translation>Merged</translation>
+        </message>
+        <message>
+            <source>估算谱</source>
+            <translation>Estimated</translation>
+        </message>
+        <message>
+            <source>有效 q 均值 %1 Å⁻¹</source>
+            <translation>Mean effective q %1 Å⁻¹</translation>
+        </message>
+        <message>
+            <source>仅插值 · 箱心 q %1 Å⁻¹</source>
+            <translation>Interpolated only · bin center %1 Å⁻¹</translation>
+        </message>
+        <message>
+            <source>将当前实测合并谱加入数据比较。</source>
+            <translation>Add the current measured spectrum to Data Comparison.</translation>
+        </message>
+        <message>
+            <source>仅完整实测谱可加入比较，含缺点的谱请导出查看。</source>
+            <translation>Only fully measured spectra can be compared. Export partial spectra for inspection.</translation>
+        </message>
+        <message>
+            <source>合并谱 · q %1 Å⁻¹</source>
+            <translation>Merged · q %1 Å⁻¹</translation>
+        </message>
+        <message>
+            <source>多角度 q 合并 · 箱 %1–%2 Å⁻¹ · %3 条晶体谱 · %4</source>
+            <translation>Multi-angle q Merge · bin %1–%2 Å⁻¹ · %3 spectra · %4</translation>
+        </message>
+        <message>
+            <source>上次导出目录</source>
+            <translation>Last export</translation>
+        </message>
+        <message>
+            <source>优化箱界</source>
+            <translation>Shift edges</translation>
+        </message>
+        <message>
+            <source>自动范围、晶体平均 q 模式下，保持箱宽不变，平移箱界使它尽量远离测得的 q。</source>
+            <translation>With automatic range and mean q, shift the grid to keep bin edges as far from measured q values as possible at the chosen width.</translation>
+        </message>
+        <message>
+            <source>%1 条晶体谱  ·  %2 箱有实测  ·  %3 箱重叠（跨状态 %6）  ·  %4 箱无实测  ·  %5 箱含估算</source>
+            <translation>%1 spectra  ·  %2 bins measured  ·  %3 overlapping (%6 across settings)  ·  %4 unmeasured  ·  %5 with estimates</translation>
+        </message>
+        <message>
+            <source>缺测类型</source>
+            <translation>Gap type</translation>
+        </message>
+        <message>
+            <source>箱数</source>
+            <translation>Bins</translation>
+        </message>
+        <message>
+            <source>无实测点</source>
+            <translation>Unmeas.</translation>
+        </message>
+        <message>
+            <source>无晶体</source>
+            <translation>No crystal</translation>
+        </message>
+        <message>
+            <source>强度无效</source>
+            <translation>Invalid</translation>
+        </message>
+        <message>
+            <source>已估算</source>
+            <translation>Estimated</translation>
+        </message>
+        <message>
+            <source>仍留空</source>
+            <translation>Still empty</translation>
+        </message>
+        <message>
+            <source>所列区间中缺少实测值的 q–能损网格点数，包含已估算点。</source>
+            <translation>q and energy grid points without measurements, including estimates.</translation>
+        </message>
+        <message>
+            <source>缺测区</source>
+            <translation>Gaps</translation>
+        </message>
+        <message>
+            <source>当前分箱的每个能损点都有实测值。</source>
+            <translation>Every energy point in every current bin has a measurement.</translation>
+        </message>
+        <message>
+            <source>共 %1 段。按相邻同类分箱归组，估算点仍计入无实测点。双击可定位到该段首箱。</source>
+            <translation>%1 intervals grouped by gap type. Unmeasured counts include estimates. Double-click to select the first bin.</translation>
+        </message>
+        <message>
+            <source>无晶体覆盖</source>
+            <translation>No crystal coverage</translation>
+        </message>
+        <message>
+            <source>无有效强度</source>
+            <translation>No valid signal</translation>
+        </message>
+        <message>
+            <source>能区不全</source>
+            <translation>Partial energy range</translation>
+        </message>
+        <message>
+            <source>自动</source>
+            <translation>Auto</translation>
+        </message>
+        <message>
+            <source>取消手动关联，恢复读取谱文件或同目录的 q 表。</source>
+            <translation>Unlink the manual table and use geometry from the spectrum or its folder.</translation>
+        </message>
+    </context>
+    <context>
+        <name>ScanEnergy</name>
+        <message>
+            <source>重复</source>
+            <translation>Repeated</translation>
+        </message>
+        <message>
+            <source>疑似跳步</source>
+            <translation>Possible gaps</translation>
+        </message>
+        <message>
+            <source>反向</source>
+            <translation>Reversed</translation>
+        </message>
+        <message>
+            <source>无效</source>
+            <translation>Invalid</translation>
+        </message>
+        <message>
+            <source>弹性</source>
+            <translation>Elastic</translation>
+        </message>
+        <message>
+            <source>空气空白</source>
+            <translation>Air blank</translation>
+        </message>
+        <message>
+            <source>扫描</source>
+            <translation>Scan</translation>
+        </message>
+        <message>
+            <source>双探测器空帧</source>
+            <translation>Both detectors empty</translation>
+        </message>
+        <message>
+            <source>I₀ 用邻帧均值修复</source>
+            <translation>I₀ repaired using adjacent frames</translation>
+        </message>
+        <message>
+            <source>以下为原始帧索引，从 0 开始。重复或跳步标在后一帧。</source>
+            <translation>Raw frame indices start at 0. Repeats and steps are marked on the later frame.</translation>
+        </message>
+        <message>
+            <source>原始帧顺序和能量不变。插值前按能量排序，同一扫描内相同能量的强度取均值。超过非零步长中位数 1.5 倍的间隔仅标记为疑似跳步。</source>
+            <translation>Original frame order and energies are preserved. Interpolation sorts by energy and averages signals at identical energies within each scan. Intervals over 1.5 times the median nonzero step are flagged as possible gaps.</translation>
+        </message>
+        <message>
+            <source>能量 · %1</source>
+            <translation>Energy · %1</translation>
+        </message>
+        <message>
+            <source>双探测器空帧 %1</source>
+            <translation>Both detectors empty %1</translation>
+        </message>
+        <message>
+            <source>I₀ 邻帧均值修复 %1</source>
+            <translation>I₀ midpoint repairs %1</translation>
+        </message>
+        <message>
+            <source>能量轴包含非有限值或非正能量。</source>
+            <translation>The energy axis contains non-finite or non-positive energies.</translation>
+        </message>
+        <message>
+            <source>一维谱至少需要两个不同的能量值。</source>
+            <translation>A 1D spectrum requires at least two distinct energies.</translation>
+        </message>
+        <message>
+            <source>强度与能量的帧数不一致。</source>
+            <translation>Intensity and energy frame counts do not match.</translation>
         </message>
     </context>
 </TS>

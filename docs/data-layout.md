@@ -2,9 +2,11 @@
 
 ## 项目与工作区
 
-`碳边.xri` 是项目入口，`碳边.data/` 是配套工作区。新建、打开或另存均以项目为单位。单个样品与多个样品的保存操作相同。主程序在项目中记录样品名称和唯一标识、各自的扫描与视图、ROI 草稿、谱学测量和分析状态。工作区内容、当前样品和模块、比较曲线和日志由项目统一管理。
+`碳边.xri` 是项目入口，`碳边.data/` 是配套工作区。新建、打开或另存均以项目为单位。项目统一管理数据浏览器、当前样品和模块、比较曲线和日志。每个样品分别保存名称和唯一标识、ROI 草稿、谱学测量和分析状态。
 
-- 工作区记录当前模块。保存时停在 ROI 页会同时记录对应扫描和来源模块，以便重新打开后返回原分析步骤。探测器扫描离线时保留手动 ROI 方案，先打开原分析页或数据浏览。
+- `workspace.browser` 保存整个项目的导入列表、当前文件，以及各文件的数据集、坐标轴、帧位置和视图。切换样品时保持原来的浏览位置。旧项目在打开时按样品顺序合并原有列表，重复路径只保留一项，优先使用上次选中样品的视图。离线文件保留路径和视图。按 **Ctrl+S** 才会写回项目。原始探测器文件仍按路径引用。
+
+- 工作区记录当前模块。谱学、成像、IXS 衬度分析、去空气散射和多角度 q 合并分别按样品标识记住选择。旧项目没有分模块记录时，沿用项目原来的当前样品。项目概览按模块、样品、测量类型组织，已保存的样品目录和测量标识保持不变。保存时停在 ROI 页会同时记录对应扫描和来源模块，以便重新打开后返回原分析步骤。探测器扫描离线时保留手动 ROI 方案，先打开原分析页或数据浏览。
 - 每项谱学测量保留吸收边、参数、当前步骤、已完成的校准、原始谱、背景拟合及扣背景谱。无需先手工导出。数值以带版本与校验的无损压缩数据保存。载入前会检查数据尺寸和完整性。
 - 成像保留参数、输入校验、重建目录、切片与模型视图。IXS 保留标定、晶体选择、分箱结果、体素、能量窗口、谱处理与衬度设置。首次保存未单独导出的四维体时，会在其所属样品下写入 HDF5。
 - 比较页保存谱线数值缓存、通道、能量平移、平滑、归一化、参考谱和浏览目录。项目内谱线使用加入比较时的快照，重新处理样品不会改写已有曲线。若要比较新结果，可从谱线浏览器再次添加。
@@ -180,5 +182,13 @@
 | Result | air_image | `frames.csv` | Tabular | — | Optional | Never | AirImageData::save | XRI |
 | Result | air_image | `comparison.png` | Png | — | Required | Never | AirImageData::save | XRI |
 | Result | air_image | `run.json` | Json | `xri.run` v1 | Excluded | AtomicReplace | RunDirectory::commit | RunDirectory::open |
+| Result | q_merge | `q_merge.h5` | Hdf5 | `xri.q_merge` v1 | Required | Never | QMerge::save | XRI |
+| Result | q_merge | `parameters.json` | Json | — | Required | Never | QMerge::save | XRI |
+| Result | q_merge | `q_measured.tsv` | Tabular | — | Required | Never | QMerge::save | 外部表格工具 |
+| Result | q_merge | `q_estimated.tsv` | Tabular | — | Optional | Never | QMerge::save | 外部表格工具 |
+| Result | q_merge | `q_bins.tsv` | Tabular | — | Required | Never | QMerge::save | 外部表格工具 |
+| Result | q_merge | `q_gaps.tsv` | Tabular | — | Required | Never | QMerge::save | 外部表格工具 |
+| Result | q_merge | `q_sources.tsv` | Tabular | — | Required | Never | QMerge::save | 外部表格工具 |
+| Result | q_merge | `run.json` | Json | `xri.run` v1 | Excluded | AtomicReplace | RunDirectory::commit | RunDirectory::open |
 
 <!-- END ARTIFACTS -->

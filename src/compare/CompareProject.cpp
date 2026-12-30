@@ -1,4 +1,5 @@
 #include "CompareProject.h"
+#include "RootStyle.h"
 #include "save/ConfigType.h"
 
 #include <QCoreApplication>
@@ -17,6 +18,8 @@ namespace compare {
 namespace {
 constexpr auto projectFormat = ConfigDoc::info(ConfigDoc::Type::CompareProject);
 const auto schema = QString::fromLatin1(projectFormat.name);
+const QStringList palettes{"blue-red", "teal-violet", "blue-orange", "classic"};
+const QStringList legends{"below", "right", "top-left", "top-right", "hidden"};
 
 QJsonArray encodeRange(Range range) {
     return {range.low, range.high};
@@ -29,9 +32,16 @@ QJsonValue encodeRange(const std::optional<Range> &range) {
 }
 
 QJsonObject encodeNormalization(const Normalization &n) {
-    return {{"mode", modeKey(n.mode)}, {"percent", n.percent}, {"edge", encodeRange(n.edge)},
-            {"preEdge", encodeRange(n.preEdge)}, {"postEdge", encodeRange(n.postEdge)},
-            {"baseline", QJsonObject{{"enabled", n.baselineEnabled}, {"range", encodeRange(n.baseline)}}}};
+    QJsonObject data{{"mode", modeKey(n.mode)}, {"percent", n.percent}, {"edge", encodeRange(n.edge)},
+                     {"preEdge", encodeRange(n.preEdge)}, {"postEdge", encodeRange(n.postEdge)},
+                     {"baseline", QJsonObject{{"enabled", n.baselineEnabled}, {"range", encodeRange(n.baseline)}}}};
+    if (n.e0)
+        data["e0_eV"] = *n.e0;
+    if (n.postOrder)
+        data["postOrder"] = *n.postOrder;
+    if (n.larchSampling)
+        data["larchSampling"] = true;
+    return data;
 }
 
 struct JsonObject {
@@ -85,7 +95,8 @@ struct JsonObject {
 
 NormalizationMode decodeMode(const QString &name) {
     for (auto mode : {NormalizationMode::None, NormalizationMode::Area,
-                      NormalizationMode::Peak, NormalizationMode::EdgeStep, NormalizationMode::EdgeJump})
+                      NormalizationMode::Peak, NormalizationMode::EdgeStep, NormalizationMode::EdgeJump,
+                      NormalizationMode::MeanJump})
         if (modeKey(mode) == name)
             return mode;
     JsonObject::fail(QStringLiteral("normalization.mode"));
@@ -99,6 +110,15 @@ Normalization decodeNormalization(const JsonObject &object, Range window) {
     result.edge = object.optionalRange("edge").value_or(window);
     result.preEdge = object.optionalRange("preEdge");
     result.postEdge = object.optionalRange("postEdge");
+    result.larchSampling = object.boolean("larchSampling");
+    if (object.data.contains("e0_eV"))
+        result.e0 = object.number("e0_eV", 0);
+    if (object.data.contains("postOrder")) {
+        const auto order = object.number("postOrder", 0);
+        if (order < 0 || order > 2 || order != std::floor(order))
+            JsonObject::fail(QStringLiteral("normalization.postOrder"));
+        result.postOrder = int(order);
+    }
     if (object.data.contains("baseline")) {
         const auto baseline = object.object("baseline");
         result.baselineEnabled = baseline.boolean("enabled");
@@ -336,6 +356,10 @@ bool CompareProject::decode(const QJsonObject &value, const QString &path, Compa
         const auto defaults = root.object("defaults");
         loaded.defaults = {decodeMode(defaults.string("normalization")), defaults.range("window"),
                            width(defaults, loaded.defaults.widthMm)};
+        if (loaded.defaults.normalization == NormalizationMode::MeanJump)
+            loaded.defaults.normalization = NormalizationMode::EdgeJump;
+        if (!defaults.data.contains("figureOptions") && loaded.defaults.widthMm == 86.36)
+            loaded.defaults.widthMm = 177.8;
         loaded.activeGroup = root.string("activeGroup");
         for (const auto &entry : root.data.value("attachments").toArray())
             loaded.attachments.append(decodeSource(JsonObject{entry.toObject()}));
@@ -352,6 +376,32 @@ bool CompareProject::decode(const QJsonObject &value, const QString &path, Compa
             group.unclassified = object.boolean("unclassified");
             group.normalization = decodeNormalization(object.object("normalization"), group.window);
             group.widthMm = width(object, loaded.defaults.widthMm);
+            if (object.data.contains("figure")) {
+                const auto figure = object.object("figure");
+                auto &style = group.figure;
+                style.heightMm = figure.number("heightMm", 0);
+                style.fontPt = figure.number("fontPt", style.fontPt);
+                style.lineScale = figure.number("lineScale", style.lineScale);
+                const auto dpi = figure.number("dpi", style.dpi);
+                const auto index = legends.indexOf(figure.string("legend"));
+                if (index < 0 || dpi < 72 || dpi > 600 || dpi != std::floor(dpi))
+                    JsonObject::fail(QStringLiteral("figure"));
+                style.dpi = int(dpi);
+                style.legend = LegendPosition(index);
+                style.caption = figure.boolean("caption");
+                if (figure.data.contains("title_en"))
+                    style.title = figure.data.value("title_en").toString().simplified();
+                if (!style.valid())
+                    JsonObject::fail(QStringLiteral("figure"));
+            } else if (group.widthMm == 86.36) {
+                group.widthMm = 177.8;
+            }
+            if (object.data.contains("palette")) {
+                const auto index = palettes.indexOf(object.string("palette"));
+                if (index < 0)
+                    JsonObject::fail(QStringLiteral("palette"));
+                group.palette = SeriesPalette(index);
+            }
             const auto comparison = object.object("comparison");
             group.comparison = {decodeComparison(comparison.string("mode")), comparison.number("offset", .05),
                 comparison.data.value("reference").toString(), comparison.boolean("reverse")};
@@ -385,6 +435,8 @@ bool CompareProject::decode(const QJsonObject &value, const QString &path, Compa
                     series.available = QFileInfo(series.sourcePath).isFile() || loaded.sourceCache.contains(key);
                 }
                 series.displayName = fields.string("label");
+                if (fields.data.contains("legend_en"))
+                    series.legend = fields.string("legend_en").simplified();
                 series.colorKey = fields.string("color");
                 series.marker = fields.string("marker");
                 series.offset = fields.number("offset", 0);
@@ -410,6 +462,17 @@ bool CompareProject::decode(const QJsonObject &value, const QString &path, Compa
                     series.normalizationOverride = SeriesNormalization{window, decodeNormalization(over, window)};
                 }
                 group.series.append(std::move(series));
+            }
+            // Upgrade only an entire untouched old sequence, never individual
+            // colors within a hand-styled set.
+            if (!object.data.contains("palette")) {
+                bool classic = true;
+                for (qsizetype i = 0; i < group.series.size(); ++i)
+                    if (QColor(group.series[i].colorKey) != RootStyle::seriesColor(i, SeriesPalette::Classic))
+                        classic = false;
+                if (classic)
+                    for (qsizetype i = 0; i < group.series.size(); ++i)
+                        group.series[i].colorKey = RootStyle::seriesColor(i).name();
             }
             if (!group.comparison.reference.isEmpty() && !seriesIds.contains(group.comparison.reference))
                 JsonObject::fail(QStringLiteral("comparison.reference"));
@@ -447,6 +510,8 @@ QJsonObject CompareProject::encode(const QString &path) const {
                 {"channel", series.channel}, {"label", series.displayName}, {"color", series.colorKey},
                 {"marker", series.marker}, {"lineWidth", series.lineWidth}, {"offset", series.offset},
                 {"scale", series.scale}, {"visible", series.visible}, {"normalizationOverride", over}};
+            if (!series.legend.isEmpty())
+                record.insert("legend_en", series.legend);
             if (series.energyShiftEv != 0.)
                 record.insert("energy_shift_eV", series.energyShiftEv);
             if (series.smoothingWindow)
@@ -466,6 +531,11 @@ QJsonObject CompareProject::encode(const QString &path) const {
         }
         groupsJson.append(QJsonObject{{"id", group.id}, {"name", group.name}, {"window", encodeRange(group.window)},
             {"autoWindow", group.autoWindow}, {"unclassified", group.unclassified}, {"widthMm", group.widthMm},
+            {"palette", palettes.at(int(group.palette))},
+            {"figure", QJsonObject{{"heightMm", group.figure.heightMm}, {"fontPt", group.figure.fontPt},
+                {"lineScale", group.figure.lineScale}, {"dpi", group.figure.dpi},
+                {"legend", legends.at(int(group.figure.legend))}, {"caption", group.figure.caption},
+                {"title_en", group.figure.title}}},
             {"normalization", encodeNormalization(group.normalization)},
             {"comparison", QJsonObject{{"mode", comparisonKey(group.comparison.mode)},
                 {"offset", group.comparison.offset}, {"reference", group.comparison.reference},
@@ -478,7 +548,7 @@ QJsonObject CompareProject::encode(const QString &path) const {
     for (const auto &source : attachments)
         attachmentJson.append(encodeSource(source));
     return QJsonObject{{"schema", schema}, {"version", projectFormat.version}, {"name", name},
-        {"defaults", QJsonObject{{"normalization", modeKey(defaults.normalization)},
+        {"defaults", QJsonObject{{"normalization", modeKey(defaults.normalization)}, {"figureOptions", true},
             {"window", encodeRange(defaults.window)}, {"widthMm", defaults.widthMm}}},
         {"activeGroup", activeGroup}, {"groups", groupsJson}, {"attachments", attachmentJson}, {"source_cache", cache}};
 }

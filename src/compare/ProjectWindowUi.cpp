@@ -6,6 +6,7 @@
 #include <QActionGroup>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -554,6 +555,32 @@ QWidget *ProjectWindow::groupPanel() {
     layout->addLayout(basic);
     groupName_ = named(new QLineEdit(panel), "GroupName");
     basic->addRow(tr("名称"), groupName_);
+    groupTitle_ = named(new QLineEdit(panel), "GroupTitle");
+    groupTitle_->setClearButtonEnabled(true);
+    groupTitle_->setToolTip(tr("用于屏幕和导出的英文标题。清空可恢复自动标题，能区名称不变。"));
+    basic->addRow(tr("英文标题"), groupTitle_);
+    palette_ = named(new QComboBox(panel), "GroupPalette");
+    palette_->setIconSize(QSize(68, 14));
+    palette_->setPlaceholderText(tr("自定义"));
+    palette_->setToolTip(tr("将配色应用到当前能区的所有谱。可用 Ctrl+Z 撤销。"));
+    const QStringList paletteNames{tr("蓝红"), tr("青紫"), tr("蓝橙"), tr("经典")};
+    for (int i = 0; i < paletteNames.size(); ++i) {
+        QPixmap samples(68, 14);
+        samples.fill(Qt::transparent);
+        QPainter brush(&samples);
+        for (int k = 0; k < 5; ++k)
+            brush.fillRect(k * 14, 1, 12, 12, RootStyle::seriesColor(k, SeriesPalette(i)));
+        brush.end();
+        palette_->addItem(QIcon(samples), paletteNames[i]);
+    }
+    basic->addRow(tr("配色"), palette_);
+    connect(palette_, &QComboBox::activated, this, [this](int index) {
+        updateGroup("palette", [index](EnergyGroup &entry) {
+            entry.palette = SeriesPalette(index);
+            for (qsizetype i = 0; i < entry.series.size(); ++i)
+                entry.series[i].colorKey = RootStyle::seriesColor(i, entry.palette).name();
+        });
+    });
     bandLabels_[RootCanvas::Window] = readout(panel, "WindowLabel");
     basic->addRow(tr("窗口"), bandLabels_[RootCanvas::Window]);
     auto *normalization = new QGroupBox(tr("归一化"), panel);
@@ -564,16 +591,17 @@ QWidget *ProjectWindow::groupPanel() {
     const auto addMode = [&](NormalizationMode mode, const char *name, const QString &text, int r, int c) {
         auto *option = named(new QRadioButton(text, normalization), name);
         mode_->addButton(option, int(mode));
-        options->addWidget(option, r, c, 1, mode == NormalizationMode::EdgeStep ? 2 : 1);
+        options->addWidget(option, r, c, 1, r >= 2 ? 2 : 1);
         return option;
     };
     addMode(NormalizationMode::Area, "NormalizeArea", tr("面积"), 0, 0);
     addMode(NormalizationMode::Peak, "NormalizePeak", tr("峰值"), 0, 1);
     addMode(NormalizationMode::EdgeJump, "NormalizeEdgeJump", tr("0–1（跳高）"), 1, 0)
-        ->setToolTip(tr("将边前均值设为 0，边后均值设为 1。峰值可以超过 1。"));
+        ->setToolTip(tr("扣除边前直线，再除以边后与边前拟合曲线在 E₀ 处的高度差。峰值可以超过 1。"));
     addMode(NormalizationMode::None, "NormalizeNone", tr("无"), 1, 1);
     addMode(NormalizationMode::EdgeStep, "NormalizeLegacyPreEdge",
             (embedded_ ? tr("除以边前均值（旧版）") : tr("除以边前均值（旧项目）")), 2, 0);
+    addMode(NormalizationMode::MeanJump, "NormalizeLegacyMeanJump", tr("均值差（旧版）"), 3, 0);
     normalizationForm_->addRow(options);
     groupArea_ = readout(normalization, "AreaValueLabel");
     normalizationForm_->addRow(groupArea_);
@@ -589,9 +617,23 @@ QWidget *ProjectWindow::groupPanel() {
         palette.setColor(QPalette::WindowText, RootCanvas::bandColor(band));
         label->setPalette(palette);
     }
+    edgeEnergy_ = named(new QLineEdit(normalization), "EdgeEnergy");
+    edgeEnergy_->setPlaceholderText(tr("自动 · 逐条谱"));
+    edgeEnergy_->setClearButtonEnabled(true);
+    edgeEnergy_->setToolTip(tr("留空时在两区之间逐条寻找最大上升斜率。输入数值可为整组固定 E₀，使用平移后的能量。"));
+    normalizationForm_->addRow(tr("E₀ (eV)"), edgeEnergy_);
+    postOrder_ = named(new QComboBox(normalization), "PostEdgeOrder");
+    postOrder_->addItem(tr("自动"), -1);
+    for (int order = 0; order <= 2; ++order)
+        postOrder_->addItem(postOrderName(order), order);
+    postOrder_->setToolTip(tr("拟合扣除边前直线后的强度。自动按边后区宽度选阶，低于 30 eV 用常数，低于 300 eV 用一次，其余用二次。"));
+    normalizationForm_->addRow(tr("边后拟合"), postOrder_);
     jumpStatus_ = readout(normalization, "EdgeJumpStatus");
     jumpStatus_->setWordWrap(true);
     normalizationForm_->addRow(jumpStatus_);
+    inspectFits_ = named(new QPushButton(tr("查看原谱与拟合…"), normalization), "InspectEdgeFits");
+    normalizationForm_->addRow(inspectFits_);
+    connect(inspectFits_, &QPushButton::clicked, this, &ProjectWindow::showEdgeFits);
     resetEdges_ = link(normalization, "ResetEdgeWindows", tr("恢复默认边前、边后区间"));
     normalizationForm_->addRow(resetEdges_);
     connect(resetEdges_, &QLabel::linkActivated, this, [this] {
@@ -610,9 +652,15 @@ QWidget *ProjectWindow::groupPanel() {
             emit panel->findChild<QLabel *>("AxesGroupBoxToggle")->linkActivated("activate");
         normalization->setVisible(!visible && (!axes || axes->isHidden()));
     });
-    auto *details = form(advanced);
+    auto *details = advancedForm_ = form(advanced);
     automaticWindow_ = named(new QCheckBox(tr("随谱线确定窗口"), advanced), "AutomaticWindow");
     details->addRow(automaticWindow_);
+    larchSampling_ = named(new QCheckBox(tr("按 Larch 取点"), advanced), "LarchSampling");
+    larchSampling_->setToolTip(tr("下限取不高于它的最近采样点，上限取最近采样点并排除该点。清除勾选时两端均包含。"));
+    details->addRow(larchSampling_);
+    connect(larchSampling_, &QCheckBox::toggled, this, [this](bool enabled) {
+        updateGroup("larchSampling", [enabled](EnergyGroup &entry) { entry.normalization.larchSampling = enabled; });
+    });
     bandLabels_[RootCanvas::Baseline] = readout(advanced, "BaselineWindowLabel");
     for (auto *label : bandLabels_) {
         label->setFocusPolicy(Qt::StrongFocus);
@@ -656,9 +704,56 @@ QWidget *ProjectWindow::groupPanel() {
         else if (group() && name != group()->name)
             updateGroup("groupName", [name](EnergyGroup &entry) { entry.name = name; });
     });
+    connect(groupTitle_, &QLineEdit::editingFinished, this, [this] {
+        if (updating_ || !group() || !groupTitle_->isModified())
+            return;
+        const auto text = groupTitle_->text().simplified();
+        if (!validFigureText(text)) {
+            controls();
+            feedback(tr("标题请用英文，或清空以自动命名。"), true);
+            return;
+        }
+        if (text != group()->figure.title)
+            updateGroup("figureTitle", [text](EnergyGroup &entry) { entry.figure.title = text; });
+    });
     connect(mode_, &QButtonGroup::idToggled, this, [this](int index, bool checked) {
         if (checked)
-            updateGroup("mode", [index](EnergyGroup &entry) { entry.normalization.mode = NormalizationMode(index); });
+            updateGroup("mode", [index](EnergyGroup &entry) {
+                auto &n = entry.normalization;
+                // Older mean-jump projects often had an independent, hand-picked
+                // pre-edge baseline. Reuse its interval on the explicit upgrade.
+                if (NormalizationMode(index) == NormalizationMode::EdgeJump && n.baselineEnabled
+                    && (n.mode == NormalizationMode::MeanJump || !n.preEdge)
+                    && n.baseline.high < n.postRange(entry.window).low)
+                    n.preEdge = n.baseline;
+                n.mode = NormalizationMode(index);
+            });
+    });
+    connect(postOrder_, &QComboBox::currentIndexChanged, this, [this] {
+        const int order = postOrder_->currentData().toInt();
+        updateGroup("postOrder", [order](EnergyGroup &entry) {
+            entry.normalization.postOrder = order < 0 ? std::nullopt : std::optional<int>(order);
+        });
+    });
+    connect(edgeEnergy_, &QLineEdit::editingFinished, this, [this] {
+        if (updating_ || !group() || !edgeEnergy_->isModified())
+            return;
+        const auto text = edgeEnergy_->text().trimmed();
+        const auto &n = group()->normalization;
+        std::optional<double> value;
+        if (!text.isEmpty()) {
+            bool ok = false;
+            value = text.toDouble(&ok);
+            if (!ok || !std::isfinite(*value) || *value <= n.preRange(group()->window).high
+                || *value >= n.postRange(group()->window).low) {
+                edgeEnergy_->setText(n.e0 ? QString::number(*n.e0, 'g', 12) : QString{});
+                feedback(tr("请输入边前区和边后区之间的 E₀，或清空以自动确定。"), true);
+                return;
+            }
+        }
+        edgeEnergy_->setModified(false);
+        if (value != n.e0)
+            updateGroup("edgeEnergy", [value](EnergyGroup &entry) { entry.normalization.e0 = value; });
     });
     connect(percent_, &QCheckBox::toggled, this, [this](bool set) {
         updateGroup("percent", [set](EnergyGroup &entry) { entry.normalization.percent = set; });
@@ -695,13 +790,16 @@ QWidget *ProjectWindow::seriesPanel() {
     basic->setRowWrapPolicy(QFormLayout::WrapLongRows);
     layout->addLayout(basic);
     seriesName_ = named(new QLineEdit(panel), "SeriesLabel");
+    legendName_ = named(new QLineEdit(panel), "SeriesLegend");
+    legendName_->setClearButtonEnabled(true);
+    legendName_->setToolTip(tr("用于屏幕和导出的英文图例。清空可恢复自动名称，原始数据名称不变。"));
     channel_ = named(new QComboBox(panel), "SeriesChannel");
     channel_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     channel_->setMinimumContentsLength(10);
     color_ = link(panel, "SeriesColor", tr("选择颜色"));
     auto *palette = new QWidget(color_, Qt::Popup);
     auto *paletteLayout = new QHBoxLayout(palette);
-    const QStringList colors{tr("黑"), tr("红"), tr("蓝"), tr("绿"), tr("品红"), tr("橙"), tr("青")};
+    const QStringList colors{tr("蓝"), tr("红"), tr("青"), tr("紫"), tr("金"), tr("品红"), tr("深灰")};
     for (int index = 0; index < colors.size(); ++index) {
         auto *choice = new QToolButton(palette);
         choice->setIcon(swatch(RootStyle::color(index)));
@@ -716,6 +814,20 @@ QWidget *ProjectWindow::seriesPanel() {
             });
         });
     }
+    auto *other = named(new QPushButton(tr("自定义…"), palette), "CustomSeriesColor");
+    paletteLayout->addWidget(other);
+    connect(other, &QPushButton::clicked, this, [this, palette] {
+        palette->hide();
+        QColor initial(Qt::black);
+        for (const auto &series : group()->series)
+            if (selected().contains(series.id)) {
+                initial = QColor(series.colorKey);
+                break;
+            }
+        const auto chosen = QColorDialog::getColor(initial, this, tr("选择颜色"));
+        if (chosen.isValid())
+            updateSeries("color", [chosen](SpectrumSeries &entry, int) { entry.colorKey = chosen.name(); });
+    });
     connect(color_, &QLabel::linkActivated, palette, [this, palette] {
         palette->adjustSize();
         palette->move(color_->mapToGlobal(QPoint(color_->width() - palette->width(), color_->height())));
@@ -724,6 +836,7 @@ QWidget *ProjectWindow::seriesPanel() {
             first->setFocus();
     });
     basic->addRow(tr("名称"), seriesName_);
+    basic->addRow(tr("英文图例"), legendName_);
     basic->addRow(tr("通道"), channel_);
     basic->addRow(tr("颜色"), color_);
     offset_ = number(panel, "SeriesOffset");
@@ -828,6 +941,17 @@ QWidget *ProjectWindow::seriesPanel() {
             if (entry.id == selected().front() && entry.displayName == name)
                 return;
         updateSeries("seriesName", [name](SpectrumSeries &entry, int) { entry.displayName = name; });
+    });
+    connect(legendName_, &QLineEdit::editingFinished, this, [this] {
+        if (updating_ || !group() || selected().size() != 1 || !legendName_->isModified())
+            return;
+        const auto text = legendName_->text().simplified();
+        if (!validFigureText(text)) {
+            controls();
+            feedback(tr("图例请用英文，或清空以自动命名。"), true);
+            return;
+        }
+        updateSeries("legend", [text](SpectrumSeries &entry, int) { entry.legend = text; });
     });
     connect(channel_, &QComboBox::currentIndexChanged, this, [this] {
         if (updating_ || selected().size() != 1)

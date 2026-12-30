@@ -9,6 +9,7 @@
 namespace compare {
 struct PreparedSeries {
     SpectrumSeries style;
+    QString figureLabel;
     QVector<double> energy;
     QVector<double> raw;
     QVector<double> originalEnergy, smoothed;
@@ -17,11 +18,17 @@ struct PreparedSeries {
     QVector<double> compared; // Ratio or difference before display scaling, also for hidden series.
     QVector<double> plotted;
     QVector<double> originalPoints; // Original intensities on the smoothed curve's display scale.
+    std::optional<Range> fitInterval; // Only the fit inspector draws extrapolations.
     QString error;
     QStringList warnings;
 };
 
 QString referenceLabel(const EnergyGroup &group);
+bool validFigureText(const QString &text);
+QString automaticFigureTitle(const EnergyGroup &group);
+QString figureTitle(const EnergyGroup &group);
+QString figureLegend(const EnergyGroup &group, qsizetype index);
+QString overviewCaption(const EnergyGroup &group);
 QVector<PreparedSeries> prepare(const EnergyGroup &group, const QHash<QString, SpectrumFile> &files);
 
 class RootCanvas : public QWidget {
@@ -37,9 +44,12 @@ public:
 
     explicit RootCanvas(QWidget *parent = nullptr);
     void setData(const EnergyGroup &group, QVector<PreparedSeries> curves);
+    void setEdgePreview(const PreparedSeries &spectrum, const QString &title);
     const QVector<PreparedSeries> &curves() const { return curves_; }
     void paintFigure(QPainter &painter, QSizeF size) const;
-    void paintDisplay(QPainter &painter, QSizeF size) const;
+    bool legendFits(QSizeF size) const;
+    bool titleFits(QSizeF size) const;
+    void paintOverview(QPainter &painter, QSizeF size) const;
     void setView(std::optional<View> view);
     std::optional<View> view() const { return zoom_; }
     void lockView();
@@ -68,17 +78,31 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    struct Layout {
+        QRectF plot, legend;
+        QFont titleFont;
+        QStringList titleLines;
+        bool titleComplete = true;
+        double titleLineHeight = 0;
+        int rows = 0, columns = 1;
+        double rowHeight = 0;
+        bool inside = false;
+    };
+    Layout plotLayout(QSizeF size, bool withCaption) const;
     QRectF plotRect(QSizeF size) const;
     View automaticView() const;
     QPointF toData(QPointF position) const;
     QPointF toScreen(double energy, double intensity) const;
-    void paintPlot(QPainter &painter, QSizeF size, bool interactive) const;
+    void paintPlot(QPainter &painter, QSizeF size, bool interactive, bool overview = false) const;
     const PreparedSeries *hitSeries(QPointF point) const;
     int hitBand(QPointF point) const;
     void positionBands();
     double screenEnergy(double x, const View &view) const;
 
     EnergyGroup group_;
+    QString title_;
+    double legendWidth_ = 0;
+    int legendCount_ = 0;
     QVector<PreparedSeries> curves_;
     std::optional<View> zoom_;
     View home_;

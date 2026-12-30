@@ -7,6 +7,7 @@
 #include "RoiDetectionDialog.h"
 #include "RoiDialog.h"
 #include "SampleBrowser.h"
+#include "ScanEnergy.h"
 #include "ScientificPlot.h"
 #include "SpectroscopyDialog.h"
 #include "UiLanguage.h"
@@ -14,6 +15,7 @@
 #include "WorkspacePaths.h"
 #include "compare/ProjectWindow.h"
 #include "prediction/PredictionPage.h"
+#include "qmerge/QMergePage.h"
 #include <QDataStream>
 #include <QDirIterator>
 #include <QJsonArray>
@@ -33,7 +35,7 @@
 namespace {
 constexpr int PathRole = Qt::UserRole, GroupRole = Qt::UserRole + 1, LoadedRole = Qt::UserRole + 2,
               DepthRole = Qt::UserRole + 3, FileRole = Qt::UserRole + 4, SessionRole = Qt::UserRole + 5,
-              LoadingRole = Qt::UserRole + 6;
+              LoadingRole = Qt::UserRole + 6, EnergyPathRole = Qt::UserRole + 7, EnergySummaryRole = Qt::UserRole + 8;
 const QString energyChannel = QStringLiteral("/entry/instrument/M_DCM_B5Energy");
 const QString energyReadback = energyChannel + "_readback";
 const QString energySetpoint = energyChannel + "_setpoint";
@@ -50,16 +52,32 @@ QString resolvedFilePath(const QString &path) {
 }
 
 struct FileCheck {
-    QString file, error;
+    QString file, error, energyPath, energySummary;
 };
 
 FileCheck checkFile(const QString &path) {
     const auto file = resolvedFilePath(path);
     try {
         HdfFile::checkReadable(file);
-        return {file, {}};
+        FileCheck result{file, {}, {}, {}};
+        // Check one-dimensional scans during the normal file import. Retain
+        // only the short warning, never a second copy of the detector data.
+        if (HdfFile::formatFromFileName(file) == ScanFormat::Scan) {
+            for (const auto &channel : {energyChannel, energyReadback, energySetpoint}) {
+                const auto axis = HdfFile::read({file, channel, {}, 0, -1});
+                if (!axis.error.isEmpty() || axis.sampled || axis.dims.size() != 1 || axis.values.size() < 2)
+                    continue;
+                const auto report = ScanEnergy::inspect(axis.values);
+                if (!report.empty()) {
+                    result.energyPath = channel;
+                    result.energySummary = report.summary();
+                    break;
+                }
+            }
+        }
+        return result;
     } catch (const std::exception &e) {
-        return {{}, QFileInfo(file).fileName() + "\n" + QString::fromUtf8(e.what())};
+        return {{}, QFileInfo(file).fileName() + "\n" + QString::fromUtf8(e.what()), {}, {}};
     }
 }
 
@@ -197,22 +215,44 @@ class SliceTableModel : public QAbstractTableModel {
   public:
     explicit SliceTableModel(QObject *parent) : QAbstractTableModel(parent) {}
     DataSlice slice;
-    void setSlice(const DataSlice &s) {
+    ScanEnergy::Report energy;
+    void setSlice(const DataSlice &s, const ScanEnergy::Report &report = {}) {
         beginResetModel();
         slice = s;
+        energy = report;
         endResetModel();
     }
     int rowCount(const QModelIndex &p = {}) const override {
         return p.isValid() ? 0 : (slice.yAxis >= 0 ? slice.height : slice.width);
     }
     int columnCount(const QModelIndex &p = {}) const override {
-        return p.isValid() ? 0 : (slice.yAxis >= 0 ? slice.width : 1);
+        return p.isValid() ? 0 : (slice.yAxis >= 0 ? slice.width : energy.empty() ? 1 : 3);
     }
     QVariant data(const QModelIndex &i, int role) const override {
         if (!i.isValid() || slice.values.isEmpty())
             return {};
         if (role == Qt::TextAlignmentRole)
             return int(Qt::AlignRight | Qt::AlignVCenter);
+        if (!energy.empty()) {
+            const int n = i.row();
+            const auto mark = energy.marks.value(n);
+            if (mark != ScanEnergy::Mark::Normal) {
+                if (role == Qt::BackgroundRole)
+                    return QColor(mark == ScanEnergy::Mark::Repeat ? "#fce0df" :
+                                  mark == ScanEnergy::Mark::Jump ? "#ffebc5" : "#f0e4fa");
+                if (role == Qt::ForegroundRole)
+                    return QColor("#612e14");
+                if (role == Qt::ToolTipRole)
+                    return ScanEnergy::label(mark) + "  " + QString::number(n);
+            }
+            if (role == Qt::DisplayRole || role == Qt::UserRole) {
+                if (i.column() == 2)
+                    return ScanEnergy::label(mark);
+                if (i.column() == 1)
+                    return n ? QString::number(1000. * (slice.values[n] - slice.values[n-1]), 'g',
+                                               role == Qt::UserRole ? 17 : 8) : QString{};
+            }
+        }
         if (role == Qt::DisplayRole || role == Qt::UserRole) {
             int n = slice.yAxis >= 0 ? i.row() * slice.width + i.column() : i.row();
             if (role == Qt::UserRole)
@@ -224,6 +264,9 @@ class SliceTableModel : public QAbstractTableModel {
     QVariant headerData(int s, Qt::Orientation o, int role) const override {
         if (role != Qt::DisplayRole)
             return {};
+        if (!energy.empty() && o == Qt::Horizontal)
+            return s == 0 ? QStringLiteral("E / keV") : s == 1 ? QStringLiteral("ΔE / eV")
+                     : QCoreApplication::translate("MainWindow", "能量检查");
         if (slice.yAxis < 0 && o == Qt::Horizontal)
             return QStringLiteral("Value");
         int axis = o == Qt::Horizontal ? slice.xAxis : (slice.yAxis >= 0 ? slice.yAxis : slice.xAxis);
@@ -362,12 +405,12 @@ void MainWindow::buildUi() {
     analysisMenu->setObjectName("AnalysisMenu");
     auto spectrum = analysisMenu->addAction(WorkflowUi::icon("chart-line"), tr("谱学"));
     spectrum->setObjectName("SpectroscopyStep0");
-    connect(spectrum, &QAction::triggered, this, [this] { openSpectroscopy(); });
+    connect(spectrum, &QAction::triggered, this, [this] { enterModule("spectroscopy"); });
     auto imaging = analysisMenu->addAction(WorkflowUi::icon("image"), tr("成像"));
     imaging->setObjectName("ImagingStep0");
-    connect(imaging, &QAction::triggered, this, [this] { openImaging(); });
+    connect(imaging, &QAction::triggered, this, [this] { enterModule("imaging"); });
     auto contrast = analysisMenu->addAction(WorkflowUi::icon("layers"), tr("IXS 衬度分析"), this,
-                                            [this] { openBondImaging(); });
+                                            [this] { enterModule("ixs"); });
     contrast->setObjectName("OpenBondWorkspace");
     auto *tools = menuBar()->addMenu(tr("工具(&T)"));
     tools->setObjectName("ToolsMenu");
@@ -382,10 +425,15 @@ void MainWindow::buildUi() {
     auto *air = tools->addAction(QIcon(":/assets/air-scattering.svg"), tr("去空气散射"));
     air->setObjectName("OpenAirBackground");
     air->setToolTip(tr("从探测器图像估计弥散本底，对照原图、扣除图和光斑增强预览。"));
-    connect(air, &QAction::triggered, this, [this] { openAirBackground(); });
-    buildBrowserTools(open, batch, restore, m_saveSession, spectrum, imaging, contrast, compareData, predict, air,
+    connect(air, &QAction::triggered, this, [this] { enterModule("air_image", -1, {}, true); });
+    auto *qMerge = tools->addAction(QIcon(":/assets/q-merge.svg"), tr("多角度 q 合并"));
+    qMerge->setObjectName("OpenQMerge");
+    qMerge->setIconText(tr("q 合并"));
+    qMerge->setToolTip(tr("按 q 合并同一样品不同角度的逐晶体谱，检查重叠和缺测区"));
+    connect(qMerge, &QAction::triggered, this, [this] { enterModule("q_merge"); });
+    buildBrowserTools(open, batch, restore, m_saveSession, spectrum, imaging, contrast, compareData, predict, air, qMerge,
                       selectWorkspace);
-    buildWorkspaceTools(spectrum, imaging, contrast, compareData, predict, air);
+    buildWorkspaceTools(spectrum, imaging, contrast, compareData, predict, air, qMerge);
     auto language = menuBar()->addMenu(tr("语言(&L)"));
     language->setObjectName("LanguageMenu");
     auto choices = new QActionGroup(language);
@@ -411,6 +459,7 @@ void MainWindow::buildUi() {
         const auto guide = page == m_browser ? WorkflowUi::GuidePage::Browser
                          : page == m_comparison ? WorkflowUi::GuidePage::Comparison
                          : page == m_prediction ? WorkflowUi::GuidePage::Prediction
+                         : page == m_qMerge ? WorkflowUi::GuidePage::QMerge
                          : page == m_airImage ? WorkflowUi::GuidePage::AirScattering
                          : page == m_spectroscopy || qobject_cast<const AirBackgroundPanel *>(page)
                                                   ? WorkflowUi::GuidePage::Spectroscopy
@@ -567,6 +616,31 @@ void MainWindow::buildUi() {
     layout->setSpacing(4);
     m_channelBar = browserChannelBar();
     layout->addWidget(m_channelBar);
+    m_energyBar = new QWidget;
+    m_energyBar->setObjectName("BrowserEnergyBar");
+    auto energyRow = new QHBoxLayout(m_energyBar);
+    energyRow->setContentsMargins(4, 0, 0, 0);
+    energyRow->setSpacing(4);
+    m_energyWarning = new QLabel;
+    m_energyWarning->setObjectName("BrowserEnergyWarning");
+    m_energyWarning->setWordWrap(true);
+    m_energyWarning->setTextFormat(Qt::PlainText);
+    m_energyWarning->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    energyRow->addWidget(m_energyWarning, 1);
+    m_previousIssue = new QToolButton;
+    m_previousIssue->setObjectName("PreviousEnergyIssue");
+    m_previousIssue->setText(tr("上一处"));
+    m_nextIssue = new QToolButton;
+    m_nextIssue->setObjectName("NextEnergyIssue");
+    m_energyTable = new QToolButton;
+    m_energyTable->setObjectName("EnergyIssueTable");
+    m_energyTable->setText(tr("查看表格"));
+    for (auto *button : {m_previousIssue, m_nextIssue, m_energyTable})
+        energyRow->addWidget(button);
+    connect(m_previousIssue, &QToolButton::clicked, this, [this] { locateEnergyIssue(-1); });
+    connect(m_nextIssue, &QToolButton::clicked, this, [this] { locateEnergyIssue(1); });
+    layout->addWidget(m_energyBar);
+    m_energyBar->hide();
     auto plotPage = new QWidget;
     auto plotLayout = new QVBoxLayout(plotPage);
     plotLayout->setContentsMargins(0, 0, 0, 0);
@@ -614,7 +688,7 @@ void MainWindow::buildUi() {
     curve->setObjectName("BrowserCurveStyle");
     curve->setAccessibleName(tr("曲线样式"));
     curve->addItems({tr("自动"), tr("连线"), tr("散点")});
-    curve->setToolTip(tr("自动模式在每像素超过两个样点时显示散点，放大后恢复连线。"));
+    curve->setToolTip(tr("自动模式对密集数据和异常能量轴显示散点。连线模式也会在异常步长处断开。"));
     plotTools->addWidget(curve);
     auto log = new QCheckBox(tr("对数"));
     log->setToolTip(tr("符号保留的 log(1+|值|)，支持零及负数"));
@@ -662,6 +736,22 @@ void MainWindow::buildUi() {
     table->setObjectName("BrowserValueTable");
     m_tableModel = new SliceTableModel(this);
     table->setModel(m_tableModel);
+    connect(m_energyTable, &QToolButton::clicked, this, [this] {
+        const int row = m_energyIndex;
+        m_tabs->setCurrentIndex(m_tabs->currentIndex() == 1 ? 0 : 1);
+        m_energyIndex = row;
+        locateEnergyIssue(row < 0 ? 1 : 0);
+    });
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int tab) {
+        m_energyTable->setText(tab == 1 ? tr("返回图形") : tr("查看表格"));
+    });
+    connect(table->selectionModel(), &QItemSelectionModel::currentRowChanged, this, [this](const QModelIndex &cell) {
+        if (!cell.isValid() || m_tabs->currentIndex() != 1 || m_tableModel->energy.empty() || isReading())
+            return;
+        m_energyIndex = cell.row();
+        m_plot->highlightSample({m_energyIndex, 0});
+        updateEnergyWarning();
+    });
     table->setSelectionMode(QAbstractItemView::ContiguousSelection);
     table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     table->setToolTip(tr("双击数值返回图形并标出该采样点。"));
@@ -688,7 +778,8 @@ void MainWindow::buildUi() {
         m_tabs->setCurrentIndex(0);
         m_plot->highlightSample(point);
         m_plot->setFocus();
-        statusBar()->showMessage(tr("选中值 %1    双击图形清除标记并复位。").arg(cell.data().toString()), 6000);
+        const auto value = m_tableModel->energy.empty() ? cell : cell.siblingAtColumn(0);
+        statusBar()->showMessage(tr("选中值 %1    双击图形清除标记并复位。").arg(value.data().toString()), 6000);
     });
     auto *copy = WorkflowUi::enableTableCopy(table, Qt::UserRole);
     table->setAlternatingRowColors(true);
@@ -775,7 +866,8 @@ void MainWindow::buildUi() {
         const bool comparing = m_comparison && m_workspaces->currentWidget() == m_comparison;
         const bool predicting = m_prediction && m_workspaces->currentWidget() == m_prediction;
         const bool field = m_airImage && m_workspaces->currentWidget() == m_airImage;
-        open->setShortcut(comparing || predicting || field ? QKeySequence{} : QKeySequence("Ctrl+I"));
+        const bool merging = m_qMerge && m_workspaces->currentWidget() == m_qMerge;
+        open->setShortcut(comparing || predicting || field || merging ? QKeySequence{} : QKeySequence("Ctrl+I"));
         updateWorkspaceTools();
     });
     connect(palette, &QComboBox::currentIndexChanged, m_plot, &ScientificPlot::setPalette);
@@ -840,7 +932,7 @@ void MainWindow::updateStatusVisibility() {
 
 void MainWindow::buildBrowserTools(QAction *open, QAction *batch, QAction *restore, QAction *save, QAction *spectrum,
                                    QAction *imaging, QAction *contrast, QAction *compare, QAction *predict,
-                                   QAction *air, QAction *workspace) {
+                                   QAction *air, QAction *qMerge, QAction *workspace) {
     m_browserTools = addToolBar(tr("数据浏览"));
     m_browserTools->setObjectName("BrowserToolbar");
     m_browserTools->setMovable(false);
@@ -862,7 +954,7 @@ void MainWindow::buildBrowserTools(QAction *open, QAction *batch, QAction *resto
     m_browserTools->addSeparator();
     m_browserTools->addActions({spectrum, imaging, contrast});
     m_browserTools->addSeparator();
-    m_browserTools->addActions({compare, predict, air});
+    m_browserTools->addActions({compare, predict, air, qMerge});
     auto spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_browserTools->addWidget(spacer);
@@ -884,7 +976,7 @@ void MainWindow::buildBrowserTools(QAction *open, QAction *batch, QAction *resto
 }
 
 void MainWindow::buildWorkspaceTools(QAction *spectrum, QAction *imaging, QAction *contrast, QAction *compare,
-                                     QAction *predict, QAction *air) {
+                                     QAction *predict, QAction *air, QAction *qMerge) {
     m_workspaceTools = addToolBar(tr("工作区切换"));
     m_workspaceTools->setObjectName("WorkspaceNavigation");
     m_workspaceTools->setMovable(false);
@@ -902,13 +994,13 @@ void MainWindow::buildWorkspaceTools(QAction *spectrum, QAction *imaging, QActio
     // Share actions with the menus. Highlight the current page on this toolbar only.
     m_moduleActions = {{"roi", m_roiAction}, {"automatic_roi", m_automaticRoiAction},
                        {"spectroscopy", spectrum}, {"imaging", imaging}, {"ixs", contrast},
-                       {"comparison", compare}, {"prediction", predict}, {"air_image", air}};
+                       {"comparison", compare}, {"prediction", predict}, {"air_image", air}, {"q_merge", qMerge}};
     m_workspaceTools->addSeparator();
     m_workspaceTools->addActions({m_roiAction, m_automaticRoiAction});
     m_workspaceTools->addSeparator();
     m_workspaceTools->addActions({spectrum, imaging, contrast});
     m_workspaceTools->addSeparator();
-    m_workspaceTools->addActions({compare, predict, air});
+    m_workspaceTools->addActions({compare, predict, air, qMerge});
     auto *context = new QWidget;
     context->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto *layout = new QHBoxLayout(context);
@@ -939,6 +1031,8 @@ QString MainWindow::currentModule() const {
         return "comparison";
     if (page == m_prediction)
         return "prediction";
+    if (page == m_qMerge)
+        return "q_merge";
     if (page == m_airImage)
         return "air_image";
     if (qobject_cast<AirBackgroundPanel *>(page))
@@ -959,6 +1053,8 @@ bool MainWindow::openAnalysisModule(const QString &module) {
         openBondImaging();
     else if (module == "prediction")
         openPrediction();
+    else if (module == "q_merge")
+        openQMerge();
     else if (module == "air_image")
         openAirBackground(false);
     else if (module == "air_background")
@@ -983,6 +1079,7 @@ void MainWindow::returnToParentPage() {
 
 void MainWindow::updateWorkspaceTools() {
     const auto module = currentModule();
+    updateSampleControls();
     const bool browser = module == "browser";
     const bool roi = module == "roi" || module == "automatic_roi";
     if (!roi) {
@@ -1034,7 +1131,7 @@ void MainWindow::fitWorkspaceTools() {
     const auto module = currentModule();
     const auto active = m_moduleActions.value(module == "air_background" ? "spectroscopy" : module);
     QList<QToolButton *> buttons;
-    for (const auto *key : {"air_image", "automatic_roi", "roi", "imaging", "spectroscopy", "ixs",
+    for (const auto *key : {"q_merge", "air_image", "automatic_roi", "roi", "imaging", "spectroscopy", "ixs",
                             "comparison", "prediction"}) {
         auto *action = m_moduleActions.value(key);
         auto *button = qobject_cast<QToolButton *>(m_workspaceTools->widgetForAction(action));
@@ -1081,7 +1178,8 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
         if (!button)
             continue;
         const bool compact = width() < fullWidth && (command->property("browserSecondary").toBool() ||
-                                                      command == m_moduleActions.value("air_image"));
+                                                      command == m_moduleActions.value("air_image") ||
+                                                      command == m_moduleActions.value("q_merge"));
         const bool tight = width() < mainWidth && (command == m_roiAction || command == m_automaticRoiAction ||
                                                     command == m_showExplorer);
         const bool narrow = width() < mainWidth - 80 &&
@@ -1123,7 +1221,7 @@ QWidget *MainWindow::browserWelcome(QAction *create, QAction *restore, QAction *
     add(project, create, "plus", tr("新建项目…"), UiTheme::Tone::Active);
     add(project, restore, "folder-open", tr("打开项目…"));
     add(project, findChild<QAction *>("ProjectContents"), "layers", tr("项目概览"), UiTheme::Tone::Active);
-    add(project, m_newSample, "plus", tr("添加样品…"));
+    add(project, m_moduleActions.value("spectroscopy"), "chart-line", tr("谱学"));
     project->addStretch();
     layout->addLayout(project);
     auto *imports = new QHBoxLayout;
@@ -1335,6 +1433,73 @@ void MainWindow::updateFrameTools() {
     }
 }
 
+void MainWindow::updateEnergyWarning() {
+    const auto &report = m_tableModel->energy;
+    QString summary;
+    QString tip;
+    if (!report.empty()) {
+        summary = tr("能量 · %1").arg(report.summary(true));
+        const int i = m_energyIndex;
+        if (i >= 0 && i < report.marks.size()) {
+            summary += report.marks[i] == ScanEnergy::Mark::Normal
+                ? tr("    索引 %1").arg(i) : tr("    索引 %1 · %2").arg(i).arg(ScanEnergy::label(report.marks[i]));
+            if (i)
+                summary += QString("    ΔE %1 eV").arg(1000. * (m_slice.values[i] - m_slice.values[i - 1]), 0, 'g', 6);
+        }
+        tip = tr("红色 ▼ 表示重复，橙色 ▲ 表示疑似跳步，紫色方块表示反向或无效。索引从 0 开始，标记落在变化后的帧。"
+                 "非零步长中位数为 %1 eV，大于其 1.5 倍的步长仅作提示。").arg(report.typicalStepEv, 0, 'g', 6);
+    } else if (auto *root = fileRoot(m_file)) {
+        const auto note = root->data(0, EnergySummaryRole).toString();
+        if (!note.isEmpty()) {
+            tip = root->data(0, EnergyPathRole).toString();
+            summary = tip.section('/', -1) + " · " + note;
+        }
+    }
+    m_energyBar->setVisible(!summary.isEmpty());
+    m_previousIssue->setVisible(!report.empty());
+    m_energyTable->setVisible(!report.empty());
+    m_nextIssue->setText(report.empty() ? tr("查看能量") : tr("下一处"));
+    m_energyWarning->setToolTip(tip);
+    UiTheme::setStatus(m_energyWarning, summary, UiTheme::Tone::Warning);
+}
+
+void MainWindow::locateEnergyIssue(int direction) {
+    const auto &marks = m_tableModel->energy.marks;
+    if (marks.isEmpty()) {
+        if (auto *root = fileRoot(m_file)) {
+            const auto path = root->data(0, EnergyPathRole).toString();
+            if (!path.isEmpty())
+                jumpToDataset(path);
+        }
+        return;
+    }
+    if (isReading())
+        return;
+    const int count = int(marks.size());
+    if (direction) {
+        int i = m_energyIndex < 0 && direction < 0 ? 0 : m_energyIndex;
+        for (int n = 0; n < count; ++n) {
+            i = (i + direction + count) % count;
+            if (marks[i] != ScanEnergy::Mark::Normal) {
+                m_energyIndex = i;
+                break;
+            }
+        }
+    }
+    if (m_energyIndex < 0)
+        return;
+    if (m_tabs->currentIndex() == 1) {
+        auto *table = static_cast<QTableView *>(m_tabs->widget(1));
+        const auto cell = m_tableModel->index(m_energyIndex, 0);
+        table->setCurrentIndex(cell);
+        table->scrollTo(cell, QAbstractItemView::PositionAtCenter);
+    } else {
+        m_tabs->setCurrentIndex(0);
+    }
+    m_plot->highlightSample({m_energyIndex, 0});
+    updateEnergyWarning();
+}
+
 void MainWindow::updateBrowserReadout() {
     m_browserCursor->clear();
     const bool ready = m_slice.error.isEmpty() && !m_slice.values.isEmpty() && !m_pending &&
@@ -1381,7 +1546,7 @@ QJsonObject MainWindow::browserState() const {
     for (const auto &[index, entry] : m_unavailableFiles)
         if (!fileRoot(entry.value("path").toString()))
             files.insert(std::min(index, files.size()), entry);
-    const auto previous = m_book.samples.at(m_book.active).state.value("browser").toObject();
+    const auto previous = m_book.workspace.value("browser").toObject();
     return {{"files", files}, {"activeFile", m_file.isEmpty() && !m_unavailableFiles.isEmpty() ?
                                  previous.value("activeFile").toString() : m_file}};
 }
@@ -1389,8 +1554,16 @@ QJsonObject MainWindow::browserState() const {
 void MainWindow::restoreBrowser(const QJsonObject &json) {
     const auto resolved = [](const QString &file) { return file.isEmpty() ? QString{} : resolvedFilePath(file); };
     WorkspaceSnapshot workspace;
-    workspace.activeFile = resolved(json.value("activeFile").toString());
+    // On project open the browser is empty. Importing a legacy sample into an
+    // existing project only appends new files and must keep the current view.
+    workspace.activeFile = m_file.isEmpty() ? resolved(json.value("activeFile").toString()) : m_file;
     QSet<QString> seen;
+    for (const auto &file : openedFiles())
+        seen.insert(filePathKey(file));
+    for (const auto &unavailable : std::as_const(m_unavailableFiles))
+        seen.insert(filePathKey(resolved(unavailable.second.value("path").toString())));
+    qsizetype position = seen.size();
+    QJsonArray entries;
     for (const auto &value : json.value("files").toArray()) {
         const auto entry = value.toObject();
         const auto name = entry.value("path").toString();
@@ -1402,6 +1575,7 @@ void MainWindow::restoreBrowser(const QJsonObject &json) {
             continue;
         seen.insert(key);
         workspace.files.append(file);
+        entries.append(entry);
         const auto view = entry.value("view").toObject();
         const auto dataset = view.value("dataset").toString();
         if (!dataset.startsWith('/') || dataset == "/")
@@ -1415,14 +1589,14 @@ void MainWindow::restoreBrowser(const QJsonObject &json) {
             saved.indices.append(quint64(std::max(qint64(0), index.toInteger())));
         workspace.views.insert(key, saved);
     }
+    if (workspace.files.isEmpty())
+        return;
     importSelectedFiles(workspace.files);
-    m_unavailableFiles.clear();
-    qsizetype index = 0;
-    for (const auto &value : json.value("files").toArray()) {
+    for (const auto &value : std::as_const(entries)) {
         const auto entry = value.toObject();
         if (!fileRoot(resolved(entry.value("path").toString())))
-            m_unavailableFiles.append({index, entry});
-        ++index;
+            m_unavailableFiles.append({position, entry});
+        ++position;
     }
     for (const auto &file : openedFiles())
         if (const auto view = workspace.views.constFind(filePathKey(file)); view != workspace.views.cend())
@@ -1689,7 +1863,7 @@ void MainWindow::importSelectedFiles(const QStringList &paths) {
     connect(&watcher, &QFutureWatcher<FileCheck>::finished, &progress, [&] {
         const auto result = watcher.result();
         if (result.error.isEmpty())
-            registerFile(result.file);
+            registerFile(result.file, result.energyPath, result.energySummary);
         else
             errors.append(result.error);
         progress.bar->setValue(++completed);
@@ -1725,6 +1899,7 @@ void MainWindow::showWorkspace(QWidget *page, const QString &title) {
     } else {
         updateWorkspaceTools();
     }
+    rememberModuleSample();
     page->show();
     if (page == m_browser)
         updateBrowserTitle();
@@ -1739,6 +1914,35 @@ void MainWindow::updateBrowserTitle() {
                            ? tr("%1 — XRI").arg(m_book.projectName)
                            : QFileInfo(m_file).fileName() + " [" + formatLabel() + "] · " + m_book.projectName + " — XRI");
 }
+QMergePage *MainWindow::openQMerge() {
+    const auto &sample = m_book.samples.at(m_book.active);
+    if (!m_qMerge) {
+        m_qMerge = new QMergePage(m_workspaces);
+        m_workspaces->addWidget(m_qMerge);
+        connect(m_qMerge, &QMergePage::edited, this, [this] { m_dirty = true; });
+        connect(m_qMerge, &QMergePage::exported, this,
+                [this](const QString &path) { projectEvent(tr("导出 q 合并结果 · %1").arg(path)); });
+        connect(m_qMerge, &QMergePage::compareRequested, this,
+                [this](const QString &name, const QVector<double> &x, const QVector<double> &y,
+                       const QString &description, double q) {
+            ensureComparisonPage();
+            const auto error = m_comparison->addProjectSpectrum(name, x, y, description, true, q);
+            if (!error.isEmpty()) {
+                m_qMerge->showError(error);
+                return;
+            }
+            projectEvent(tr("合并谱加入数据比较 · %1").arg(name));
+            showWorkspace(m_comparison, tr("数据比较"));
+        });
+        m_qMerge->restore(sample.state.value("q_merge").toObject());
+    }
+    m_qMerge->setProjectResults(m_spectroscopy && !m_spectroscopy->isBusy()
+                                    ? m_spectroscopy->sampleState(false)
+                                    : sample.state.value("spectroscopy").toObject());
+    showWorkspace(m_qMerge, m_qMerge->windowTitle());
+    return m_qMerge;
+}
+
 prediction::PredictionPage *MainWindow::openPrediction() {
     if (!m_prediction) {
         m_prediction = new prediction::PredictionPage(m_workspaces);
@@ -1816,8 +2020,10 @@ void MainWindow::embedAnalysis(AnalysisPage *page) {
 
 void MainWindow::ensureSpectroscopy(const QString &focusScan) {
     if (!m_spectroscopy) {
-        m_spectroscopy = new SpectroscopyDialog(focusScan.isEmpty() ? m_file : QString{}, m_workspaces,
-                                                m_book.samples.at(m_book.active).id);
+        m_spectroscopyStartedEmpty = hasEmptySample();
+        // A shared browser selection is not an elastic reference for another sample.
+        const auto initial = focusScan.isEmpty() && m_book.samples.size() == 1 ? m_file : QString{};
+        m_spectroscopy = new SpectroscopyDialog(initial, m_workspaces, m_book.samples.at(m_book.active).id);
         embedAnalysis(m_spectroscopy);
         configureSpectroscopy();
         if (m_automaticRoi && !m_restoring &&
@@ -1852,7 +2058,8 @@ AirImageWorkspace *MainWindow::openAirBackground(bool followBrowser, AirImage::M
     const auto saved = m_book.samples.at(m_book.active).state.value("air_image").toObject();
     if (creating && !saved.isEmpty()) {
         m_airImage->restoreState(saved, openedFiles());
-    } else if (creating || (followBrowser && m_workspaces->currentWidget() == m_browser && !m_restoring)) {
+    } else if ((creating && m_book.samples.size() == 1) ||
+               (followBrowser && m_workspaces->currentWidget() == m_browser && !m_restoring)) {
         // Selection can precede asynchronous HDF metadata, including on the command line.
         const auto *item = m_tree->currentItem();
         const auto path = item && m_node.path.isEmpty() ? item->data(0, PathRole).toString() : m_node.path;
@@ -1860,6 +2067,12 @@ AirImageWorkspace *MainWindow::openAirBackground(bool followBrowser, AirImage::M
         const auto frames = m_deferredSum ? m_deferredSum : currentFrameSum();
         m_airImage->setSources(openedFiles(), m_file, detector ? path.section('/', -1).mid(2) : QString{},
                                detector ? frames : std::nullopt);
+    } else {
+        auto files = openedFiles();
+        const auto current = m_airImage->source();
+        if (!current.isEmpty() && !files.contains(current))
+            files.append(current);
+        m_airImage->setSources(files, current);
     }
     showWorkspace(m_airImage, m_airImage->windowTitle());
     return m_airImage;
@@ -1889,7 +2102,7 @@ SpectroscopyDialog *MainWindow::openSpectroscopy(int step, const QString &focusS
 
 ImagingDialog *MainWindow::openImaging(int step) {
     if (!m_imaging) {
-        m_imaging = new ImagingDialog(m_file, m_workspaces);
+        m_imaging = new ImagingDialog(m_book.samples.size() == 1 ? m_file : QString{}, m_workspaces);
         embedAnalysis(m_imaging);
         configureAnalysis(m_imaging, "SaveImagingConfig");
         connect(m_imaging, &ImagingDialog::roiRequested, this,
@@ -1913,7 +2126,7 @@ ImagingDialog *MainWindow::openImaging(int step) {
 
 BondWorkspace *MainWindow::openBondImaging() {
     if (!m_bond) {
-        m_bond = new BondWorkspace(m_file, m_workspaces);
+        m_bond = new BondWorkspace(m_book.samples.size() == 1 ? m_file : QString{}, m_workspaces);
         m_bond->setWindowTitle(tr("IXS 衬度分析"));
         embedAnalysis(m_bond);
         configureAnalysis(m_bond, "SaveBondConfig");
@@ -2305,18 +2518,31 @@ void MainWindow::openFile(const QString &path) {
 QString MainWindow::loadFile(const QString &path) {
     const auto result = checkFile(path);
     if (result.error.isEmpty())
-        registerFile(result.file);
+        registerFile(result.file, result.energyPath, result.energySummary);
     return result.error;
 }
 
-void MainWindow::registerFile(const QString &file) {
+void MainWindow::registerFile(const QString &file, const QString &energyPath, const QString &energySummary) {
+    const auto setEnergyNotice = [&](QTreeWidgetItem *root) {
+        root->setData(0, EnergyPathRole, energyPath);
+        root->setData(0, EnergySummaryRole, energySummary);
+        auto hint = file + "\n" + root->text(1);
+        if (!energySummary.isEmpty())
+            hint += "\n" + energyPath + " · " + energySummary;
+        root->setToolTip(0, hint);
+        root->setForeground(0, energySummary.isEmpty() ? QBrush{} : QBrush(QColor("#995400")));
+    };
     QString reference = file;
     if (!m_book.root.isEmpty()) {
         const auto relative = QDir(m_book.root).relativeFilePath(file);
         if (QDir::isRelativePath(relative) && relative != ".." && !relative.startsWith("../"))
             reference = relative;
     }
-    projectEvent(tr("载入扫描 %1").arg(reference));
+    if (!m_restoring)
+        m_book.record(tr("载入扫描 %1").arg(reference));
+    m_unavailableFiles.removeIf([&](const auto &item) {
+        return filePathKey(item.second.value("path").toString()) == filePathKey(file);
+    });
     if (auto existing = fileRoot(file)) {
         rememberFile();
         m_fileViews.remove(sourceFile(existing));
@@ -2328,6 +2554,7 @@ void MainWindow::registerFile(const QString &file) {
             existing->setData(0, LoadedRole, false);
             existing->setData(0, LoadingRole, false);
             existing->setData(0, SessionRole, ++m_nextSession);
+            setEnergyNotice(existing);
             existing->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
             m_tree->setCurrentItem(existing);
         }
@@ -2347,7 +2574,7 @@ void MainWindow::registerFile(const QString &file) {
     auto font = m_tree->font();
     font.setBold(true);
     root->setFont(0, font);
-    root->setToolTip(0, file + "\n" + label);
+    setEnergyNotice(root.get());
     root->setToolTip(1, label);
     root->setData(0, PathRole, "/");
     root->setData(0, FileRole, file);
@@ -2436,6 +2663,7 @@ void MainWindow::syncFiles() {
     m_channelBar->setEnabled(hasFile);
     m_channelBar->setVisible(hasFile);
     m_welcome->setVisible(!hasFile);
+    updateSampleControls();
     m_plot->setVisible(hasFile);
     m_tabs->setTabEnabled(1, hasFile);
     m_tabs->setTabEnabled(2, hasFile);
@@ -2463,7 +2691,7 @@ void MainWindow::syncFiles() {
         if (m_bond)
             m_bond->setAvailableFiles(files);
     }
-    m_fileCount->setText(tr("文件（%1）").arg(count));
+    m_fileCount->setText(tr("已导入文件（%1）").arg(count));
     m_importedFiles->setEnabled(count > 0);
     refreshRoiActions();
     m_exportAction->setEnabled(!m_file.isEmpty() && !m_exporting);
@@ -2567,6 +2795,8 @@ void MainWindow::clearPreview() {
     m_indices.clear();
     m_plot->setData({});
     m_tableModel->setSlice({});
+    m_energyIndex = -1;
+    updateEnergyWarning();
     m_text->clear();
     updateBrowserReadout();
     m_stats->setEnabled(false);
@@ -2711,6 +2941,8 @@ void MainWindow::selectItem(QTreeWidgetItem *item, bool inspectRoot) {
     m_slice = {};
     m_plot->setData({});
     m_tableModel->setSlice({});
+    m_energyIndex = -1;
+    updateEnergyWarning();
     m_stats->setEnabled(false);
     m_sampleNote->hide();
     m_text->clear();
@@ -2957,8 +3189,15 @@ void MainWindow::presentSlice(const DataSlice &slice) {
     const bool numeric = slice.error.isEmpty() && !slice.values.isEmpty();
     const auto title = numeric && slice.summedFrames ? slice.path.section('/', -1) + "  ·  " + summedFrameLabel()
                                                      : QString{};
+    const bool energy = numeric && m_format != ScanFormat::GridScan && !slice.sampled && slice.dims.size() == 1 &&
+                        (slice.path == energyChannel || slice.path == energyReadback || slice.path == energySetpoint);
+    const auto report = energy ? ScanEnergy::inspect(slice.values) : ScanEnergy::Report{};
     m_plot->setData(numeric ? slice : DataSlice{}, title);
-    m_tableModel->setSlice(numeric ? slice : DataSlice{});
+    m_plot->setAxisLabels(energy ? tr("帧索引（从 0 开始）") : QString{}, energy ? tr("能量 / keV") : QString{});
+    m_plot->setEnergyReport(report);
+    m_tableModel->setSlice(numeric ? slice : DataSlice{}, report);
+    m_energyIndex = -1;
+    updateEnergyWarning();
     updateBrowserReadout();
     if (!slice.error.isEmpty()) {
         m_play->setChecked(false);
@@ -3061,6 +3300,11 @@ void MainWindow::dropEvent(QDropEvent *e) {
                 e->acceptProposedAction();
             return;
         }
+        if (m_qMerge && m_workspaces->currentWidget() == m_qMerge) {
+            m_qMerge->addPaths(paths);
+            e->acceptProposedAction();
+            return;
+        }
         if (m_prediction && m_workspaces->currentWidget() == m_prediction && paths.size() == 1 &&
             QFileInfo(paths.first()).isFile() &&
             !QStringList{"h5", "hdf5", "hdf", "nxs", "nexus"}.contains(QFileInfo(paths.first()).suffix().toLower())) {
@@ -3103,6 +3347,7 @@ bool MainWindow::restartForLanguage(const QString &language) {
     const bool comparing = m_comparison && m_workspaces->currentWidget() == m_comparison;
     const bool predicting = m_prediction && m_workspaces->currentWidget() == m_prediction;
     const bool air = currentModule() == "air_image";
+    const bool merging = currentModule() == "q_merge";
     if (!files.isEmpty()) {
         if (!m_node.path.isEmpty() && !m_node.group)
             arguments << "--dataset" << m_node.path;
@@ -3127,6 +3372,8 @@ bool MainWindow::restartForLanguage(const QString &language) {
             arguments.insert(2, "--air-scattering");
         if (predicting)
             arguments.insert(2, "--prediction");
+        if (merging)
+            arguments.insert(2, "--q-merge");
     }
     const bool relaunched = closed && m_relaunch && m_relaunch(arguments);
     QApplication::setQuitOnLastWindowClosed(quitOnClose);

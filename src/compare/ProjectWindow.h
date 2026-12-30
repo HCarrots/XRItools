@@ -43,7 +43,7 @@ public:
                    const QHash<QString, QString> &projectPaths = {});
     // Append a full-resolution host curve to the current comparison. Returns an error on failure.
     QString addProjectSpectrum(const QString &name, const QVector<double> &energyEv, const QVector<double> &intensity,
-                               const QString &description, bool energyLoss);
+                               const QString &description, bool energyLoss, std::optional<double> meanQ = {});
     bool prepareToClose();
     bool isBusy() const { return busy_; }
     QString projectPath() const { return path_; }
@@ -94,6 +94,8 @@ private:
     Range bandRange(RootCanvas::Band band) const;
     void setBand(EnergyGroup &entry, RootCanvas::Band band, Range value) const;
     void updateBandReadouts(const EnergyGroup &entry);
+    void showEdgeFits();
+    QString postOrderName(int order) const;
     bool resolveWindow(EnergyGroup &entry);
 
     QWidget *startup();
@@ -164,6 +166,7 @@ private:
     void reloadSource();
     std::optional<Range> groupExtent(const EnergyGroup &entry) const;
     void exportCurrent(ExportScope scope, std::optional<ExportFormat> batchFormat = {});
+    bool configureFigure(EnergyGroup &entry);
     void setViewMode(int index);
     void resetView();
     void updateAxis(bool x);
@@ -207,10 +210,16 @@ private:
     QProgressBar *progress_ = nullptr;
 
     QLineEdit *groupName_ = nullptr;
+    QLineEdit *groupTitle_ = nullptr;
+    QComboBox *palette_ = nullptr;
     QLabel *groupArea_ = nullptr, *bandLabels_[RootCanvas::BandCount]{}, *overrideCount_ = nullptr;
     QLabel *resetEdges_ = nullptr, *jumpStatus_ = nullptr;
+    QLineEdit *edgeEnergy_ = nullptr;
+    QCheckBox *larchSampling_ = nullptr;
+    QComboBox *postOrder_ = nullptr;
+    QPushButton *inspectFits_ = nullptr;
     QButtonGroup *mode_ = nullptr;
-    QFormLayout *normalizationForm_ = nullptr;
+    QFormLayout *normalizationForm_ = nullptr, *advancedForm_ = nullptr;
     QLabel *groupImportWarning_ = nullptr, *reloadSource_ = nullptr;
     ImportDrawer *importDrawer_ = nullptr;
     QComboBox *view_ = nullptr, *reference_ = nullptr, *figureWidth_ = nullptr;
@@ -219,7 +228,7 @@ private:
     QCheckBox *autoScale_ = nullptr, *log_ = nullptr, *grid_ = nullptr, *invert_ = nullptr;
     QLineEdit *xRange_ = nullptr, *yRange_ = nullptr;
 
-    QLineEdit *seriesName_ = nullptr;
+    QLineEdit *seriesName_ = nullptr, *legendName_ = nullptr;
     QComboBox *channel_ = nullptr, *marker_ = nullptr;
     QCheckBox *visible_ = nullptr;
     QDoubleSpinBox *scale_ = nullptr, *offset_ = nullptr, *width_ = nullptr;

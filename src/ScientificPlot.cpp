@@ -17,6 +17,71 @@ namespace {
 QString number(double v) {
     return QString::number(v, 'g', 5);
 }
+const QColor repeatColor("#bd2733"), gapColor("#bd6900"), otherColor("#773ab5");
+
+// A 0.1 eV step can be smaller than a pixel on the full energy plot. Show
+// signed, unsmoothed differences on the same frame axis. Frame 0 has no step.
+void drawEnergySteps(QPainter &p, const QRectF &area, const QRectF &view, const QVector<double> &kev,
+                     const ScanEnergy::Report &report, bool grid, int selected) {
+    const auto step = [&](int i) { return (kev[i] - kev[i - 1]) * 1000.; };
+    const int first = std::max(1, int(view.left()));
+    const int last = std::min(int(kev.size()), int(std::ceil(view.right())) + 1);
+    double lo = 0., hi = 0.;
+    for (int i = first; i < last; ++i) {
+        const double d = step(i);
+        if (std::isfinite(d)) {
+            lo = std::min(lo, d);
+            hi = std::max(hi, d);
+        }
+    }
+    const double pad = hi > lo ? (hi - lo) * .12 : .1;
+    lo -= pad;
+    hi += pad;
+    p.save();
+    p.fillRect(area, QColor("#f7fafd"));
+    p.setPen(QPen(Qt::black, .9));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(area);
+    PlotStyle::axis(p, area, PlotStyle::ticks(lo, hi, std::max(2, int(area.height() / 38))), lo, hi, false,
+                    false, grid, false);
+    p.save();
+    p.translate(area.left() - 60., area.center().y());
+    p.rotate(-90);
+    p.setFont(UiTheme::font(9));
+    p.drawText(QRectF(-46., -10., 92., 20.), Qt::AlignCenter, QStringLiteral("ΔE / eV"));
+    p.restore();
+    p.setClipRect(area);
+    QPolygonF normal, repeats, jumps, other;
+    QPointF highlight;
+    for (int i = first; i < last; ++i) {
+        const double d = step(i);
+        if (!std::isfinite(d))
+            continue;
+        const QPointF point(area.left() + (i - view.left()) * area.width() / view.width(),
+                            area.bottom() - (d - lo) * area.height() / (hi - lo));
+        switch (report.marks.at(i)) {
+        case ScanEnergy::Mark::Repeat: repeats.append(point); break;
+        case ScanEnergy::Mark::Jump: jumps.append(point); break;
+        case ScanEnergy::Mark::Normal: normal.append(point); break;
+        default: other.append(point); break;
+        }
+        if (i == selected)
+            highlight = point;
+    }
+    auto dots = [&](const QPolygonF &points, const QColor &c, double size) {
+        p.setPen(QPen(c, size, Qt::SolidLine, Qt::RoundCap));
+        p.drawPoints(points);
+    };
+    dots(normal, QColor("#195b9a"), 2.7);
+    dots(repeats, repeatColor, 4.6);
+    dots(jumps, gapColor, 4.6);
+    dots(other, otherColor, 4.6);
+    if (!highlight.isNull()) {
+        p.setPen(QPen(Qt::black, 1.4));
+        p.drawEllipse(highlight, 5., 5.);
+    }
+    p.restore();
+}
 } // namespace
 ScientificPlot::ScientificPlot(QWidget *parent) : QWidget(parent) {
     setMinimumSize(360, 320);
@@ -33,6 +98,7 @@ void ScientificPlot::setData(const DataSlice &data, const QString &title) {
                        m_data.height != data.height || m_data.xAxis != data.xAxis ||
                        m_data.yAxis != data.yAxis;
     m_data = data;
+    m_energy = {};
     m_title = title.isEmpty() ? m_data.path.section('/', -1) : title;
     m_highlight = {-1, -1};
     m_hover = {-1, -1};
@@ -56,9 +122,13 @@ void ScientificPlot::setCurveStyle(CurveStyle style) {
     m_curveStyle = style;
     update();
 }
+void ScientificPlot::setEnergyReport(const ScanEnergy::Report &report) {
+    m_energy = m_data.yAxis < 0 && report.marks.size() == m_data.width ? report : ScanEnergy::Report{};
+    update();
+}
 bool ScientificPlot::drawsPoints() const {
     return m_data.yAxis < 0 && (m_curveStyle == CurveStyle::Points ||
-        (m_curveStyle == CurveStyle::Auto && m_view.width() > 2 * plotRect(rect()).width()));
+        (m_curveStyle == CurveStyle::Auto && (!m_energy.empty() || m_view.width() > 2 * plotRect(rect()).width())));
 }
 void ScientificPlot::setColorScaleLocked(bool locked) {
     if (locked && m_data.yAxis >= 0 && m_data.finiteCount && m_data.maximum > m_data.minimum)
@@ -188,7 +258,13 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
         }
         return;
     }
-    const QRectF r = plotRect(b);
+    const QRectF full = plotRect(b);
+    QRectF r = full, stepArea;
+    if (!m_energy.empty() && full.height() >= 170.) {
+        stepArea = full;
+        stepArea.setTop(full.bottom() - std::clamp(full.height() * .29, 65., 190.));
+        r.setBottom(stepArea.top() - 14.);
+    }
     const bool compact = b.width() < 480 || b.height() < 300;
     p.setFont(UiTheme::font(compact ? 9 : 10));
     p.setPen(Qt::black);
@@ -221,34 +297,68 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
     } else {
         QPainterPath path;
         const bool scatter = drawsPoints() && m_data.width > 1;
-        QPolygonF points;
+        QPolygonF points, repeats, jumps, other;
         bool active = false;
         int first = std::max(0, int(m_view.left())),
             last = std::min(m_data.width, int(std::ceil(m_view.right())) + 1);
         for (int x = first; x < last; ++x) {
             double v = m_data.values[x];
+            const auto mark = m_energy.marks.value(x);
+            const double px = r.left() + (x - m_view.left()) / m_view.width() * r.width();
             if (!std::isfinite(v)) {
+                if (mark == ScanEnergy::Mark::Invalid)
+                    other.append(QPointF(px, r.top() + 5));
                 active = false;
                 continue;
             }
-            QPointF point(r.left() + (x - m_view.left()) / m_view.width() * r.width(),
-                          r.bottom() - (tx(v) - ymin) / (ymax - ymin) * r.height());
-            if (scatter)
+            QPointF point(px, r.bottom() - (tx(v) - ymin) / (ymax - ymin) * r.height());
+            // Even explicit line mode must not imply a continuous measurement
+            // through repeated, skipped or reversed steps.
+            if (mark != ScanEnergy::Mark::Normal) {
+                active = false;
+                if (mark == ScanEnergy::Mark::Repeat)
+                    repeats.append(point);
+                else if (mark == ScanEnergy::Mark::Jump)
+                    jumps.append(point);
+                else
+                    other.append(point);
+            }
+            if (scatter || !m_energy.empty())
                 points.append(point);
-            else if (active)
+            if (scatter || mark == ScanEnergy::Mark::Invalid)
+                continue;
+            if (active)
                 path.lineTo(point);
             else {
                 path.moveTo(point);
                 active = true;
             }
         }
-        if (scatter) {
-            const double size = m_view.width() > r.width() ? 2.0 : 4.0;
-            p.setPen(QPen(QColor("#195b9a"), size, Qt::SolidLine, Qt::RoundCap));
-            p.drawPoints(points);
-        } else {
+        if (!scatter) {
             p.setPen(QPen(QColor("#195b9a"), 1.25));
             p.drawPath(path);
+        }
+        if (!points.isEmpty()) {
+            const double size = !m_energy.empty() ? std::clamp(.68 * r.width() / m_view.width(), 1.1, 4.)
+                                                   : m_view.width() > r.width() ? 2.0 : 4.0;
+            p.setPen(QPen(QColor("#195b9a"), size, Qt::SolidLine, Qt::RoundCap));
+            p.drawPoints(points);
+        }
+        if (!m_energy.empty()) {
+            // Put the markers on opposite sides of the curve, with their tips
+            // at the measured point. Adjacent repeat/jump pairs stay visible.
+            const double w = std::clamp(r.width() / m_view.width() * .85, 2., 4.);
+            p.setPen(Qt::NoPen);
+            p.setBrush(repeatColor);
+            for (const auto &q : repeats)
+                p.drawPolygon(QPolygonF{q, q + QPointF(-w, -8), q + QPointF(w, -8)});
+            p.setBrush(gapColor);
+            for (const auto &q : jumps)
+                p.drawPolygon(QPolygonF{q, q + QPointF(-w, 8), q + QPointF(w, 8)});
+            p.setBrush(otherColor);
+            for (const auto &q : other)
+                p.drawRect(QRectF(q.x() - 3., q.y() - 3., 6., 6.));
+            p.setBrush(Qt::NoBrush);
         }
         if (m_data.width == 1 && std::isfinite(m_data.values[0])) {
             p.setBrush(QColor("#195b9a"));
@@ -258,6 +368,11 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
             p.setBrush(Qt::NoBrush);
         }
     }
+    if (!stepArea.isEmpty()) {
+        p.setClipping(false);
+        drawEnergySteps(p, stepArea, m_view, m_data.values, m_energy, m_curveGrid, interaction ? m_highlight.x() : -1);
+        p.setClipRect(full);
+    }
     if (interaction && m_highlight.x() >= 0) {
         const int x = m_highlight.x(), y = m_highlight.y();
         const double posX = m_data.width == 1 ? r.center().x() :
@@ -265,7 +380,7 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
         const double posY = image ? r.top() + (y + .5 - m_view.top()) / m_view.height() * r.height()
                                   : r.bottom() - (tx(m_data.values[x]) - ymin) / (ymax - ymin) * r.height();
         p.setPen(QPen(QColor("#dc5b12"), 1.2, Qt::DashLine));
-        p.drawLine(QPointF(posX, r.top()), QPointF(posX, r.bottom()));
+        p.drawLine(QPointF(posX, full.top()), QPointF(posX, full.bottom()));
         if (std::isfinite(posY)) {
             if (image)
                 p.drawLine(QPointF(r.left(), posY), QPointF(r.right(), posY));
@@ -276,18 +391,18 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
         }
     }
     if (interaction && m_navigation == Navigation::Zoom) {
-        QRectF selection = QRectF(m_navigationStart, m_hover).normalized().intersected(r);
+        QRectF selection = QRectF(m_navigationStart, m_hover).normalized().intersected(full);
         if (!image) {
             selection.setTop(r.top());
-            selection.setBottom(r.bottom());
+            selection.setBottom(full.bottom());
         }
         p.setPen(QPen(QColor("#1268bf"), 1.5, Qt::DashLine));
         p.setBrush(QColor(37, 132, 220, 46));
         p.drawRect(selection);
         p.setBrush(Qt::NoBrush);
-    } else if (interaction && m_hover.x() >= 0 && r.contains(m_hover)) {
+    } else if (interaction && m_hover.x() >= 0 && full.contains(m_hover)) {
         p.setPen(QPen(QColor(160, 160, 160, 180), 0.8, Qt::DashLine));
-        p.drawLine(QPointF(m_hover.x(), r.top()), QPointF(m_hover.x(), r.bottom()));
+        p.drawLine(QPointF(m_hover.x(), full.top()), QPointF(m_hover.x(), full.bottom()));
         if (image)
             p.drawLine(QPointF(r.left(), m_hover.y()), QPointF(r.right(), m_hover.y()));
     }
@@ -381,11 +496,11 @@ void ScientificPlot::draw(QPainter &p, const QRectF &b, bool interaction) {
     const double xlo = xoffset + m_view.left() * sx, xhi = xoffset + m_view.right() * sx;
     const double ylo = image ? yoffset + m_view.top() * sy : inv(ymin),
                  yhi = image ? yoffset + m_view.bottom() * sy : inv(ymax);
-    PlotStyle::axis(p, r, PlotStyle::ticks(xlo, xhi, std::max(2, int(r.width() / 100))), xlo, xhi, true,
+    PlotStyle::axis(p, full, PlotStyle::ticks(xlo, xhi, std::max(2, int(r.width() / 100))), xlo, xhi, true,
                     false, image ? m_imageGrid : m_curveGrid, m_minorTicks);
     PlotStyle::axis(p, r, PlotStyle::ticks(ylo, yhi, std::max(2, int(r.height() / 65)), !image && m_log), ylo,
                     yhi, false, image, image ? m_imageGrid : m_curveGrid, m_minorTicks);
-    p.drawText(QRectF(r.left() - 12, r.bottom() + (compact ? 28 : 36), r.width() + 24, 22), Qt::AlignCenter,
+    p.drawText(QRectF(r.left() - 12, full.bottom() + (compact ? 28 : 36), r.width() + 24, 22), Qt::AlignCenter,
                !m_xLabel.isEmpty() ? m_xLabel
                : m_data.xAxis < 0  ? "Scalar"
                : compact          ? QString("Dim %1 / index").arg(m_data.xAxis)
@@ -498,6 +613,12 @@ void ScientificPlot::mouseMoveEvent(QMouseEvent *e) {
                 return m_data.starts.value(axis, 0) + quint64(i) * m_data.strides.value(axis, 1);
             };
             auto text = QString("x = %1").arg(index(m_data.xAxis, x));
+            if (!m_energy.empty()) {
+                if (x)
+                    text += QString("   ΔE = %1 eV").arg(1000. * (m_data.values[x] - m_data.values[x - 1]), 0, 'g', 6);
+                if (m_energy.marks[x] != ScanEnergy::Mark::Normal)
+                    text += "   " + ScanEnergy::label(m_energy.marks[x]);
+            }
             if (m_data.yAxis >= 0)
                 text += QString("   y = %1").arg(index(m_data.yAxis, y));
             const auto label = overlayAt(sample);

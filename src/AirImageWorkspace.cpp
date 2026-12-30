@@ -303,9 +303,7 @@ void AirImageWorkspace::setRange(FrameRange frames) {
 void AirImageWorkspace::setSources(const QStringList &files, const QString &preferred,
                                    const QString &detector, std::optional<FrameRange> frames) {
     const auto previous = source();
-    const auto selected = files.contains(preferred)  ? preferred
-                          : files.contains(previous) ? previous
-                                                     : files.value(0);
+    const auto selected = files.contains(preferred) ? preferred : files.contains(previous) ? previous : QString{};
     const auto before = range();
     const bool change = selected != previous ||
                         (!detector.isEmpty() && detector != m_detector->currentText()) ||
@@ -339,12 +337,8 @@ void AirImageWorkspace::setSources(const QStringList &files, const QString &pref
 }
 
 QJsonObject AirImageWorkspace::state() const {
-    QJsonArray files;
-    for (int i = 0; i < m_source->count(); ++i)
-        files.append(QJsonObject{{"path", m_source->itemData(i).toString()}});
     const auto p = parameters();
-    QJsonObject saved{{"files", files},
-                      {"source_path", source()},
+    QJsonObject saved{{"source_path", source()},
                       {"detector", m_detector->currentText()},
                       {"method", m_method->currentData().toString()},
                       {"all_frames", m_all->isChecked()},

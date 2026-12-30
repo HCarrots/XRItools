@@ -128,4 +128,4 @@ net_counts[y,x] = raw_sum[y,x] - estimated_background[y,x]
 
 `--air-method` 会打开「去空气散射」。可用 `plane`、`dcp`、`dcp-low`、`ml`，已有项目优先恢复保存的方法和训练路径。`--air-grid` 隐含机器学习模式。`--air-export` 对一个扫描直接导出后退出，目标必须是新目录。默认探测器为 MINIPIX，可指定 `--dataset /entry/data/D_LAMBDA`。
 
-已有项目中的[逐晶体谱本底](spectroscopy-air.md)仍可从 **项目 → 项目概览 → 当前样品 → 谱学** 查看。两种处理各自保存，图像计算不会写回谱学。
+已有项目中的[逐晶体谱本底](spectroscopy-air.md)仍可从 **项目 → 项目概览 → 谱学 → 样品名** 查看。两种处理各自保存，图像计算不会写回谱学。

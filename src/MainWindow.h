@@ -32,6 +32,7 @@ class QMenu;
 class SpectroscopyDialog;
 class AirBackgroundPanel;
 class AirImageWorkspace;
+class QMergePage;
 class AnalysisPage;
 class ImagingDialog;
 class BondWorkspace;
@@ -94,6 +95,7 @@ class MainWindow : public QMainWindow {
     BondWorkspace *openBondImaging();
     compare::ProjectWindow *openDataComparison(const QString &directory = {});
     prediction::PredictionPage *openPrediction();
+    QMergePage *openQMerge();
     AirImageWorkspace *openAirBackground(bool followBrowser = true,
                                          AirImage::Method initialMethod = AirImage::Method::SumPlane,
                                          const QString &training = {});
@@ -122,12 +124,16 @@ class MainWindow : public QMainWindow {
     void buildUi();
     void buildBrowserTools(QAction *open, QAction *batch, QAction *restore, QAction *save,
                            QAction *spectrum, QAction *imaging, QAction *contrast, QAction *compare,
-                           QAction *predict, QAction *air, QAction *workspace);
+                           QAction *predict, QAction *air, QAction *qMerge, QAction *workspace);
     void buildWorkspaceTools(QAction *spectrum, QAction *imaging, QAction *contrast, QAction *compare,
-                             QAction *predict, QAction *air);
+                             QAction *predict, QAction *air, QAction *qMerge);
     void ensureSpectroscopy(const QString &focusScan = {});
     void embedAnalysis(AnalysisPage *page);
     QString currentModule() const;
+    int moduleSample(const QString &module) const;
+    void rememberModuleSample();
+    void enterModule(const QString &module, int sample = -1, const QString &measurement = {},
+                     bool followBrowser = false);
     bool openAnalysisModule(const QString &module);
     void updateWorkspaceTools();
     void fitWorkspaceTools();
@@ -155,17 +161,22 @@ class MainWindow : public QMainWindow {
     void stepFrame(int offset);
     void updateFrameTools();
     void updateBrowserReadout();
+    void updateEnergyWarning();
+    void locateEnergyIssue(int direction);
     void createProject();
     void projectContents(bool logs = false);
     void projectEvent(const QString &message);
     void restoreProjectPage();
     void buildSampleActions(QMenu *file);
     void buildSampleSelector();
+    void updateSampleControls();
+    bool switchSample(int index);
     void refreshSampleContext();
     void promptSampleName(bool create);
     bool renameSample(const QString &name);
     bool appendSample(SampleStore::Sample sample);
     bool hasEmptySample() const;
+    bool hasNewSpectroscopySample() const;
     void importSample();
     void openSessionInteractive(const QString &path);
     void configureSpectroscopy();
@@ -201,7 +212,7 @@ class MainWindow : public QMainWindow {
     QTreeWidgetItem *fileRoot(const QString &file) const;
     QTreeWidgetItem *itemAtPath(QTreeWidgetItem *root, const QString &path);
     QString loadFile(const QString &path);
-    void registerFile(const QString &file);
+    void registerFile(const QString &file, const QString &energyPath, const QString &energySummary);
     void removeCachedFile(quint64 session);
     QByteArray cacheKey(const QString &path) const;
     void reportImportErrors(const QStringList &errors);
@@ -266,6 +277,10 @@ class MainWindow : public QMainWindow {
     QToolButton *m_previousFrame = nullptr, *m_nextFrame = nullptr;
     QLabel *m_sliceSummary = nullptr, *m_frameLimit = nullptr, *m_filterNote = nullptr;
     QLabel *m_datasetInfo = nullptr, *m_browserCursor = nullptr;
+    QWidget *m_energyBar = nullptr;
+    QLabel *m_energyWarning = nullptr;
+    QToolButton *m_previousIssue = nullptr, *m_nextIssue = nullptr, *m_energyTable = nullptr;
+    int m_energyIndex = -1;
     QCheckBox *m_followFiles = nullptr;
     QWidget *m_channelBar = nullptr, *m_welcome = nullptr;
     QAction *m_showExplorer = nullptr;
@@ -305,6 +320,7 @@ class MainWindow : public QMainWindow {
     compare::ProjectWindow *m_comparison = nullptr;
     prediction::PredictionPage *m_prediction = nullptr;
     AirImageWorkspace *m_airImage = nullptr;
+    QMergePage *m_qMerge = nullptr;
     SampleBrowser *m_sampleBrowser = nullptr;
     RoiDetectionDialog *m_automaticRoi = nullptr;
     QStackedWidget *m_workspaces = nullptr;
@@ -319,12 +335,15 @@ class MainWindow : public QMainWindow {
         BondWorkspace *bond = nullptr;
         RoiDetectionDialog *automaticRoi = nullptr;
         AirImageWorkspace *airImage = nullptr;
+        QMergePage *qMerge = nullptr;
         QHash<QString, RoiDialog *> roiEditors;
     };
     QHash<QString, SampleWindows> m_parked;
     SampleStore::Book m_book;
+    QWidget *m_sampleControls = nullptr;
     QComboBox *m_samples = nullptr;
     QToolButton *m_projectTitle = nullptr;
+    bool m_spectroscopyStartedEmpty = false;
     bool m_restoring = false;
     QAction *m_saveSession = nullptr, *m_newSample = nullptr;
     QString m_sessionError;

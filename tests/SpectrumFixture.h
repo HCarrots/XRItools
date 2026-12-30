@@ -30,8 +30,12 @@ inline CrystalRois rois() {
     r.assign(60, {1, 1, 2, 2}, {6, 6});
     return r;
 }
+struct FrameAnomalies {
+    QVector<int> repeats;
+    bool emptyFirst = false;
+};
 inline QString create(const QString &directory, bool elastic, bool descending = false, bool withI0 = true,
-                      bool shallowGlitch = false) {
+                      bool shallowGlitch = false, const FrameAnomalies &issues = {}) {
     auto path = QDir(directory).filePath(elastic      ? "1_scan_20261106000000_1.nxs"
                                          : descending ? "3_scan_20261106000000_1.nxs"
                                                       : "2_scan_20261106000000_1.nxs");
@@ -44,7 +48,8 @@ inline QString create(const QString &directory, bool elastic, bool descending = 
         double e = (elastic ? 9.680 : 9.685) + index * .000125;
         if (shallowGlitch && index == 30)
             e += .00003125;
-        energy.append(e);
+        // Simulate a stale energy record, without duplicating the exposure.
+        energy.append(i && issues.repeats.contains(i) ? double(energy.last()) : e);
         double flux = !elastic && index == 30 ? .2 : 2;
         if (shallowGlitch && index == 30)
             flux = 1.84;
@@ -54,6 +59,8 @@ inline QString create(const QString &directory, bool elastic, bool descending = 
         double signal =
             elastic ? 100 / (1 + std::pow((e - 9.685) * 1000 / .35, 2)) + 3 : 10 + .5 * (e - 9.685) * 1000;
         auto fill = [&](QVector<double> &image, int width, int x, int y, double factor) {
+            if (issues.emptyFirst && !i)
+                return;
             if (shallowGlitch && index == 30)
                 factor = 0; // A lost detector frame distinguishes frame repair from I0-only correction.
             int base = i * width * width + y * width + x;

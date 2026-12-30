@@ -43,6 +43,7 @@ class RoiReferenceDialog final : public QDialog {
         CrystalRois current;
         QVector<QSize> sizes;
         QVector<int> rows;
+        QVector<int> selectedRows;
         std::array<QImage, 2> images;
         std::array<QVector<RoiReference::Spot>, 2> spots;
         const CrystalRois *manualReference = nullptr;

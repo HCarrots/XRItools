@@ -2,15 +2,19 @@
 
 namespace compare::RootStyle {
 QColor color(qsizetype index) {
-    static const QColor colors[] = {Qt::black, QColor("#ff0000"), QColor("#0000ff"),
-        QColor("#009900"), QColor("#ff00ff"), QColor("#ff9900"), QColor("#009999")};
-    return colors[index % 7];
+    return seriesColor(index % 7);
 }
 
-QColor seriesColor(qsizetype index) {
-    // Keep the manual palette intact and vary hue and brightness for large imports.
+QColor seriesColor(qsizetype index, SeriesPalette palette) {
+    // Put the highest-contrast pair first. Keep the mapping stable as spectra are added.
+    static const QRgb colors[][7] = {
+        {0x1966ad, 0xd04435, 0x008571, 0x8055ac, 0xb47500, 0xbc4781, 0x34495e},
+        {0x007e80, 0x8044a1, 0xca6208, 0x3c67bd, 0xac3156, 0x698521, 0x423d52},
+        {0x0072b2, 0xd55e00, 0x009e73, 0xcc79a7, 0xe69f00, 0x56b4e9, 0x202020},
+        {0x000000, 0xff0000, 0x0000ff, 0x009900, 0xff00ff, 0xff9900, 0x009999}
+    };
     if (index < 7)
-        return color(index);
+        return QColor::fromRgb(colors[int(palette)][index]);
     const auto n = index - 7;
     return QColor::fromHsv(int((270 + n * 137) % 360), 188 + int(n % 3) * 25, n % 2 ? 148 : 203);
 }

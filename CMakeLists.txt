@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(XRI VERSION 0.8.3 LANGUAGES C CXX)
+project(XRI VERSION 0.8.5 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -59,8 +59,10 @@ add_library(xri_imaging STATIC src/Save.cpp src/Save.h src/Imaging.h src/Imaging
     src/BondDirect.cpp src/BondDirect.h src/BondDirectIO.cpp
     src/Absorption.h src/Absorption.cpp src/AnalyzerGeometry.h src/AnalyzerGeometry.cpp
     src/SpectralMask.cpp src/SpectralMask.h src/Spectroscopy.cpp src/Spectroscopy.h
+    src/ScanEnergy.cpp src/ScanEnergy.h
     src/AirBackground.cpp src/AirBackground.h
     src/SpectrumProcessing.cpp src/SpectrumProcessing.h
+    src/qmerge/QMerge.h src/qmerge/QMerge.cpp src/qmerge/QMergeInput.cpp src/qmerge/QMergeOutput.cpp
     src/ImagingConfig.cpp src/ImagingPsf.cpp src/ImagingSolver.cpp src/ImagingFit.cpp src/ImagingStability.cpp src/Imaging.cpp src/Isosurface.cpp src/Isosurface.h)
 target_include_directories(xri_imaging PUBLIC src third_party/eigen3 ${HDF5_INCLUDE_DIRS})
 target_compile_definitions(xri_imaging PUBLIC EIGEN_MPL2_ONLY)
@@ -101,7 +103,7 @@ set(XRI_LUCIDE_ICONS
     assets/lucide/image.svg assets/lucide/layers.svg assets/lucide/pause.svg assets/lucide/play.svg
     assets/lucide/plus.svg assets/lucide/rotate-ccw.svg assets/lucide/save.svg assets/lucide/scan.svg
     assets/lucide/sliders-horizontal.svg assets/lucide/square.svg assets/lucide/circle-alert.svg)
-qt_add_resources(XRI "app_icons" PREFIX "/" FILES assets/xri.png assets/compare-spectra.svg assets/predict-spectrum.svg assets/air-scattering.svg ${XRI_LUCIDE_ICONS})
+qt_add_resources(XRI "app_icons" PREFIX "/" FILES assets/xri.png assets/compare-spectra.svg assets/predict-spectrum.svg assets/air-scattering.svg assets/q-merge.svg ${XRI_LUCIDE_ICONS})
 foreach(catalog xri_en xri_qt_zh_CN)
     set(translation_source "${CMAKE_CURRENT_SOURCE_DIR}/translations/${catalog}.ts")
     set(translation_binary "${CMAKE_CURRENT_BINARY_DIR}/${catalog}.qm")
@@ -141,6 +143,8 @@ set(SPECTRUM_CORE_SOURCES src/ComptonProcessing.cpp src/ComptonProcessing.h)
 set(PREDICTION_CORE_SOURCES src/prediction/DabaxPrediction.cpp src/prediction/DabaxPrediction.h
     src/prediction/SpectrumPrediction.cpp src/prediction/SpectrumPrediction.h)
 set(SPECTROSCOPY_SOURCES ${SPECTRUM_CORE_SOURCES} src/SpectralMaskDialog.cpp src/SpectralMaskDialog.h
+    src/qmerge/QMergePage.h src/qmerge/QMergePage.cpp src/qmerge/QMergeWorkspace.cpp
+    src/qmerge/QMergeView.h src/qmerge/QMergeView.cpp
     ${PREDICTION_CORE_SOURCES} src/prediction/PredictionPage.cpp src/prediction/PredictionPage.h
     src/AirBackgroundPanel.cpp src/AirBackgroundPanel.h
     src/SpectrumPlot.cpp src/SpectrumPlot.h src/SpectrumPresentation.cpp src/SpectrumStyle.h src/SpectrumFigure.cpp
@@ -248,7 +252,7 @@ if(BUILD_TESTING)
         src/WorkflowUi.cpp src/WorkflowUi.h
         src/ScientificPlot.cpp src/ScientificPlot.h src/HdfFile.cpp src/HdfFile.h
         src/CrystalRoi.cpp src/CrystalRoi.h src/RoiDialog.cpp src/RoiDialog.h)
-    qt_add_resources(xri_gui_tests "lucide_icons" PREFIX "/" FILES assets/compare-spectra.svg assets/predict-spectrum.svg assets/air-scattering.svg ${XRI_LUCIDE_ICONS})
+    qt_add_resources(xri_gui_tests "lucide_icons" PREFIX "/" FILES assets/compare-spectra.svg assets/predict-spectrum.svg assets/air-scattering.svg assets/q-merge.svg ${XRI_LUCIDE_ICONS})
     target_sources(xri_gui_tests PRIVATE ${XRI_THEME_SOURCES} ${AIR_IMAGE_SOURCES})
     qt_add_resources(xri_gui_tests "test_theme_fonts" BIG_RESOURCES PREFIX "/" FILES ${XRI_THEME_FONTS})
     qt_add_resources(xri_gui_tests "theme_stylesheet" PREFIX "/" FILES assets/xri-theme.qss)
@@ -285,6 +289,13 @@ if(BUILD_TESTING)
         target_compile_definitions(xri_spectroscopy_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
     add_test(NAME spectroscopy_regression COMMAND xri_spectroscopy_tests)
+    qt_add_executable(xri_q_merge_tests tests/QMergeTests.cpp src/CrystalRoi.cpp src/HdfFile.cpp)
+    set_target_properties(xri_q_merge_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(xri_q_merge_tests PRIVATE Qt6::Test xri_imaging)
+    if(MSVC)
+        target_compile_options(xri_q_merge_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME q_merge_regression COMMAND xri_q_merge_tests)
     qt_add_executable(xri_prediction_tests tests/PredictionTests.cpp
         ${PREDICTION_CORE_SOURCES} ${SPECTRUM_CORE_SOURCES} src/CrystalRoi.cpp src/HdfFile.cpp)
     qt_add_resources(xri_prediction_tests "dabax_profiles" PREFIX "/dabax" BASE "${XRI_DABAX_DIR}"
@@ -351,7 +362,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools RENAME copyright)
     install(FILES README.md THIRD_PARTY.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools)
     install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md docs/data-layout.md docs/artifacts.json
-        docs/spectrum-comparison.md docs/spectrum-prediction.md docs/spectroscopy-air.md docs/spectroscopy-extraction.md docs/workbench.md
+        docs/spectrum-comparison.md docs/spectrum-prediction.md docs/q-merge.md docs/spectroscopy-air.md docs/spectroscopy-extraction.md docs/workbench.md
         docs/native-spot-roi.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/xri-tools/docs)
     install(FILES assets/lucide/LICENSE assets/lucide/LICENSE.feather
@@ -381,11 +392,11 @@ else()
     install(TARGETS XRI RUNTIME DESTINATION .)
     if(WIN32)
         install(FILES assets/qt.conf DESTINATION .)
-        install(FILES scripts/Start_Spectroscopy.cmd scripts/Start_Prediction.cmd scripts/Start_AirImage.cmd
+        install(FILES scripts/Start_Spectroscopy.cmd scripts/Start_Prediction.cmd scripts/Start_AirImage.cmd scripts/Start_QMerge.cmd
                 DESTINATION shortcuts)
     endif()
     install(FILES docs/absorption-and-concentration.md docs/direct-tomography-mode.md docs/data-layout.md docs/artifacts.json
-        docs/spectrum-comparison.md docs/spectrum-prediction.md docs/spectroscopy-air.md docs/spectroscopy-extraction.md docs/workbench.md
+        docs/spectrum-comparison.md docs/spectrum-prediction.md docs/q-merge.md docs/spectroscopy-air.md docs/spectroscopy-extraction.md docs/workbench.md
         docs/native-spot-roi.md DESTINATION docs)
     install(FILES ${XRI_FOIL_PRESET_FILES} DESTINATION calibration)
     install(FILES assets/lucide/LICENSE assets/lucide/LICENSE.feather DESTINATION licenses/lucide)

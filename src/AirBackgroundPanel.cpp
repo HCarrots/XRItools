@@ -408,7 +408,7 @@ void AirBackgroundPanel::showReferences(bool visible) {
 }
 
 void AirBackgroundPanel::showScan(const SpectrumScan &scan, const ElasticCalibration &calibration,
-                                  int index, int r, bool filtered, bool normalized) {
+                                  int index, int r, bool filtered, bool normalized, bool omitZeroFirstFrame) {
     using Draw = SpectrumCurve::Draw;
     using Role = SpectrumCurve::Role;
     const bool regions = m_preview->isChecked();
@@ -426,17 +426,19 @@ void AirBackgroundPanel::showScan(const SpectrumScan &scan, const ElasticCalibra
     }
     const auto label = calibration.adjusted.items().at(r).label;
     const auto before = applied ? tr("扣前") : attempted ? tr("保留原谱") : tr("未扣除");
-    QVector<SpectrumCurve> curves{{before, scan.energyKev, scan.uncorrected(r, filtered), {}, false,
+    const int first = omitZeroFirstFrame && scan.startsWithZero(r, filtered) ? 1 : 0;
+    const auto axis = scan.energyKev.mid(first);
+    QVector<SpectrumCurve> curves{{before, axis, scan.uncorrected(r, filtered).mid(first), {}, false,
                                     Draw::Line, Role::Input}};
     if (applied) {
-        curves.append({tr("空气本底"), scan.energyKev, scan.air.at(r).background, {}, true, Draw::Line, Role::Fit});
-        curves.append({tr("扣后"), scan.energyKev, scan.intensity(r, filtered), {}, false, Draw::Line, Role::Corrected});
+        curves.append({tr("空气本底"), axis, scan.air.at(r).background.mid(first), {}, true, Draw::Line, Role::Fit});
+        curves.append({tr("扣后"), axis, scan.intensity(r, filtered).mid(first), {}, false, Draw::Line, Role::Corrected});
     }
     m_plot->setCurves(curves, label + " · " + QFileInfo(scan.file).fileName(), "Energy (keV)",
                       normalized ? "Intensity / |I0|" : "Counts");
     m_views->setCurrentWidget(m_plot);
     if (attempted)
-        showEstimate(scan, calibration, r);
+        showEstimate(scan, calibration, r, first);
     else
         m_status->setText(tr("空气散射扣除已关闭，显示当前积分谱。"));
     m_status->show();
@@ -445,7 +447,7 @@ void AirBackgroundPanel::showScan(const SpectrumScan &scan, const ElasticCalibra
 }
 
 void AirBackgroundPanel::showEstimate(const SpectrumScan &scan, const ElasticCalibration &calibration,
-                                      int r) {
+                                      int r, int firstFrame) {
     const auto &estimate = scan.air.at(r);
     const auto &roi = calibration.adjusted.items().at(r);
     if (!estimate.applied()) {
@@ -453,7 +455,7 @@ void AirBackgroundPanel::showEstimate(const SpectrumScan &scan, const ElasticCal
                           (estimate.skipped.isEmpty() ? tr("无有效积分区域") : estimate.skipped));
         return;
     }
-    const auto net = scan.intensity(r, scan.airFiltered);
+    const auto net = scan.intensity(r, scan.airFiltered).mid(firstFrame);
     const auto negatives = std::count_if(net.cbegin(), net.cend(), [](double y) { return y < 0.; });
     auto note = tr("扣后负值 %1 / %2 点").arg(negatives).arg(net.size());
     if (std::accumulate(net.cbegin(), net.cend(), 0.) < 0.)

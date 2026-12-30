@@ -34,7 +34,8 @@ class AirBackgroundPanel final : public QWidget {
     void setProgress(int value);
     void showMessage(const QString &text, bool error);
     void resetPreview();
-    void showScan(const SpectrumScan &, const ElasticCalibration &, int scan, int crystal, bool filtered, bool normalized);
+    void showScan(const SpectrumScan &, const ElasticCalibration &, int scan, int crystal, bool filtered,
+                  bool normalized, bool omitZeroFirstFrame = false);
 
   signals:
     void changed();
@@ -46,7 +47,7 @@ class AirBackgroundPanel final : public QWidget {
   private:
     void updateMode();
     void updateActions();
-    void showEstimate(const SpectrumScan &, const ElasticCalibration &, int row);
+    void showEstimate(const SpectrumScan &, const ElasticCalibration &, int row, int firstFrame);
     void showReferences(bool visible);
     QComboBox *m_measurement, *m_scan, *m_crystal, *m_mode;
     QDoubleSpinBox *m_scale;

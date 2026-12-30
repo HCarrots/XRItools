@@ -226,7 +226,15 @@ class Archive {
         fields(v.energyPath, v.i0Path, v.energyKev, v.i0Before, v.i0After, v.glitches, v.raw, v.filtered,
                v.images, a.mode, a.gap, a.width, a.rank, a.scale);
         file(a.blankFile);
-        fields(v.blankChecks, v.airFiltered, v.airNormalized, v.air);
+        // Extend the existing optional JSON, keeping the v1/v2 binary layout intact.
+        auto checks = v.blankChecks;
+        if (!reading && !v.warnings.isEmpty())
+            checks["acquisition_warnings"] = v.warnings;
+        fields(checks, v.airFiltered, v.airNormalized, v.air);
+        if (reading) {
+            v.warnings = checks.take("acquisition_warnings").toObject();
+            v.blankChecks = std::move(checks);
+        }
     }
     void io(ElasticFit &v) {
         fields(v.converged, v.accepted, v.centerKev, v.fwhmEv, v.amplitude, v.background, v.rSquared,

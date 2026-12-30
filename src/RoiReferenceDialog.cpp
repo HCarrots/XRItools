@@ -6,6 +6,8 @@
 #include <utility>
 
 namespace {
+enum SearchScope { AllRows = -1, SelectedRows = -2 };
+
 QString xy(QPointF point) {
     return QStringLiteral("%1, %2").arg(point.x(), 0, 'f', 1).arg(point.y(), 0, 'f', 1);
 }
@@ -85,11 +87,13 @@ RoiReferenceDialog::RoiReferenceDialog(Input input, QWidget *parent)
     }
     m_scope = new QComboBox;
     m_scope->setObjectName("RoiReferenceScope");
-    m_scope->addItem(automatic ? tr("全部识别结果") : tr("所选晶体"), -1);
+    m_scope->addItem(automatic ? tr("全部识别结果") : tr("全部晶体"), AllRows);
+    if (!automatic && !m_input.selectedRows.isEmpty() && m_input.selectedRows.size() < m_input.rows.size())
+        m_scope->addItem(tr("仅所选晶体"), SelectedRows);
     for (int d = 0; d < 2; ++d)
         if (std::any_of(m_input.rows.cbegin(), m_input.rows.cend(), [d](int i) { return int(i >= 60) == d; }))
             m_scope->addItem(SpotRoiPlan::name(d), d);
-    m_scope->setVisible(m_scope->count() > 2);
+    m_scope->setVisible(!automatic || m_scope->count() > 2);
     controls->addWidget(m_scope);
     controls->addStretch();
     controls->addWidget(new QLabel(tr("匹配半径")));
@@ -261,10 +265,11 @@ void RoiReferenceDialog::recompute() {
     const RoiReference::Options options{m_radius->value(), m_estimate->isChecked(), m_picker != nullptr,
                                         m_input.clip};
     const int scope = m_scope->currentData().toInt();
+    const auto &rows = scope == SelectedRows ? m_input.selectedRows : m_input.rows;
     for (int d = 0; d < 2; ++d)
         if (scope < 0 || scope == d)
             m_proposals += RoiReference::suggest(d, m_input.sizes.value(d), m_input.current, ref,
-                                                 m_input.rows, m_input.spots[d], options);
+                                                 rows, m_input.spots[d], options);
     m_table->clearContents();
     m_table->setRowCount(int(m_proposals.size()));
     int row = 0;

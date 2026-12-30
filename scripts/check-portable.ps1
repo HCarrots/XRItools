@@ -14,7 +14,8 @@ if (Compare-Object @('XRI.exe', 'helpers\XRISpot.exe') $programs) {
 foreach ($file in 'helpers\qt.conf', 'helpers\c10.dll', 'helpers\torch.dll', 'helpers\torch_cpu.dll',
         'helpers\libiomp5md.dll', 'helpers\xri_openblas64.dll', 'models\roi-maskrcnn.safetensors',
         'Qt6Core.dll', 'Qt6Gui.dll', 'platforms\qwindows.dll', 'shortcuts\Start_Spectroscopy.cmd',
-        'shortcuts\Start_Prediction.cmd', 'shortcuts\Start_AirImage.cmd') {
+        'shortcuts\Start_Prediction.cmd', 'shortcuts\Start_AirImage.cmd', 'shortcuts\Start_QMerge.cmd',
+        'docs\q-merge.md') {
     if (!(Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "Missing $file" }
 }
 foreach ($script in Get-ChildItem -LiteralPath "$root\shortcuts" -Filter '*.cmd' -File) {

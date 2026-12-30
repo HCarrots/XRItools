@@ -979,7 +979,7 @@ void ProjectWindow::refreshImportTargets() {
 
 QString ProjectWindow::addProjectSpectrum(const QString &name, const QVector<double> &energyEv,
                                          const QVector<double> &intensity, const QString &description,
-                                         bool energyLoss) {
+                                         bool energyLoss, std::optional<double> meanQ) {
     if (!embedded_ || busy_)
         return tr("数据比较正在处理其他任务，请稍后重试。");
     if (name.trimmed().isEmpty() || energyEv.size() < 2 || intensity.size() != energyEv.size() ||
@@ -999,6 +999,7 @@ QString ProjectWindow::addProjectSpectrum(const QString &name, const QVector<dou
     spectrum.step = SpectrumFile::medianStep(energyEv);
     auto &source = row.source;
     source.description = description;
+    source.q = meanQ;
     source.external = !energyLoss;
     source.modified = QDateTime::currentDateTimeUtc();
     source.size = qint64(energyEv.size()) * 2 * sizeof(double);
@@ -1091,7 +1092,7 @@ void ProjectWindow::applyImports(QVector<ImportRow> rows, const QStringList &tar
         series.sourcePath = source.path;
         series.channel = row.column;
         series.displayName = row.name;
-        series.colorKey = RootStyle::seriesColor(destination->series.size()).name();
+        series.colorKey = RootStyle::seriesColor(destination->series.size(), destination->palette).name();
         series.available = true;
         series.source = source;
         const auto dataKey = series.dataKey();

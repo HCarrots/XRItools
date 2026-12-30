@@ -4,6 +4,7 @@
 #include "CrystalRoi.h"
 #include "HdfFile.h"
 #include "SpectralMask.h"
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
 #include <QSet>
@@ -20,6 +21,7 @@ struct SpectrumSettings {
     QString elasticFile, elasticEnergy = "auto", xrsEnergy = "auto";
     QString elasticI0 = "/entry/data/D_SiC_Current1", xrsI0 = "/entry/data/D_SiC_Current1";
     bool normalizeElastic = true, normalizeXrs = true, repairGlitches = true;
+    bool omitZeroElasticFirstFrame = true, omitZeroFirstFrame = true;
     double glitchDropFraction = 0.05;
     bool useFilter = true, autoRoi = false, removeOverlap = true;
     double filterFraction = 0.15;
@@ -50,11 +52,17 @@ struct SpectrumScan {
     QVector<QVector<double>> raw, filtered;
     QVector<DataSlice> images;
     AirSettings airSettings;
-    QJsonObject blankChecks;
+    QJsonObject blankChecks, warnings;
     bool airFiltered = false, airNormalized = false;
     QVector<AirEstimate> air;
     const QVector<double> &uncorrected(int row, bool useFilter) const {
         return useFilter ? filtered.at(row) : raw.at(row);
+    }
+    // Test the measured integration, never the air-subtracted signal or the first sorted energy.
+    bool startsWithZero(int row, bool useFilter) const {
+        const auto &signalsByRow = useFilter ? filtered : raw;
+        return row >= 0 && row < signalsByRow.size() && !signalsByRow.at(row).isEmpty() &&
+               signalsByRow.at(row).first() == 0.;
     }
     QVector<double> intensity(int row, bool useFilter) const;
 };
@@ -102,6 +110,9 @@ class Spectroscopy {
                                          const QStringList &, const std::atomic_bool &, Progress = {});
     static SpectrumResult combine(const SpectrumSettings &, const ElasticCalibration &,
                                   const QVector<SpectrumScan> &, const std::atomic_bool &);
+    static QJsonArray scanWarnings(const SpectrumScan &elastic, const QVector<SpectrumScan> &scans);
+    static QJsonObject firstFrameFilter(const SpectrumSettings &, const ElasticCalibration &,
+                                         const QVector<SpectrumScan> &);
     static ElasticFit fitPeak(const QVector<double> &energyKev, const QVector<double> &intensity,
                               const SpectrumSettings &);
     static QVector<ElasticFit> fitElasticRois(const SpectrumSettings &, const QString &detectorPath,

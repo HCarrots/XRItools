@@ -137,7 +137,7 @@ public:
         : QWidget(parent), chart_(this), open_(std::move(open)) {
         chart_.hide();
         chart_.setData(entry, std::move(curves));
-        caption_ = ProjectWindow::tr("%1 · %2 条 · %3").arg(entry.name).arg(entry.series.size()).arg(rangeText(entry.window));
+        caption_ = overviewCaption(entry);
         setAccessibleName(caption_);
         setToolTip(caption_);
         setFocusPolicy(Qt::StrongFocus);
@@ -148,16 +148,10 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
-        const QRect title = rect().adjusted(4, 0, -4, 0);
-        const int line = painter.fontMetrics().height() + 4;
-        painter.drawText(title.x(), line - 5,
-            painter.fontMetrics().elidedText(caption_, Qt::ElideRight, title.width()));
-        if (height() > line) {
-            const auto scale = std::min(width() / 480., (height() - line) / 336.);
-            painter.translate((width() - 480 * scale) / 2, line);
-            painter.scale(scale, scale);
-            chart_.paintDisplay(painter, QSizeF(480, 336));
-        }
+        const auto scale = std::min(width() / 480., height() / 365.);
+        painter.translate((width() - 480 * scale) / 2, (height() - 365 * scale) / 2);
+        painter.scale(scale, scale);
+        chart_.paintOverview(painter, QSizeF(480, 365));
         if (hasFocus()) {
             painter.resetTransform();
             painter.setPen(palette().highlight().color());
@@ -1011,27 +1005,120 @@ Range ProjectWindow::bandRange(RootCanvas::Band band) const {
     return {};
 }
 
+QString ProjectWindow::postOrderName(int order) const {
+    return order == 0 ? tr("常数") : order == 1 ? tr("一次") : tr("二次");
+}
+
+void ProjectWindow::showEdgeFits() {
+    if (!group())
+        return;
+    const auto curves = canvas_->curves();
+    auto *dialog = named(new QDialog(this), "EdgeFitDialog");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("原谱与跳高拟合"));
+    dialog->resize(QSize(880, 600).boundedTo(window()->size() - QSize(36, 56)));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *choice = named(new QComboBox(dialog), "EdgeFitSpectrum");
+    choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    for (qsizetype i = 0; i < curves.size(); ++i)
+        if (curves[i].effective.settings.mode == NormalizationMode::EdgeJump && !curves[i].energy.isEmpty())
+            choice->addItem(curves[i].style.plotLabel(), int(i));
+    layout->addWidget(choice);
+    auto *values = named(new QLabel(dialog), "EdgeFitValues");
+    values->setWordWrap(true);
+    values->setTextFormat(Qt::PlainText);
+    values->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(values);
+    auto *preview = named(new RootCanvas(dialog), "EdgeFitCanvas");
+    layout->addWidget(preview, 1);
+    auto *details = named(new QLabel(dialog), "EdgeFitDetails");
+    details->setTextFormat(Qt::PlainText);
+    details->setWordWrap(true);
+    layout->addWidget(details);
+    auto *footer = new QHBoxLayout;
+    auto *readout = new QLabel(dialog);
+    footer->addWidget(readout, 1);
+    auto *close = new QPushButton(tr("关闭"), dialog);
+    footer->addWidget(close);
+    layout->addLayout(footer);
+    connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+    connect(preview, &RootCanvas::cursorMoved, readout, &QLabel::setText);
+    connect(preview, &RootCanvas::resetRequested, dialog, [preview] { preview->setView(std::nullopt); });
+    const auto render = [this, choice, preview, values, details, curves, title = figureTitle(*group())] {
+        const auto &curve = curves[choice->currentData().toInt()];
+        preview->setEdgePreview(curve, title);
+        QStringList info;
+        if (const auto &fit = curve.normalized.fit) {
+            values->setText(tr("E₀ = %1 eV    边前 = %2    边后 = %3    跳高 = %4")
+                .arg(fit->e0, 0, 'g', 9).arg(fit->preAtE0, 0, 'g', 7)
+                .arg(fit->post(fit->e0), 0, 'g', 7).arg(fit->jump, 0, 'g', 7));
+            info << tr("边前直线（%1 点） · 扣除边前后做%2拟合（%3 点） · 虚线为外推，橙色线段为跳高。")
+                .arg(fit->preCount).arg(postOrderName(fit->order)).arg(fit->postCount);
+            if (curve.error.isEmpty())
+                info << tr("按直线估计，边后区内扣除边前后的强度变化相当于跳高的 %1%。")
+                    .arg(100 * fit->postDrift / fit->jump, 0, 'f', 1);
+        } else {
+            values->clear();
+        }
+        if (!curve.error.isEmpty())
+            info << curve.error;
+        UiTheme::setTone(details, curve.error.isEmpty() ? UiTheme::Tone::Neutral : UiTheme::Tone::Error);
+        details->setText(info.join('\n'));
+    };
+    if (choice->count() == 0) {
+        dialog->deleteLater();
+        return;
+    }
+    connect(choice, &QComboBox::currentIndexChanged, dialog, render);
+    render();
+    dialog->open();
+}
+
 void ProjectWindow::updateBandReadouts(const EnergyGroup &entry) {
     for (int i = 0; i < RootCanvas::BandCount; ++i)
         bandLabels_[i]->setText(rangeText(RootCanvas::bandRange(entry, RootCanvas::Band(i))));
 
-    const bool jump = entry.normalization.mode == NormalizationMode::EdgeJump;
+    const bool jump = entry.normalization.jump();
     const auto &curves = canvas_->curves();
     jumpStatus_->setVisible(jump);
+    inspectFits_->setVisible(entry.normalization.mode == NormalizationMode::EdgeJump);
+    inspectFits_->setEnabled(std::any_of(curves.begin(), curves.end(), [](const PreparedSeries &curve) {
+        return curve.effective.settings.mode == NormalizationMode::EdgeJump && !curve.energy.isEmpty();
+    }));
     if (!jump)
         return;
-    QString message = tr("拖动色带或双击区间调整能量范围。");
+    QString message = entry.normalization.mode == NormalizationMode::MeanJump
+        ? tr("保留旧算法。选“0–1（跳高）”改用吸收谱拟合。")
+        : tr("拖动色带或双击区间调整能量范围。");
     bool invalid = false;
+    QStringList fitted;
+    std::optional<int> order;
     for (const auto &curve : curves) {
-        if (curve.effective.settings.mode != NormalizationMode::EdgeJump)
+        if (!curve.effective.settings.jump())
             continue;
         if (!curve.normalized.error.isEmpty()) {
             message = tr("%1：%2").arg(curve.style.displayName, curve.normalized.error);
             invalid = true;
             break;
         }
-        if (curves.size() == 1 && !curve.normalized.values.isEmpty())
+        if (const auto &fit = curve.normalized.fit) {
+            if (!order) {
+                fitted << tr("边前直线 · 边后%1").arg(postOrderName(fit->order));
+                order = fit->order;
+            } else if (*order != fit->order) {
+                fitted.front() = tr("边前直线 · 边后阶数因谱而异");
+            }
+            if (curves.size() <= 3)
+                fitted << tr("%1   E₀ %2 eV   跳高 %3")
+                    .arg(jumpStatus_->fontMetrics().elidedText(curve.style.displayName, Qt::ElideRight, 75))
+                    .arg(fit->e0, 0, 'g', 7).arg(fit->jump, 0, 'g', 5);
+        } else if (curves.size() == 1 && !curve.normalized.values.isEmpty())
             message = tr("跳高 = %1").arg(curve.normalized.divisor, 0, 'g', 6) + '\n' + message;
+    }
+    if (!invalid && !fitted.isEmpty()) {
+        if (entry.normalization.larchSampling)
+            fitted.front() += QStringLiteral(" · Larch");
+        message = fitted.join('\n');
     }
     UiTheme::setTone(jumpStatus_, invalid ? UiTheme::Tone::Error : UiTheme::Tone::Neutral);
     jumpStatus_->setText(message);
@@ -1542,6 +1629,7 @@ void ProjectWindow::previewImport(const ImportRow *entry, const QString &name) {
         return;
     }
     EnergyGroup preview;
+    preview.name = QStringLiteral("Import preview");
     preview.window = *entry->range();
     preview.normalization.mode = NormalizationMode::None;
     SpectrumSeries trace;
@@ -1613,13 +1701,28 @@ void ProjectWindow::controls() {
     }
 
     groupName_->setText(active->name);
+    groupTitle_->setText(active->figure.title);
+    groupTitle_->setPlaceholderText(automaticFigureTitle(*active));
+    int paletteIndex = int(active->palette);
+    for (qsizetype i = 0; i < active->series.size(); ++i)
+        if (QColor(active->series[i].colorKey) != RootStyle::seriesColor(i, active->palette)) {
+            paletteIndex = -1;
+            break;
+        }
+    palette_->setCurrentIndex(paletteIndex);
     const auto &normalization = active->normalization;
     const bool legacy = normalization.mode == NormalizationMode::EdgeStep;
-    const bool jump = normalization.mode == NormalizationMode::EdgeJump;
+    const bool jump = normalization.jump();
+    const bool fit = normalization.mode == NormalizationMode::EdgeJump;
     mode_->button(int(NormalizationMode::EdgeStep))->setVisible(legacy);
+    mode_->button(int(NormalizationMode::MeanJump))->setVisible(normalization.mode == NormalizationMode::MeanJump);
     mode_->button(int(normalization.mode))->setChecked(true);
     normalizationForm_->setRowVisible(bandLabels_[RootCanvas::PreEdge], jump || legacy);
     normalizationForm_->setRowVisible(bandLabels_[RootCanvas::PostEdge], jump);
+    normalizationForm_->setRowVisible(edgeEnergy_, fit);
+    normalizationForm_->setRowVisible(postOrder_, fit);
+    edgeEnergy_->setText(normalization.e0 ? QString::number(*normalization.e0, 'g', 12) : QString{});
+    postOrder_->setCurrentIndex(postOrder_->findData(normalization.postOrder.value_or(-1)));
     resetEdges_->setVisible(jump && (normalization.preEdge || normalization.postEdge));
     updateBandReadouts(*active);
     const bool areaMode = normalization.mode == NormalizationMode::Area;
@@ -1642,6 +1745,10 @@ void ProjectWindow::controls() {
     groupImportWarning_->setVisible(!groupNotes.isEmpty());
     automaticWindow_->setChecked(active->autoWindow);
     baseline_->setChecked(active->normalization.baselineEnabled);
+    advancedForm_->setRowVisible(baseline_, !fit);
+    advancedForm_->setRowVisible(larchSampling_, fit);
+    larchSampling_->setChecked(normalization.larchSampling);
+    advancedForm_->setRowVisible(bandLabels_[RootCanvas::Baseline], !fit);
     const auto overrides = std::count_if(active->series.cbegin(), active->series.cend(),
         [](const SpectrumSeries &entry) { return entry.normalizationOverride.has_value(); });
     overrideCount_->setVisible(overrides > 0);
@@ -1695,6 +1802,9 @@ void ProjectWindow::controls() {
     const bool single = ids.size() == 1;
     seriesName_->setEnabled(single);
     seriesName_->setText(single ? entry.displayName : tr("已选 %1 条").arg(ids.size()));
+    legendName_->setEnabled(single);
+    legendName_->setText(single ? entry.legend : QString{});
+    legendName_->setPlaceholderText(single ? first->figureLabel : QString{});
     channel_->clear();
     const auto found = files_.constFind(entry.dataKey());
     if (found != files_.cend()) {
@@ -1758,7 +1868,10 @@ void ProjectWindow::controls() {
     coverage_->setText(tr("覆盖率 %1%").arg(first->normalized.coverage * 100, 0, 'f', 1));
     seriesArea_->setVisible(single && std::isfinite(first->normalized.area));
     seriesArea_->setText(tr("A = %1").arg(first->normalized.area, 0, 'g', 5));
-    if (first->effective.settings.mode == NormalizationMode::EdgeJump && !first->normalized.values.isEmpty())
+    if (const auto &edgeFit = first->normalized.fit)
+        seriesArea_->setText(tr("E₀ = %1 eV\n边前直线 · 边后%2\n跳高 = %3")
+            .arg(edgeFit->e0, 0, 'g', 9).arg(postOrderName(edgeFit->order)).arg(edgeFit->jump, 0, 'g', 7));
+    else if (first->effective.settings.mode == NormalizationMode::MeanJump && !first->normalized.values.isEmpty())
         seriesArea_->setText(tr("边前均值 = %1\n边后均值 = %2\n跳高 = %3")
             .arg(first->normalized.preMean, 0, 'g', 6).arg(first->normalized.postMean, 0, 'g', 6)
             .arg(first->normalized.divisor, 0, 'g', 6));

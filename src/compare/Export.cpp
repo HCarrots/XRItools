@@ -18,7 +18,6 @@
 
 namespace compare {
 namespace {
-constexpr double dpi = 300;
 constexpr double inchesToMm = 25.4;
 constexpr double aspect = .70;
 
@@ -80,15 +79,40 @@ bool writeData(QIODevice &device, const EnergyGroup &group, const QVector<Prepar
         if (curve.style.smoothingWindow)
             stream << "# smoothing\t" << i + 1 << "\tSavitzky-Golay\twindow_points\t" << curve.style.smoothingWindow
                    << "\torder\t" << curve.style.smoothingOrder << "\tbefore_normalization\n";
-        if (effective.settings.mode == NormalizationMode::EdgeJump) {
+        if (effective.settings.jump()) {
             const auto pre = effective.settings.preRange(effective.window);
             const auto post = effective.settings.postRange(effective.window);
-            stream << "# edge-jump\t" << i + 1
+            const bool fitted = effective.settings.mode == NormalizationMode::EdgeJump;
+            stream << (fitted ? "# edge-fit\t" : "# edge-jump\t") << i + 1
                    << "\tpre_eV\t" << numeric(pre.low) << '\t' << numeric(pre.high)
-                   << "\tpost_eV\t" << numeric(post.low) << '\t' << numeric(post.high)
-                   << "\tpre_mean\t" << numeric(curve.normalized.preMean)
-                   << "\tpost_mean\t" << numeric(curve.normalized.postMean)
-                   << "\tjump\t" << (curve.normalized.values.isEmpty() ? QString() : numeric(curve.normalized.divisor))
+                   << "\tpost_eV\t" << numeric(post.low) << '\t' << numeric(post.high);
+            if (fitted) {
+                const auto &settings = effective.settings;
+                stream << "\tsampling\t" << (settings.larchSampling ? "larch" : "closed")
+                       << "\te0_mode\t" << (settings.e0 ? "fixed" : "auto")
+                       << "\tpost_order_mode\t" << (settings.postOrder ? QString::number(*settings.postOrder) : "auto")
+                       << "\tnpre\t1\tnvict\t0";
+                if (const auto &fit = curve.normalized.fit) {
+                    stream << "\te0_eV\t" << numeric(fit->e0) << "\tnnorm\t" << fit->order
+                           << "\tpre_points\t" << fit->preCount << "\tpost_points\t" << fit->postCount
+                           << "\tpre_at_e0\t" << numeric(fit->preAtE0) << "\tpost_at_e0\t" << numeric(fit->post(fit->e0))
+                           << "\tpre_slope\t" << numeric(fit->preSlope)
+                           << "\tresidual_slope\t" << numeric(fit->slope)
+                           << "\tresidual_quadratic\t" << numeric(fit->curvature)
+                           << "\tpost_linear_drift\t" << numeric(fit->postDrift)
+                           << "\tpre_first_eV\t" << numeric(fit->preSamples.low)
+                           << "\tpre_last_eV\t" << numeric(fit->preSamples.high)
+                           << "\tpost_first_eV\t" << numeric(fit->postSamples.low)
+                           << "\tpost_last_eV\t" << numeric(fit->postSamples.high)
+                           << "\tfitted_step\t" << numeric(fit->jump);
+                } else if (settings.e0) {
+                    stream << "\te0_eV\t" << numeric(*settings.e0);
+                }
+            } else {
+                stream << "\tpre_mean\t" << numeric(curve.normalized.preMean)
+                       << "\tpost_mean\t" << numeric(curve.normalized.postMean);
+            }
+            stream << "\tjump\t" << (curve.normalized.values.isEmpty() ? QString() : numeric(curve.normalized.divisor))
                    << '\n';
         }
         unionEnergy += curve.energy;
@@ -150,8 +174,16 @@ bool paint(QPaintDevice &device, const Draw &draw, QSizeF natural, QSize pixels)
 }
 } // namespace
 
+FigureSize figureSize(double widthMm, const FigureOptions &options) {
+    const QSizeF mm(widthMm, options.heightMm > 0 ? options.heightMm : widthMm * aspect);
+    // The canvas uses a 14-unit tick font. Map those units to physical points
+    // before choosing the raster resolution, also for the live vector preview.
+    return {mm, mm * (72. * 14. / (inchesToMm * options.fontPt)),
+            (mm * (options.dpi / inchesToMm)).toSize()};
+}
+
 static bool writeFigure(const QString &path, ExportFormat format, const QString &title,
-                        QSizeF millimeters, QSizeF logicalSize, const Draw &draw,
+                        QSizeF millimeters, QSizeF logicalSize, int dpi, const Draw &draw,
                         const std::function<bool(QIODevice &)> &data, QString &error) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
@@ -219,8 +251,21 @@ bool exportGroup(const QString &path, ExportFormat format, double widthMm, const
         error = QCoreApplication::translate("CompareExport", "图幅宽度必须在 30 至 400 mm 之间。");
         return false;
     }
-    const double logicalWidth = std::max(430., widthMm / inchesToMm * 96.);
-    return writeFigure(path, format, group.name, {widthMm, widthMm * aspect}, {logicalWidth, logicalWidth * aspect},
+    if (format != ExportFormat::Tsv && !group.figure.valid()) {
+        error = QCoreApplication::translate("CompareExport", "导出图参数无效。");
+        return false;
+    }
+    const auto dimensions = format == ExportFormat::Tsv ? FigureSize{} : figureSize(widthMm, group.figure);
+    if (format != ExportFormat::Tsv && !dimensions.readable()) {
+        error = QCoreApplication::translate("CompareExport", "图幅太小，请增大图宽、图高或减小字号。");
+        return false;
+    }
+    // Batch export bypasses the preview. Do not silently truncate the title.
+    if (format != ExportFormat::Tsv && !canvas.titleFits(dimensions.logical)) {
+        error = QCoreApplication::translate("compare::ProjectWindow", "标题过长。请缩短英文标题、增大图宽或减小字号。");
+        return false;
+    }
+    return writeFigure(path, format, figureTitle(group), dimensions.mm, dimensions.logical, group.figure.dpi,
         [&canvas](QPainter &p, QSizeF size) { canvas.paintFigure(p, size); },
         [&group, &canvas](QIODevice &file) { return writeData(file, group, canvas.curves()); }, error);
 }
@@ -235,7 +280,7 @@ bool exportOverview(const QString &path, ExportFormat format, const QList<Energy
         chart->setData(group, prepare(group, files));
         charts.push_back(std::move(chart));
     }
-    constexpr double width = 480, chartHeight = 336, rowHeight = 365;
+    constexpr double width = 480, rowHeight = 365;
     const double logicalHeight = rowHeight * std::ceil(groups.size() / 2.);
     // Retain the two-column grid while capping the output dimensions for large projects.
     const auto ratio = logicalHeight / (2 * width);
@@ -244,17 +289,13 @@ bool exportOverview(const QString &path, ExportFormat format, const QList<Energy
         p.fillRect(QRectF(QPointF{}, logical), Qt::white);
         for (qsizetype i = 0; i < groups.size(); ++i) {
             const double x = i % 2 * width, y = i / 2 * rowHeight;
-            const auto &group = groups[i];
-            p.drawText(QRectF(x + 8, y, width - 16, rowHeight - chartHeight), Qt::AlignVCenter,
-                QCoreApplication::translate("CompareExport", "%1 · %2 条 · %3–%4 eV")
-                    .arg(group.name).arg(group.series.size()).arg(group.window.low).arg(group.window.high));
             p.save();
-            p.translate(x, y + rowHeight - chartHeight);
-            charts[size_t(i)]->paintFigure(p, {width, chartHeight});
+            p.translate(x, y);
+            charts[size_t(i)]->paintOverview(p, {width, rowHeight});
             p.restore();
         }
     };
-    return writeFigure(path, format, QCoreApplication::translate("CompareExport", "能区组概览"),
-                       {mm, mm * ratio}, {2 * width, logicalHeight}, paint, {}, error);
+    return writeFigure(path, format, QStringLiteral("Energy groups"),
+                       {mm, mm * ratio}, {2 * width, logicalHeight}, 300, paint, {}, error);
 }
 } // namespace compare

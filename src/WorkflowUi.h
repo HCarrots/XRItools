@@ -5,7 +5,7 @@
 #include <cmath>
 
 namespace WorkflowUi {
-enum class GuidePage { Browser, Spectroscopy, Comparison, Analysis, Prediction, AirScattering };
+enum class GuidePage { Browser, Spectroscopy, Comparison, Analysis, Prediction, AirScattering, QMerge };
 void showGuide(QWidget *parent, GuidePage page = GuidePage::Browser);
 QString selectedCells(const QTableView *table, bool headers, int role = Qt::DisplayRole);
 QAction *enableTableCopy(QTableView *table, int role = Qt::DisplayRole);

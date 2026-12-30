@@ -9,9 +9,13 @@
 #include "ImagingIO.h"
 #include "MainWindow.h"
 #include "ProjectArchive.h"
+#include "QMergeGuiTests.h"
+#include "ScanEnergyGuiTests.h"
 #include "SampleBrowser.h"
 #include "compare/ProjectWindow.h"
 #include "prediction/PredictionPage.h"
+#include "qmerge/QMergePage.h"
+#include "qmerge/QMergeView.h"
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMimeData>
@@ -57,6 +61,7 @@
 #include <QGraphicsView>
 #include <QGroupBox>
 #include <QImageReader>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -367,6 +372,7 @@ class GuiTests : public QObject {
         QCOMPARE(reopened.currentData().summedFrames, quint64(0));
         QCOMPARE(reopened.currentData().sum, 37.);
     }
+    void scanEnergyWarnings() { ScanEnergyGuiTests::workflow(); }
     void browserWorkbenchControls() {
         QTemporaryDir temp;
         const auto elastic = SpectrumFixture::create(temp.path(), true);
@@ -1579,7 +1585,8 @@ class GuiTests : public QObject {
         QVERIFY(caption && caption->width() >= 65);
         QVERIFY(back->mapTo(navigation, back->rect().topRight()).x() < navigation->width());
         for (auto name : {"DetectSpotRois", "SelectCrystalRois", "SpectroscopyStep0", "ImagingStep0",
-                          "OpenBondWorkspace", "OpenDataComparison", "OpenSpectrumPrediction", "OpenAirBackground"}) {
+                          "OpenBondWorkspace", "OpenDataComparison", "OpenSpectrumPrediction", "OpenAirBackground",
+                          "OpenQMerge"}) {
             auto *button = navigation->widgetForAction(window.findChild<QAction *>(name));
             QVERIFY2(button && button->isVisible() && button->geometry().right() < navigation->width(), name);
         }
@@ -1654,7 +1661,7 @@ class GuiTests : public QObject {
         window.resize(1280, 780);
         window.show();
         auto *selector = window.findChild<QComboBox *>("ActiveSample");
-        QVERIFY(selector && selector->isVisible());
+        QVERIFY(selector && !selector->isVisible());
         QVERIFY(window.addSample("石墨"));
         QCOMPARE(selector->count(), 1);
         QCOMPARE(window.currentSampleName(), QStringLiteral("石墨"));
@@ -1704,10 +1711,13 @@ class GuiTests : public QObject {
         QVERIFY(!window.addSample(" 金刚石 "));
         QVERIFY(!window.addSample(" "));
         QCOMPARE(selector->count(), 2);
-        QVERIFY(window.openedFiles().isEmpty());
+        QCOMPARE(window.openedFiles(), QStringList{QFileInfo(elastic).canonicalFilePath()});
+        QVERIFY(!selector->isVisible());
         window.openFile(second);
         auto *spec2 = window.openSpectroscopy();
         QVERIFY(spec2 != spec);
+        QCOMPARE(spec2->findChild<QListWidget *>("ImportedScans")->count(), 2);
+        QVERIFY(spec2->findChild<QLineEdit *>("ElasticFile")->text().isEmpty());
         QCOMPARE(spec2->findChild<QListWidget *>("XrsFiles")->count(), 0);
         spec2->addScans({second});
         QVERIFY(spec2->addEdgeGroup("C", "K"));
@@ -1721,12 +1731,16 @@ class GuiTests : public QObject {
         QVERIFY(window.selectSample(0));
         QCOMPARE(window.openSpectroscopy(), spec);
         QVERIFY(spec->hasResult());
+        QCOMPARE(spec->findChild<QListWidget *>("ImportedScans")->count(), 2);
+        QCOMPARE(window.currentFile(), QFileInfo(second).canonicalFilePath());
+        window.activateFile(elastic);
         QTRY_VERIFY(!window.isReading());
         QCOMPARE(window.currentFile(), QFileInfo(elastic).canonicalFilePath());
         QCOMPARE(window.findChild<QSpinBox *>("FrameIndex")->value(), 4);
         QVERIFY(window.selectSample(1));
         QCOMPARE(window.openSpectroscopy(), spec2);
-        QCOMPARE(window.currentFile(), QFileInfo(second).canonicalFilePath());
+        QCOMPARE(window.currentFile(), QFileInfo(elastic).canonicalFilePath());
+        QCOMPARE(window.findChild<QSpinBox *>("FrameIndex")->value(), 4);
         QCOMPARE(spec2->sampleState().value("measurements").toArray().size(), 2);
         spec2->findChild<QPushButton *>("SaveSpectrumConfig")->click();
         QCOMPARE(window.currentSessionPath(), single);
@@ -1749,6 +1763,8 @@ class GuiTests : public QObject {
         spec2->hide();
         QVERIFY(window.openSession(manifest));
         QCOMPARE(window.currentSampleName(), QStringLiteral("金刚石"));
+        QCOMPARE(window.openedFiles(), (QStringList{QFileInfo(elastic).canonicalFilePath(), QFileInfo(second).canonicalFilePath()}));
+        QCOMPARE(window.currentFile(), QFileInfo(elastic).canonicalFilePath());
         auto *secondRestored = window.openSpectroscopy();
         QCOMPARE(secondRestored->sampleState().value("measurements").toArray().size(), 2);
         auto *restored = window.findChild<compare::ProjectWindow *>();
@@ -1780,6 +1796,8 @@ class GuiTests : public QObject {
         SampleStore::Book legacy;
         const auto old = temp.filePath("legacy.sample.json");
         legacy.samples.append(SampleStore::Sample::create("旧样品"));
+        legacy.samples.first().state["browser"] = QJsonObject{
+            {"activeFile", scan}, {"files", QJsonArray{QJsonObject{{"path", second}}, QJsonObject{{"path", scan}}}}};
         legacy.saveSingle(old);
         const auto before = SampleStore::Book::open(old).samples.first().revision;
         MainWindow imported;
@@ -1792,11 +1810,110 @@ class GuiTests : public QObject {
         chooseWorkflowFile(imported.findChild<QAction *>("AddExistingSample"), old);
         QCOMPARE(imported.currentSampleName(), QStringLiteral("旧样品"));
         QCOMPARE(imported.findChild<QComboBox *>("ActiveSample")->count(), 3);
+        QTRY_VERIFY(!imported.isReading());
+        QCOMPARE(imported.openedFiles(), (QStringList{elastic, second, scan}));
+        QCOMPARE(imported.currentFile(), elastic);
+        QCOMPARE(imported.findChild<QSpinBox *>("FrameIndex")->value(), 4);
         QVERIFY2(imported.saveProjectAs(temp.filePath("another.xri")), qPrintable(imported.sessionError()));
+        const auto combined = SampleStore::Book::open(temp.filePath("another.xri"));
+        QCOMPARE(combined.workspace.value("browser").toObject().value("files").toArray().size(), 3);
+        QVERIFY(!combined.samples.last().state.contains("browser"));
         QCOMPARE(SampleStore::Book::open(old).samples.first().revision, before);
         QCOMPARE(SampleStore::Book::open(single).revision, savedBoth);
         QVERIFY(imported.close());
     }
+    void projectBrowserAcrossSamples() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto before = WorkspacePaths::root();
+        const auto reset = qScopeGuard([&] { WorkspacePaths::setRoot(before); });
+        WorkspacePaths::setRoot({});
+        const auto elastic = SpectrumFixture::create(temp.path(), true);
+        const auto first = SpectrumFixture::create(temp.path(), false);
+        const auto second = SpectrumFixture::create(temp.path(), false, true);
+        const QStringList all{elastic, first, second};
+        const auto project = temp.filePath("BN.xri");
+        MainWindow w;
+        w.show();
+        w.openFiles(all);
+        QVERIFY(w.addSample("BN粉末"));
+        QCOMPARE(w.findChild<QComboBox *>("ActiveSample")->count(), 1);
+        auto *powder = w.openSpectroscopy();
+        powder->addScans({first});
+        w.findChild<QToolButton *>("BackToBrowser")->click();
+        w.activateFile(first);
+        w.selectPath("/entry/data/D_LAMBDA");
+        w.setSliceIndex(0, 17);
+        QTRY_VERIFY(!w.isReading());
+        w.openSpectroscopy();
+        QVERIFY(w.addSample("BN单晶"));
+        auto *single = w.openSpectroscopy();
+        QVERIFY(single != powder);
+        QCOMPARE(single->findChild<QListWidget *>("ImportedScans")->count(), 3);
+        QCOMPARE(single->findChild<QListWidget *>("XrsFiles")->count(), 0);
+        QCOMPARE(w.openedFiles(), all);
+        QCOMPARE(w.currentFile(), first);
+        QCOMPARE(w.findChild<QSpinBox *>("FrameIndex")->value(), 17);
+        QVERIFY2(w.saveProjectAs(project), qPrintable(w.sessionError()));
+        const auto stored = SampleStore::Book::open(project);
+        QCOMPARE(stored.workspace["browser"].toObject()["files"].toArray().size(), 3);
+        QVERIFY(!stored.samples.front().state.contains("browser") && !stored.samples.back().state.contains("browser"));
+        MainWindow reopened;
+        reopened.show();
+        QVERIFY2(reopened.openSession(project), qPrintable(reopened.sessionError()));
+        QTRY_VERIFY(!reopened.isReading());
+        QCOMPARE(reopened.currentSampleName(), QStringLiteral("BN单晶"));
+        QCOMPARE(reopened.openedFiles(), all);
+        QCOMPARE(reopened.currentFile(), first);
+        QCOMPARE(reopened.currentData().path, QStringLiteral("/entry/data/D_LAMBDA"));
+        QCOMPARE(reopened.findChild<QSpinBox *>("FrameIndex")->value(), 17);
+        bool shared = false;
+        QTimer::singleShot(30, &reopened, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            auto *tree = dialog->findChild<QTreeWidget *>("ProjectTree");
+            for (int i = 0; tree && i < tree->topLevelItemCount(); ++i) {
+                auto *item = tree->topLevelItem(i);
+                if (item->text(0) != "数据浏览")
+                    continue;
+                shared = item->childCount() == 0 && item->text(1) == QStringLiteral("本项目已导入 3 个扫描文件");
+                tree->setCurrentItem(item);
+                dialog->accept();
+                return;
+            }
+            dialog->reject();
+        });
+        reopened.findChild<QAction *>("ProjectContents")->trigger();
+        QVERIFY(shared && reopened.findChild<QTreeWidget *>("BrowserFileTree")->isVisible());
+        QVERIFY(!reopened.findChild<QComboBox *>("ActiveSample")->isVisible());
+        QCOMPARE(reopened.currentSampleName(), QStringLiteral("BN单晶"));
+        reopened.closeCurrentFile();
+        QVERIFY(reopened.selectSample(0));
+        QCOMPARE(reopened.openedFiles(), (QStringList{elastic, second}));
+        auto *existing = reopened.openSpectroscopy();
+        QCOMPARE(existing->findChild<QListWidget *>("ImportedScans")->count(), 2);
+        QCOMPARE(existing->findChild<QListWidget *>("XrsFiles")->count(), 1);
+        QVERIFY(reopened.saveProjectAs(project));
+        QFile manifest(project);
+        QVERIFY(manifest.open(QIODevice::ReadOnly));
+        const auto saved = QJsonDocument::fromJson(manifest.readAll()).object();
+        QVERIFY(saved.value("comparison").toObject().isEmpty());
+        manifest.close();
+        MainWindow again;
+        QVERIFY2(again.openSession(project), qPrintable(again.sessionError()));
+        QCOMPARE(again.openedFiles(), (QStringList{elastic, second}));
+        QVERIFY(again.selectSample(1));
+        QCOMPARE(again.openedFiles(), (QStringList{elastic, second}));
+        QCOMPARE(again.openSpectroscopy()->findChild<QListWidget *>("XrsFiles")->count(), 0);
+        const auto blank = temp.filePath("Other.xri");
+        MainWindow blankProject;
+        QVERIFY(blankProject.saveProjectAs(blank));
+        QVERIFY(again.saveProjectAs(project));
+        QVERIFY2(again.openSession(blank), qPrintable(again.sessionError()));
+        QVERIFY(again.openedFiles().isEmpty() && again.currentFile().isEmpty());
+    }
+
     void projectEntry() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -1836,6 +1953,152 @@ class GuiTests : public QObject {
         QCOMPARE(next.currentSessionPath(), path);
         QCOMPARE(next.currentSampleName(), QStringLiteral("金刚石"));
         QVERIFY(next.close());
+    }
+
+    void spectroscopyModuleSamples() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath("样品与测量.xri");
+        const auto shots = qEnvironmentVariable("XRI_MODULE_SHOTS");
+        MainWindow window;
+        window.resize(1240, 800);
+        window.show();
+        auto *home = window.findChild<QPushButton *>("WelcomeSpectroscopyStep0");
+        auto *modules = window.findChild<QStackedWidget *>("ProcessingWorkspaces");
+        auto *otherSamples = window.findChild<QComboBox *>("ActiveSample");
+        QVERIFY(home && home->isVisible() && modules && otherSamples && !otherSamples->isVisible());
+        home->click();
+        auto *graphite = qobject_cast<SpectroscopyDialog *>(modules->currentWidget());
+        QVERIFY(graphite && !otherSamples->isVisible());
+        auto *samples = graphite->findChild<QComboBox *>("SpectrumSampleChoice");
+        auto *groups = graphite->findChild<QComboBox *>("ActiveSpectrumGroup");
+        auto *add = graphite->findChild<QToolButton *>("AddSpectrumSample");
+        QVERIFY(samples && groups && add && samples->isVisible() && add->isVisible());
+        QTimer::singleShot(0, [] {
+            if (auto *input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                input->setTextValue(QStringLiteral("石墨"));
+                input->accept();
+            }
+        });
+        add->click();
+        QCOMPARE(window.currentSampleName(), QStringLiteral("石墨"));
+        QCOMPARE(samples->count(), 1);
+        QCOMPARE(samples->currentText(), QStringLiteral("石墨"));
+        QCOMPARE(groups->count(), 0);
+        auto *create = graphite->findChild<QPushButton *>("AddSpectroscopyEdgeGroup");
+        create->click();
+        auto *edit = graphite->currentDetail();
+        QVERIFY(edit && !samples->isEnabled());
+        QCOMPARE(edit->findChild<QComboBox *>("NewScanGroupType")->currentText(), QStringLiteral("XRS"));
+        edit->findChild<QComboBox *>("NewEdgeGroupElement")->setCurrentText("C");
+        edit->findChild<QComboBox *>("NewEdgeGroupShell")->setCurrentText("K");
+        edit->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QVERIFY(samples->isEnabled());
+        QCOMPARE(groups->currentText(), QStringLiteral("XRS · C_K"));
+        const auto carbon = graphite->sampleState()["active_measurement_id"].toString();
+        QVERIFY(!carbon.isEmpty());
+        QVERIFY(graphite->addEdgeGroup("O", "K"));
+        create->click();
+        edit = graphite->currentDetail();
+        QVERIFY(edit);
+        edit->findChild<QComboBox *>("NewScanGroupType")->setCurrentText(QStringLiteral("声子"));
+        edit->findChild<QLineEdit *>("NewScanGroupName")->setText("LA");
+        edit->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QCOMPARE(groups->currentText(), QStringLiteral("声子 · LA"));
+        QVERIFY(window.addSample("金刚石"));
+        auto *diamond = qobject_cast<SpectroscopyDialog *>(modules->currentWidget());
+        QVERIFY(diamond && diamond != graphite);
+        auto *choose = diamond->findChild<QComboBox *>("SpectrumSampleChoice");
+        QVERIFY(choose && choose->count() == 2 && choose->currentIndex() == 1);
+        QCOMPARE(diamond->findChild<QComboBox *>("ActiveSpectrumGroup")->count(), 0);
+        SpectroscopyDialog preset;
+        preset.findChild<QLineEdit *>("SpectroscopySampleName")->setText(QStringLiteral("石墨"));
+        QVERIFY(preset.addEdgeGroup("C", "K"));
+        const auto presetPath = temp.filePath("graphite.config.json");
+        QVERIFY(preset.saveConfiguration(presetPath));
+        QVERIFY(diamond->importConfiguration(presetPath));
+        QCOMPARE(diamond->findChild<QLineEdit *>("SpectroscopySampleName")->text(), QStringLiteral("金刚石"));
+        QCOMPARE(choose->currentText(), QStringLiteral("金刚石"));
+        QCOMPARE(diamond->findChild<QComboBox *>("ActiveSpectrumGroup")->currentText(), QStringLiteral("XRS · C_K"));
+        QTest::keyClick(choose, Qt::Key_Up);
+        QCOMPARE(modules->currentWidget(), graphite);
+        QCOMPARE(samples->currentText(), QStringLiteral("石墨"));
+        QCOMPARE(groups->currentText(), QStringLiteral("声子 · LA"));
+        graphite->selectMeasurement(carbon);
+        if (!shots.isEmpty()) {
+            QTest::qWait(50);
+            QVERIFY(window.grab().save(QDir(shots).filePath("spectroscopy.png")));
+        }
+        auto *imageAction = window.findChild<QAction *>("ImagingStep0");
+        auto *specAction = window.findChild<QAction *>("SpectroscopyStep0");
+        imageAction->trigger();
+        QVERIFY(otherSamples->isVisible());
+        QTest::keyClick(otherSamples, Qt::Key_Down);
+        QCOMPARE(window.currentSampleName(), QStringLiteral("金刚石"));
+        specAction->trigger();
+        QCOMPARE(modules->currentWidget(), graphite);
+        QCOMPARE(samples->currentText(), QStringLiteral("石墨"));
+        QCOMPARE(groups->currentText(), QStringLiteral("XRS · C_K"));
+        imageAction->trigger();
+        QCOMPARE(window.currentSampleName(), QStringLiteral("金刚石"));
+        QVERIFY2(window.saveProjectAs(path), qPrintable(window.sessionError()));
+        const auto saved = SampleStore::Book::open(path);
+        const auto remembered = saved.workspace["module_samples"].toObject();
+        QCOMPARE(remembered["spectroscopy"].toString(), saved.samples.first().id);
+        QCOMPARE(remembered["imaging"].toString(), saved.samples.last().id);
+        QVERIFY2(window.openSession(path), qPrintable(window.sessionError()));
+        QCOMPARE(window.currentSampleName(), QStringLiteral("金刚石"));
+        specAction->trigger();
+        QCOMPARE(window.currentSampleName(), QStringLiteral("石墨"));
+        auto *restored = qobject_cast<SpectroscopyDialog *>(modules->currentWidget());
+        QVERIFY(restored);
+        QCOMPARE(restored->sampleState()["active_measurement_id"].toString(), carbon);
+        const auto navigate = [&](const QStringList &labels) {
+            bool found = false;
+            QTimer::singleShot(30, &window, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog)
+                    return;
+                auto *tree = dialog->findChild<QTreeWidget *>("ProjectTree");
+                auto *parent = tree ? tree->invisibleRootItem() : nullptr;
+                for (const auto &label : labels) {
+                    QTreeWidgetItem *next = nullptr;
+                    for (int i = 0; parent && i < parent->childCount(); ++i)
+                        if (parent->child(i)->text(0) == label)
+                            next = parent->child(i);
+                    parent = next;
+                }
+                if (!parent) {
+                    dialog->reject();
+                    return;
+                }
+                tree->setCurrentItem(parent);
+                found = true;
+                if (!shots.isEmpty() && labels.last() == "C_K" && labels.contains("石墨")) {
+                    dialog->resize(780, 710);
+                    tree->scrollToTop();
+                    QCoreApplication::processEvents();
+                    found = dialog->grab().save(QDir(shots).filePath("overview.png"));
+                }
+                QTest::keyClick(tree, Qt::Key_Return);
+                if (dialog->isVisible())
+                    dialog->reject();
+            });
+            window.findChild<QAction *>("ProjectContents")->trigger();
+            return found;
+        };
+        QVERIFY(navigate({"谱学", "石墨", "声子"}));
+        QCOMPARE(restored->findChild<QComboBox *>("ActiveSpectrumGroup")->currentText(), QStringLiteral("声子 · LA"));
+        QVERIFY(navigate({"谱学", "金刚石", "XRS", "C_K"}));
+        QCOMPARE(window.currentSampleName(), QStringLiteral("金刚石"));
+        QVERIFY(navigate({"谱学", "石墨", "XRS", "C_K"}));
+        QCOMPARE(window.currentSampleName(), QStringLiteral("石墨"));
+        QCOMPARE(restored->sampleState()["active_measurement_id"].toString(), carbon);
+        QVERIFY(navigate({"成像"}));
+        QCOMPARE(window.currentSampleName(), QStringLiteral("金刚石"));
+        QVERIFY(navigate({"谱学", "石墨", "逐晶体谱本底"}));
+        QVERIFY(qobject_cast<AirBackgroundPanel *>(modules->currentWidget()));
+        QCOMPARE(window.currentSampleName(), QStringLiteral("石墨"));
     }
 
     void projectArchivePaths() {
@@ -1932,6 +2195,9 @@ class GuiTests : public QObject {
             QVERIFY2(dialog->hasResult(), qPrintable(dialog->statusText()));
             raw = dialog->result().total;
             axis = dialog->result().energyTransferEv;
+            auto *rawChoice = dialog->findChild<QComboBox *>("RawResultSpectrum");
+            rawChoice->setCurrentText(QStringLiteral("总谱"));
+            QCOMPARE(rawChoice->currentText(), QStringLiteral("总谱"));
             dialog->selectStep(6);
             auto *page = dialog->findChild<SpectrumProcessingPage *>();
             QVERIFY(page->prepareAnalysisInput(false));
@@ -1974,6 +2240,24 @@ class GuiTests : public QObject {
             const auto stored = SpectroscopySession::decode(records[0].toObject()["session"].toObject());
             QCOMPARE(stored.calibration.scan.file, elastic);
             QCOMPARE(stored.scans.first().file, scan);
+            // Before the total-only entry was added, index 1 meant all modules, not total.
+            auto oldSpec = project.samples[0].state["spectroscopy"].toObject();
+            auto oldRecord = records[0].toObject();
+            auto oldSession = oldRecord["session"].toObject();
+            oldSession.remove("raw_view_key");
+            oldSession["raw_view"] = 1;
+            oldRecord["session"] = oldSession;
+            oldSpec["measurements"] = QJsonArray{oldRecord};
+            SpectroscopyDialog legacy;
+            legacy.restoreSampleState("石墨", oldSpec);
+            auto *legacyView = legacy.findChild<QComboBox *>("RawResultSpectrum");
+            QCOMPARE(legacyView->currentText(), QStringLiteral("各模组谱"));
+            QCOMPARE(legacy.findChild<SpectrumPlot *>("CombinedSpectrum")->curves().size(), stored.result.modules.size());
+            legacyView->setCurrentIndex(legacyView->findData("VB"));
+            const auto withModule = legacy.sampleState();
+            legacy.restoreSampleState("石墨", withModule);
+            QCOMPARE(legacyView->currentData().toString(), QStringLiteral("VB"));
+            QCOMPARE(legacy.findChild<SpectrumPlot *>("CombinedSpectrum")->curves().first().y, stored.result.modules["VB"]);
             const auto files = records[0].toObject()["session"].toObject()["archive_files"].toArray();
             QVERIFY(!files.contains(QStringLiteral("C:K")));
             QVERIFY(!records[1].toObject()["has_raw"].toBool());
@@ -1997,6 +2281,11 @@ class GuiTests : public QObject {
         QVERIFY(dialog && dialog->isVisible() && dialog->hasResult() && dialog->hasCalibration() && dialog->hasScans());
         QCOMPARE(dialog->result().total, raw);
         QCOMPARE(dialog->result().energyTransferEv, axis);
+        QCOMPARE(dialog->findChild<QComboBox *>("RawResultSpectrum")->currentText(), QStringLiteral("总谱"));
+        const auto rawCurves = dialog->findChild<SpectrumPlot *>("CombinedSpectrum")->curves();
+        QCOMPARE(rawCurves.size(), 1);
+        QCOMPARE(rawCurves.front().x, axis);
+        QCOMPARE(rawCurves.front().y, raw);
         QCOMPARE(dialog->findChild<QTabWidget *>("SpectroscopySteps")->currentIndex(), 7);
         QCOMPARE(dialog->findChild<QLineEdit *>("BackgroundWindows_polynomial")->text(), QStringLiteral("0:1.5,8.5:10"));
         QCOMPARE(firstChange(SampleStore::Book::open(path).samples.first().state["spectroscopy"], dialog->sampleState()),
@@ -2015,20 +2304,22 @@ class GuiTests : public QObject {
                     return;
                 auto *tree = panel->findChild<QTreeWidget *>("ProjectTree");
                 auto *history = panel->findChild<QPlainTextEdit *>("ProjectHistory");
-                const auto *sample = tree ? tree->topLevelItem(0) : nullptr;
-                const auto *spectra = sample ? sample->child(0) : nullptr;
+                const auto *spectra = tree ? tree->topLevelItem(0) : nullptr;
+                const auto *sample = spectra ? spectra->child(0) : nullptr;
+                const auto *xrs = sample ? sample->child(0) : nullptr;
                 // A measurement has an ID. The separate per-crystal background command does not.
                 const auto isMeasurement = [](const QTreeWidgetItem *row) {
                     return row && row->data(0, Qt::UserRole + 1).toString() == "spectroscopy" &&
                            !row->data(0, Qt::UserRole + 2).toString().isEmpty();
                 };
-                verified = tree && history && tree->topLevelItemCount() == 3 &&
-                           tree->topLevelItem(2)->data(0, Qt::UserRole + 1).toString() == "prediction" &&
-                           spectra && spectra->childCount() == 3 && isMeasurement(spectra->child(0)) &&
-                           isMeasurement(spectra->child(1)) &&
-                           spectra->child(2)->data(0, Qt::UserRole + 1).toString() == "air_background" &&
-                           spectra->child(2)->data(0, Qt::UserRole + 2).toString().isEmpty() &&
-                           sample->childCount() > 1 && sample->child(1)->data(0, Qt::UserRole + 1).toString() == "air_image" &&
+                verified = tree && history && tree->topLevelItemCount() == 8 &&
+                           tree->topLevelItem(7)->data(0, Qt::UserRole + 1).toString() == "prediction" &&
+                           spectra && spectra->text(0) == "谱学" && sample && sample->text(0) == "石墨" &&
+                           sample->childCount() == 2 && xrs && xrs->text(0) == "XRS" &&
+                           xrs->childCount() == 2 && isMeasurement(xrs->child(0)) && isMeasurement(xrs->child(1)) &&
+                           sample->child(1)->data(0, Qt::UserRole + 1).toString() == "air_background" &&
+                           sample->child(1)->data(0, Qt::UserRole + 2).toString().isEmpty() &&
+                           tree->topLevelItem(4)->data(0, Qt::UserRole + 1).toString() == "air_image" &&
                            history->toPlainText().contains("石墨");
                 if (!shots.isEmpty())
                     verified &= panel->grab().save(QDir(shots).filePath(name));
@@ -2490,7 +2781,7 @@ class GuiTests : public QObject {
         QVERIFY(offlineNotice);
         QVERIFY(main.openedFiles().isEmpty());
         QVERIFY(main.saveProjectAs(file));
-        QCOMPARE(SampleStore::Book::open(file).samples.first().state.value("browser").toObject(), saved);
+        QCOMPARE(SampleStore::Book::open(file).workspace.value("browser").toObject(), saved);
         QVERIFY(main.close());
     }
 
@@ -2678,6 +2969,8 @@ class GuiTests : public QObject {
             QVERIFY(host.grab().save(QDir(shots).filePath("overlay.png")));
         }
     }
+
+    void multiAngleQMerge() { QMergeGuiTests::workflow(); }
 
     void predictionWorkspace() {
         QTemporaryDir folder;
@@ -3046,7 +3339,10 @@ class GuiTests : public QObject {
         auto *air = window.findChild<QAction *>("OpenAirBackground");
         QVERIFY(air && !air->icon().isNull());
         QCOMPARE(air->text(), QStringLiteral("去空气散射"));
-        QCOMPARE(menu->actions(), (QList<QAction *>{action, predictionAction, air}));
+        auto *qMerge = window.findChild<QAction *>("OpenQMerge");
+        QVERIFY(qMerge && !qMerge->icon().isNull());
+        QCOMPARE(qMerge->text(), QStringLiteral("多角度 q 合并"));
+        QCOMPARE(menu->actions(), (QList<QAction *>{action, predictionAction, air, qMerge}));
         const auto top = window.menuBar()->actions();
         const auto index = top.indexOf(menu->menuAction());
         QVERIFY(index > 0 && index + 1 < top.size());
@@ -3454,6 +3750,7 @@ class GuiTests : public QObject {
             QCOMPARE(english.findChild<QMenu *>("ToolsMenu")->title(), QStringLiteral("&Tools"));
             QCOMPARE(english.findChild<QAction *>("OpenDataComparison")->text(), QStringLiteral("Data Comparison"));
             QCOMPARE(english.findChild<QAction *>("OpenSpectrumPrediction")->text(), QStringLiteral("Spectrum Prediction"));
+            QCOMPARE(english.findChild<QAction *>("OpenQMerge")->text(), QStringLiteral("Multi-angle q Merge"));
             QCOMPARE(english.findChild<QAction *>("OpenAirBackground")->text(), QStringLiteral("Remove Air Scattering"));
             QCOMPARE(english.findChild<QAction *>("SelectCrystalRois")->text(), QStringLiteral("Manual ROI"));
             QCOMPARE(english.findChild<QAction *>("DetectSpotRois")->text(), QStringLiteral("Detect ROIs"));
@@ -6033,6 +6330,25 @@ class GuiTests : public QObject {
         const auto scan = SpectrumFixture::create(temp.path(), false);
         const auto scheme = temp.filePath("test.roi.json");
         const auto project = temp.filePath("内嵌页面.xri");
+        const auto checkProjectBar = [](MainWindow &host, bool showSample) {
+            auto *menu = host.menuBar();
+            auto *bar = menu->cornerWidget();
+            QVERIFY(bar && bar->isVisible());
+            QTRY_COMPARE(bar->width(), bar->sizeHint().width());
+            int right = -1;
+            for (const auto *name : {"ActiveProject", "ActiveSample", "CreateSample", "SaveActiveSample"}) {
+                auto *control = bar->findChild<QWidget *>(name);
+                QVERIFY2(control, name);
+                const bool sample = control->objectName() == "ActiveSample" || control->objectName() == "CreateSample";
+                QCOMPARE(control->isVisible(), !sample || showSample);
+                if (!control->isVisible())
+                    continue;
+                const QRect bounds(control->mapTo(menu, QPoint()), control->size());
+                QVERIFY2(menu->rect().contains(bounds) && bounds.left() > right, name);
+                QVERIFY2(control->visibleRegion().boundingRect() == control->rect(), name);
+                right = bounds.right();
+            }
+        };
         QByteArray edited;
         {
             MainWindow window;
@@ -6059,6 +6375,7 @@ class GuiTests : public QObject {
             spec->addScans({scan});
             QCOMPARE(window.currentFile(), QFileInfo(scan).canonicalFilePath());
             QVERIFY(window.saveProjectAs(project));
+            checkProjectBar(window, false);
             QTest::keyClick(spec, Qt::Key_F1);
             auto *guide = window.findChild<QDialog *>("InteractionGuide");
             QVERIFY(guide && guide->isVisible());
@@ -6094,6 +6411,7 @@ class GuiTests : public QObject {
             QCOMPARE(spec->findChild<QTableWidget *>("SpectroscopyEdgeGroups")->rowCount(), 1);
             QVERIFY(add->isEnabled());
             clickModule("DetectSpotRois");
+            checkProjectBar(window, true);
             auto *automatic = qobject_cast<RoiDetectionDialog *>(stack->currentWidget());
             QVERIFY(automatic && !automatic->isWindow());
             QVERIFY(automatic->findChild<QLabel *>("SpotRoiStatus")->text().contains(QFileInfo(reference).fileName()));
@@ -6154,6 +6472,7 @@ class GuiTests : public QObject {
             spec->selectStep(0);
             spec->findChild<QPushButton *>("EditSpectrumRoi")->click();
             QCOMPARE(stack->currentWidget(), editor);
+            checkProjectBar(window, true);
             editor->findChild<QTableWidget *>("CrystalRoiTable")->selectRow(0);
             editor->findChild<QPushButton *>("InvalidateCrystalRoi")->click();
             QCOMPARE(editor->rois().items().at(0).state, RoiState::Invalid);
@@ -6175,6 +6494,7 @@ class GuiTests : public QObject {
         auto *editor = qobject_cast<RoiDialog *>(stack->currentWidget());
         QVERIFY(editor && !editor->isWindow());
         QTRY_VERIFY(editor->imagesReady());
+        checkProjectBar(again, true);
         QCOMPARE(editor->sampleState(), edited);
         QCOMPARE(editor->rois().items().at(0).state, RoiState::Invalid);
         auto *back = again.findChild<QToolButton *>("ReturnToAnalysis");
@@ -6182,6 +6502,7 @@ class GuiTests : public QObject {
         back->click();
         auto *spec = qobject_cast<SpectroscopyDialog *>(stack->currentWidget());
         QVERIFY(spec && !spec->isWindow() && spec->isVisible());
+        checkProjectBar(again, false);
         QCOMPARE(spec->findChild<QLineEdit *>("ElasticFile")->text(), reference);
         QCOMPARE(spec->findChild<QListWidget *>("XrsFiles")->count(), 1);
         again.findChild<QToolButton *>("BackToBrowser")->click();
@@ -7951,6 +8272,7 @@ class GuiTests : public QObject {
             auto *second = qobject_cast<AirImageWorkspace *>(
                 host.findChild<QStackedWidget *>("ProcessingWorkspaces")->currentWidget());
             QVERIFY(second && second != tool && second->source().isEmpty());
+            QCOMPARE(second->findChild<QComboBox *>("AirImageSource")->count(), 1);
             chooseWorkflowFile(second->findChild<QPushButton *>("AirImageBrowse"), b);
             QTRY_VERIFY_WITH_TIMEOUT(!second->isBusy() && second->frame(), 10000);
             QCOMPARE(second->frame()->first(), 0);
@@ -8366,7 +8688,15 @@ class GuiTests : public QObject {
         dialog.runStep(2);
         QTRY_VERIFY_WITH_TIMEOUT(!dialog.isBusy(), 10000);
         QVERIFY2(dialog.hasResult(), qPrintable(dialog.statusText()));
-        QCOMPARE(dialog.findChild<SpectrumPlot *>("CombinedSpectrum")->curves().size(), 3);
+        auto *combined = dialog.findChild<SpectrumPlot *>("CombinedSpectrum");
+        QCOMPARE(combined->curves().size(), 3);
+        auto *view = dialog.findChild<QComboBox *>("RawResultSpectrum");
+        QCOMPARE(view->currentText(), QStringLiteral("空气扣除对比（总谱）"));
+        const auto net = combined->curves().last().y;
+        view->setCurrentText(QStringLiteral("总谱"));
+        QCOMPARE(combined->curves().size(), 1);
+        QCOMPARE(combined->curves().first().y, net);
+        QCOMPARE(combined->curves().first().y, dialog.result().total);
         QCOMPARE(dialog.result().airProcessing["method"].toString(), "dark_patch_nmf");
         QVERIFY(dialog.findChild<QLabel *>("AirResultStatus")->isVisible());
         dialog.findChild<QPushButton *>("NextSpectrumStep")->click();
@@ -8616,6 +8946,17 @@ class GuiTests : public QObject {
         QVERIFY(rawChoice && rawPrevious && rawNext);
         QVERIFY(!rawPrevious->isEnabled() && rawNext->isEnabled());
         QCOMPARE(curve->curves().size(), dialog->result().modules.size() + 1);
+        const auto overviewTotal = curve->curves().first().y;
+        rawNext->click();
+        QCOMPARE(rawChoice->currentText(), QStringLiteral("总谱"));
+        QCOMPARE(curve->curves().size(), 1);
+        QCOMPARE(curve->curves().first().x, dialog->result().energyTransferEv);
+        QCOMPARE(curve->curves().first().y, overviewTotal);
+        QCOMPARE(curve->curves().first().y, dialog->result().total);
+        if (const auto shots = qEnvironmentVariable("XRI_MODULE_SHOTS"); !shots.isEmpty()) {
+            QTest::qWait(50);
+            QVERIFY(window.grab().save(QDir(shots).filePath("raw-total.png")));
+        }
         rawNext->click();
         QCOMPARE(rawChoice->currentText(), QStringLiteral("各模组谱"));
         QCOMPARE(curve->curves().size(), dialog->result().modules.size());

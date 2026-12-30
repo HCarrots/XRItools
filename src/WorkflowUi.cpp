@@ -108,7 +108,7 @@ void showGuide(QWidget *parent, GuidePage current) {
         {"Ctrl+N   /   Ctrl+O", QCoreApplication::translate("WorkflowUi", "新建项目 / 打开项目。可在同一个项目中添加多个样品。")},
         {"Ctrl+S", QCoreApplication::translate("WorkflowUi", "保存整个项目，包括工作区、全部样品、测量、分析结果、比较与日志。")},
         {"Ctrl+Alt+P", QCoreApplication::translate("WorkflowUi", "项目概览。双击测量或分析模块恢复工作，切到日志页查看处理记录。")},
-        {"Ctrl+I   /   Ctrl+Shift+O", QCoreApplication::translate("WorkflowUi", "从磁盘导入 / 批量导入")},
+        {"Ctrl+I   /   Ctrl+Shift+O", QCoreApplication::translate("WorkflowUi", "从磁盘导入或批量导入。导入列表随当前项目保存。切换样品时列表保持不变，每项测量单独选择扫描。")},
         {"Ctrl+Shift+S", QCoreApplication::translate("WorkflowUi", "打开谱学工作区")},
         {QCoreApplication::translate("WorkflowUi", "右键文件树"), QCoreApplication::translate("WorkflowUi", "在谱学列表中定位扫描，或复制文件和节点路径。")},
         {"Ctrl+F   /   Ctrl+L", QCoreApplication::translate("WorkflowUi", "筛选已加载节点 / 输入数据集路径")},
@@ -122,12 +122,13 @@ void showGuide(QWidget *parent, GuidePage current) {
     });
     page(QCoreApplication::translate("WorkflowUi", "谱学与绘图"), {
         {"Ctrl+W", QCoreApplication::translate("WorkflowUi", "从 ROI 或复核页返回当前步骤。在谱学主页返回数据浏览。")},
-        {QCoreApplication::translate("WorkflowUi", "添加扫描"), QCoreApplication::translate("WorkflowUi", "直接添加扫描即可开始。不同吸收边可以作为同一样品的多项测量。")},
+        {QCoreApplication::translate("WorkflowUi", "添加扫描"), QCoreApplication::translate("WorkflowUi", "先选样品，再添加测量并选择类型和吸收边。直接添加扫描会自动建立第一项测量。")},
         {QCoreApplication::translate("WorkflowUi", "保存并比较"), QCoreApplication::translate("WorkflowUi", "在第 5 步保存总谱，然后选择要比较的数据列。")},
         {"Alt+1 … Alt+8", QCoreApplication::translate("WorkflowUi", "切换到可用的谱学步骤。")},
         {"Ctrl+Enter", QCoreApplication::translate("WorkflowUi", "进入下一步。编辑数值时单按 Enter 只确认输入。")},
         {QCoreApplication::translate("WorkflowUi", "扫描列表"), QCoreApplication::translate("WorkflowUi", "选中行用于管理扫描，勾选框决定哪些扫描参与计算。")},
-        {QCoreApplication::translate("WorkflowUi", "晶体表"), QCoreApplication::translate("WorkflowUi", "第 5 步用 Ctrl 或 Shift 多选后点击叠看。只有纳入、排除等操作会改变求和。")},
+        {QCoreApplication::translate("WorkflowUi", "剔除首帧"), QCoreApplication::translate("WorkflowUi", "默认开启，逐个晶体判断是否剔除首帧。第 3 步控制弹性拟合，第 4、5 步控制样品谱。调整样品谱开关后重新计算 Q 并叠加。")},
+        {QCoreApplication::translate("WorkflowUi", "晶体表"), QCoreApplication::translate("WorkflowUi", "第 5 步选「总谱」可单看求和曲线。用 Ctrl 或 Shift 多选晶体后点击叠看，纳入或排除晶体才会改变求和。")},
         {QCoreApplication::translate("WorkflowUi", "左键拖动 / 滚轮"), QCoreApplication::translate("WorkflowUi", "框选放大 / 以指针为中心缩放。ROI 编辑区左键用于画框。")},
         {QCoreApplication::translate("WorkflowUi", "Shift 拖动 / 中键拖动"), QCoreApplication::translate("WorkflowUi", "在浏览图和谱线上平移。双击复位。")},
         {QCoreApplication::translate("WorkflowUi", "固定横轴"), QCoreApplication::translate("WorkflowUi", "切换同单位的谱线时保留当前横轴范围。")},
@@ -158,7 +159,7 @@ void showGuide(QWidget *parent, GuidePage current) {
         {QCoreApplication::translate("WorkflowUi", "手动 ROI"),
          QCoreApplication::translate("WorkflowUi", "谱学使用弹性扫描，成像和 IXS 使用样品文件。单击已有框选择晶体，拖动绘制选区。")},
         {QCoreApplication::translate("WorkflowUi", "参考位置"),
-         QCoreApplication::translate("WorkflowUi", "载入参考后，选中本组并采用参考位置可整组平移。也可直接寻找临近光斑，或用 Shift 单击放置中心。")},
+         QCoreApplication::translate("WorkflowUi", "寻找临近光斑默认搜索全部晶体。可在预览中改为仅所选晶体。应用勾选后，用 Shift 单击修正中心。")},
         {"Ctrl / Shift · Delete · Ctrl+Z",
          QCoreApplication::translate("WorkflowUi", "在手动 ROI 表格中多选或连选，按 Delete 清除所选，按 Ctrl+Z 撤销编辑。")},
         {QCoreApplication::translate("WorkflowUi", "自动 ROI"),
@@ -185,6 +186,16 @@ void showGuide(QWidget *parent, GuidePage current) {
          QCoreApplication::translate("WorkflowUi", "滚轮同步缩放，拖动平移，双击复位。关闭增强预览可查看带正负号的未平滑净图。")},
         {QCoreApplication::translate("WorkflowUi", "导出结果"),
          QCoreApplication::translate("WorkflowUi", "HDF5 内的 net_counts 等于原始求和减去估计本底。增强图只作预览。项目保存输入和参数，重开时重新计算。")},
+    });
+    page(QCoreApplication::translate("WorkflowUi", "多角度 q 合并"), {
+        {"Ctrl+I", QCoreApplication::translate("WorkflowUi", "添加同一样品、同一吸收边的逐晶体谱。也可拖入多个第 5 步结果目录。")},
+        {QCoreApplication::translate("WorkflowUi", "分箱"),
+         QCoreApplication::translate("WorkflowUi", "按平均 q 或逐点 q(E) 分箱。单击柱形查看实测谱，星号表示只覆盖部分能区。")},
+        {QCoreApplication::translate("WorkflowUi", "重叠区"),
+         QCoreApplication::translate("WorkflowUi", "默认先在各状态内平均，再对状态等权合并。核对各状态的倍率和扫描次数。")},
+        {QCoreApplication::translate("WorkflowUi", "缺测区"),
+         QCoreApplication::translate("WorkflowUi", "默认留空。短缺口只在两端有实测值时线性估算，估算结果单独保存。")},
+        {"Ctrl+S", QCoreApplication::translate("WorkflowUi", "随样品保存文件路径和参数。重开项目时从源谱重算，导出结果可独立读取。")},
     });
     tabs->setCurrentIndex(int(current));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);

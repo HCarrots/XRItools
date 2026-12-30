@@ -8,7 +8,7 @@ enum class Type {
     Hdf5, ImagingCalibration, ImagingInputs, ImagingResult, ImagingDiagnostics, FoilPsf,
     BondV1, BondV2, BondInputs, BondCalibration, SpectrumHdf,
     SpatialVerification, FoilCache, PsfComparison, FoilLoo, BoundaryStability, PreparedFoil,
-    CompareProject, CompareSpectra, Sample, Project, Count, None
+    CompareProject, CompareSpectra, Sample, Project, QMerge, Count, None
 };
 
 struct SchemaInfo {
@@ -46,6 +46,7 @@ inline constexpr SchemaInfo schemaInfo[]{
     {"xri.compare.spectra", 1},
     {"xri.sample", 1},
     {"xri.project", 1},
+    {"xri.q_merge", 1},
 };
 static_assert(sizeof(schemaInfo) / sizeof(schemaInfo[0]) == std::size_t(Type::Count));
 

@@ -8,12 +8,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
 #include <QRegularExpression>
 #include <QSet>
 #include <QUuid>
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -135,10 +137,55 @@ struct Paths {
         return value;
     }
 };
+void checkBrowser(const QJsonValue &value) {
+    const auto files = value.toObject().value("files");
+    if (!files.isArray())
+        fail(tr("数据浏览器的扫描清单无效。"));
+    for (const auto &entry : files.toArray())
+        if (entry.toObject().value("path").toString().trimmed().isEmpty())
+            fail(tr("数据浏览器的扫描清单无效。"));
+}
+
+// Older projects stored a separate browser under each sample. Merge only
+// imported files, never measurement inputs, and keep offline paths and views.
+void collectProjectBrowser(Book &book) {
+    if (std::none_of(book.samples.cbegin(), book.samples.cend(),
+                     [](const Sample &sample) { return sample.state.contains("browser"); }))
+        return;
+    auto project = book.workspace.value("browser").toObject();
+    QJsonArray files;
+    QHash<QString, qsizetype> indices;
+    auto active = project.value("activeFile").toString();
+    const auto merge = [&](const QJsonObject &browser, bool prefer) {
+        const auto current = browser.value("activeFile").toString();
+        if (!current.isEmpty() && (prefer || active.isEmpty()))
+            active = current;
+        for (const auto &entry : browser.value("files").toArray()) {
+            const auto item = entry.toObject();
+            const auto id = key(item.value("path").toString());
+            const auto found = indices.constFind(id);
+            if (found == indices.cend()) {
+                indices.insert(id, files.size());
+                files.append(item);
+            } else if (item.contains("view") && (prefer || !files.at(*found).toObject().contains("view"))) {
+                files.replace(*found, item);
+            }
+        }
+    };
+    // A project edited by an older application may contain both layouts.
+    // Keep the project order and views, then append previously unseen paths.
+    merge(project, false);
+    for (qsizetype i = 0; i < book.samples.size(); ++i)
+        merge(book.samples[i].state.take("browser").toObject(), project.isEmpty() && i == book.active);
+    project["files"] = files;
+    project["activeFile"] = active;
+    book.workspace["browser"] = project;
+}
+
 void checkSample(const Sample &sample) {
     if (sample.id.isEmpty() || sample.name.trimmed().isEmpty())
         fail(tr("样品缺少名称或标识。"));
-    for (const auto *field : {"browser", "spectroscopy", "imaging", "ixs", "comparison", "air_image"})
+    for (const auto *field : {"browser", "spectroscopy", "imaging", "ixs", "comparison", "air_image", "q_merge"})
         if (sample.state.contains(field) && !sample.state.value(field).isObject())
             fail(tr("样品「%1」中的 %2 数据无效。").arg(sample.name, field));
     if (sample.state.contains("roi") && !sample.state.value("roi").isArray())
@@ -148,14 +195,8 @@ void checkSample(const Sample &sample) {
         if (roi["scan_path"].toString().trimmed().isEmpty() || !roi["plan"].isObject())
             fail(tr("样品的 ROI 清单无效。"));
     }
-    if (sample.state.contains("browser")) {
-        const auto browser = sample.state["browser"].toObject();
-        if (!browser["files"].isArray())
-            fail(tr("样品的扫描清单无效。"));
-        for (const auto &entry : browser.value("files").toArray())
-            if (entry.toObject().value("path").toString().trimmed().isEmpty())
-                fail(tr("样品的扫描清单无效。"));
-    }
+    if (sample.state.contains("browser"))
+        checkBrowser(sample.state.value("browser"));
     if (sample.state.contains("spectroscopy")) {
         const auto spec = sample.state["spectroscopy"].toObject();
         if (!spec.value("measurements").isArray())
@@ -291,6 +332,8 @@ QString Sample::outputFolder() const {
 void Book::validate() const {
     if (samples.isEmpty() || active < 0 || active >= samples.size())
         fail(tr("缺少当前样品。"));
+    if (workspace.contains("browser"))
+        checkBrowser(workspace.value("browser"));
     QSet<QString> names, ids, files;
     if (!path.isEmpty())
         files.insert(key(path));
@@ -383,6 +426,10 @@ Book Book::open(const QString &file) {
             (data.contains("comparison_directory") && !data.value("comparison_directory").isString()))
             fail(tr("数据比较记录无效。"));
         book.comparison = paths.map(data.take("comparison")).toObject();
+        // Opening the old project overview could insert a lone null "groups"
+        // into an otherwise absent comparison. Never discard real comparison data.
+        if (book.comparison.size() == 1 && book.comparison.value("groups").isNull())
+            book.comparison = {};
         book.comparisonDirectory = paths.convert(data.take("comparison_directory").toString());
         book.comparing = data.take("show_comparison").toBool();
         book.browsing = data.take("browse_samples").toBool();
@@ -471,10 +518,13 @@ Book Book::open(const QString &file) {
         fail(tr("请选择 XRI 项目或旧版工作区文件。"));
     }
     book.validate();
+    if (book.isProject())
+        collectProjectBrowser(book);
     return book;
 }
 
 void Book::startProject(const QString &name) {
+    collectProjectBrowser(*this);
     previousRoots.clear();
     projectId = QUuid::createUuid().toString(QUuid::Id128);
     projectName = name.trimmed();
@@ -561,6 +611,7 @@ void Book::saveProject(const QString &file, const Prepare &prepare) {
     staged.path = target.absoluteFilePath();
     staged.assignPaths();
     staged.validate();
+    collectProjectBrowser(staged);
     if (QFileInfo(staged.root).isSymLink() || QFileInfo(staged.root).isJunction())
         fail(tr("项目工作区目录无效。"));
     staged.workspace["active_sample_id"] = staged.samples.at(staged.active).id;
